@@ -155,6 +155,7 @@ tag、版本号和 Release 仍按发布流程单独授权。
 | [toolbox-windows](../crates/toolbox-windows/README.md) | 应用窗口切换和 Quake 状态、Win32 / Accessibility / X11 适配 |
 | [toolbox-projects](../crates/toolbox-projects/README.md) | VS Code 历史读取、项目身份、排序和打开方式 |
 | [toolbox-skills](../crates/toolbox-skills/README.md) | Skills 来源、发现、集中存储、按应用部署、更新与独立状态 |
+| [toolbox-clipboard](../crates/toolbox-clipboard/README.md) | 跨机剪贴板同步协议、Noise 加密传输、文件延迟拉取、接收缓存与远控自动让位 |
 | `toolbox-host` | 单实例、全局快捷键、托盘、配置保存、窗口 worker、Skills worker、剪贴板 worker 和界面进程管理；Linux Wayland 的 KWin 脚本后端位于 `src/wayland.rs` |
 | [toolbox-ui](../crates/toolbox-ui/README.md) | Slint 项目面板与管理窗口、编辑状态、项目查询和文件选择 |
 
