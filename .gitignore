@@ -7,3 +7,5 @@ __pycache__/
 .claude/settings.local.json
 .worktrees/
 .claude/allow-trunk-edit
+.agents/.symlink-probe-*/
+.agents/allow-trunk-edit
