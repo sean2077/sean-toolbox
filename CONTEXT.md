@@ -5,7 +5,7 @@
 ## 核心概念
 
 **宿主（host）**：
-常驻进程 `toolbox-host`，二进制名 `sean-toolbox`。负责单实例、全局快捷键、托盘、配置事务和窗口 worker；不链接 Slint、SQLite 或项目索引模块。
+常驻进程 `toolbox-host`，二进制名 `sean-toolbox`。负责单实例、全局快捷键、托盘、配置事务、窗口 worker、Skills worker 与后台调度以及剪贴板 worker；不链接 Slint、SQLite 或项目索引模块。
 _Equivalent (en)_: host
 _Avoid_: 服务端、后台界面
 
@@ -29,7 +29,7 @@ _Avoid_: 窗口（单独使用时含义不清）
 _Equivalent (en)_: window worker
 
 **KWin 后端（KWin backend）**：
-Linux Wayland 会话下由宿主生成并加载的 KWin 脚本。脚本由合成器注册全局快捷键、切换应用窗口，并通过用户 systemd 模板单元请求宿主启动应用；仅在 KDE Plasma 上可用。
+Linux Wayland 会话下由宿主生成并加载的 KWin 脚本与窗口规则。脚本由合成器注册全局快捷键、切换应用窗口，并通过用户 systemd 模板单元请求宿主启动应用；窗口规则将最近项目面板排除在任务栏和窗口切换器之外；仅在 KDE Plasma 上可用。
 _Equivalent (en)_: KWin backend
 _Avoid_: Wayland 后端（非 KDE 的 Wayland 合成器不支持）
 

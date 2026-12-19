@@ -31,8 +31,9 @@ python scripts/package.py
 | `--arch x86_64\|aarch64` | 设置归档的处理器架构标签 |
 | `--binary-dir <path>` | 读取已编译好的两个程序，默认为 `target/release/` |
 | `--out-dir <path>` | 设置输出目录，默认为 `dist/` |
+| `--licenses <path>` | 指定许可汇总文件，默认为 `target/THIRD_PARTY_LICENSES.txt`；打包时校验其中的 `Target platform:` 与 `--platform` / `--arch` 一致 |
 
-交叉编译先用 Cargo 构建对应目标，再将二进制目录、平台和架构传给打包脚本。
+交叉编译先用 Cargo 构建对应目标，再用 `collect_licenses.py --target <triple>` 生成目标许可汇总，最后将二进制目录、平台、架构和许可文件传给打包脚本。
 
 ## 第三方许可
 
