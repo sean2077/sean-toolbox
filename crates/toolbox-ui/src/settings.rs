@@ -68,10 +68,35 @@ impl Controller {
                 .unwrap_or_default()
                 .into(),
         );
+        ui.set_setting_screenshot_enabled(config.screenshot.enabled);
+        ui.set_setting_screenshot_hotkey(config.screenshot.hotkey.clone().into());
+        ui.set_setting_screenshot_hotkey_error("".into());
+        ui.set_setting_screenshot_save_dir(
+            config
+                .screenshot
+                .quick_save_dir
+                .clone()
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_setting_screenshot_format(match config.screenshot.quick_save_format {
+            toolbox_core::ScreenshotFormat::Png => 0,
+            toolbox_core::ScreenshotFormat::Jpeg => 1,
+        });
+        ui.set_setting_screenshot_ocr_mirror(
+            config
+                .screenshot
+                .ocr_mirror
+                .clone()
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_setting_screenshot_ocr_mirror_error("".into());
         ui.set_settings_dirty(false);
         ui.set_settings_error("".into());
         drop(state);
         self.apply_language();
+        self.sync_ocr_model_ui();
     }
 
     pub(crate) fn settings_changed(&self) {
@@ -99,7 +124,10 @@ impl Controller {
         // A module toggle in this settings draft changes its own registration set.
         let mut config = state.config.clone();
         config.projects.enabled = ui.get_setting_projects();
+        config.projects.hotkey = ui.get_setting_hotkey().trim().to_owned();
         config.windows.enabled = ui.get_setting_windows();
+        config.screenshot.enabled = ui.get_setting_screenshot_enabled();
+        config.screenshot.hotkey = ui.get_setting_screenshot_hotkey().trim().to_owned();
         let shortcut = shortcut_problem(
             &ui.get_setting_hotkey(),
             &config,
@@ -107,6 +135,19 @@ impl Controller {
             config.projects.enabled,
             true,
         );
+        let screenshot_shortcut = crate::model::screenshot_shortcut_problem(
+            &ui.get_setting_screenshot_hotkey(),
+            &config,
+            config.screenshot.enabled,
+        );
+        let mirror_raw = ui.get_setting_screenshot_ocr_mirror();
+        let mirror_trimmed = mirror_raw.trim();
+        let mirror_valid = mirror_trimmed.is_empty()
+            || ((mirror_trimmed.starts_with("https://") || mirror_trimmed.starts_with("http://"))
+                && mirror_trimmed.len() <= 512
+                && !mirror_trimmed
+                    .bytes()
+                    .any(|b| b == 0 || b.is_ascii_control()));
         let idle_valid = ui
             .get_setting_idle()
             .trim()
@@ -134,6 +175,21 @@ impl Controller {
                 .unwrap_or_default()
                 .into(),
         );
+        ui.set_setting_screenshot_hotkey_error(
+            screenshot_shortcut
+                .as_ref()
+                .map(|message| message.render(locale))
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_setting_screenshot_ocr_mirror_error(
+            if mirror_valid {
+                String::new()
+            } else {
+                messages::config_error_ocr_mirror().render(locale)
+            }
+            .into(),
+        );
         ui.set_setting_idle_error(
             if idle_valid {
                 String::new()
@@ -142,7 +198,11 @@ impl Controller {
             }
             .into(),
         );
-        let ok = shortcut.is_none() && idle_valid && clipboard_error.is_none();
+        let ok = shortcut.is_none()
+            && screenshot_shortcut.is_none()
+            && mirror_valid
+            && idle_valid
+            && clipboard_error.is_none();
         (ok, clipboard_error)
     }
 
@@ -198,6 +258,17 @@ impl Controller {
             config.clipboard.max_transfer_bytes = limit_mib.saturating_mul(1024 * 1024);
         }
         config.clipboard.suspend.auto = ui.get_setting_clipboard_auto_suspend();
+        config.screenshot.enabled = ui.get_setting_screenshot_enabled();
+        config.screenshot.hotkey = ui.get_setting_screenshot_hotkey().trim().to_owned();
+        let save_dir = ui.get_setting_screenshot_save_dir().trim().to_owned();
+        config.screenshot.quick_save_dir = (!save_dir.is_empty()).then_some(save_dir);
+        config.screenshot.quick_save_format = if ui.get_setting_screenshot_format() == 1 {
+            toolbox_core::ScreenshotFormat::Jpeg
+        } else {
+            toolbox_core::ScreenshotFormat::Png
+        };
+        let mirror = ui.get_setting_screenshot_ocr_mirror().trim().to_owned();
+        config.screenshot.ocr_mirror = (!mirror.is_empty()).then_some(mirror);
         Ok(config)
     }
 
@@ -245,6 +316,8 @@ impl Controller {
             let ui = self.ui();
             let hotkey = !ui.get_setting_hotkey_error().is_empty();
             let idle = !ui.get_setting_idle_error().is_empty();
+            let ss_hotkey = !ui.get_setting_screenshot_hotkey_error().is_empty();
+            let ss_mirror = !ui.get_setting_screenshot_ocr_mirror_error().is_empty();
             if hotkey || idle {
                 // If saving from the Clipboard page while an unrelated Settings
                 // field is invalid, switch to Settings so the invalid field is visible.
@@ -252,6 +325,11 @@ impl Controller {
                     ui.set_page(page_index(UiPage::Settings));
                 }
                 ui.invoke_focus_settings_problem(if hotkey { 0 } else { 1 });
+            } else if ss_hotkey || ss_mirror {
+                if ui.get_page() != page_index(UiPage::Settings) {
+                    ui.set_page(page_index(UiPage::Settings));
+                }
+                ui.invoke_focus_settings_problem(if ss_hotkey { 6 } else { 7 });
             } else if let Some(clipboard_error) = clipboard_error {
                 ui.set_settings_error(ui.get_clipboard_error());
                 ui.invoke_focus_settings_problem(2 + clipboard_error.focus_field());
@@ -409,7 +487,7 @@ impl Controller {
         let spawned = slint::spawn_local(async move {
             match kind {
                 DialogKind::Browse(browse_kind) => {
-                    let handle = if browse_kind == 1 {
+                    let handle = if browse_kind == 1 || browse_kind == 3 {
                         dialog.pick_folder().await
                     } else {
                         dialog.pick_file().await

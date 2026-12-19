@@ -39,7 +39,9 @@ impl From<ConfigError> for UiText {
             ConfigError::InvalidLanguage => messages::config_error_language(),
             ConfigError::TooManyProfiles => messages::config_error_too_many_profiles(),
             ConfigError::IdleTimeout => messages::invalid_idle_timeout(),
-            ConfigError::LauncherShortcut(_) => messages::shortcut_supported_keys(),
+            ConfigError::LauncherShortcut(_) | ConfigError::ScreenshotShortcut(_) => {
+                messages::shortcut_supported_keys()
+            }
             ConfigError::ProfileShortcut(id, _) => messages::config_error_profile_shortcut(id),
             ConfigError::QuakeDimensions(id) => messages::config_error_quake_dimensions(id),
             ConfigError::InvalidProfileId(id) => messages::config_error_profile_id(id),
@@ -50,6 +52,8 @@ impl From<ConfigError> for UiText {
             ConfigError::LaunchCandidates(id) => messages::config_error_launch_candidates(id),
             ConfigError::InvalidLaunchCommand(id) => messages::config_error_launch_command(id),
             ConfigError::InvalidVsCodePath => messages::config_error_vscode_path(),
+            ConfigError::InvalidScreenshotSaveDir => messages::config_error_screenshot_save_dir(),
+            ConfigError::InvalidOcrMirror => messages::config_error_ocr_mirror(),
             ConfigError::Clipboard(error) => match error {
                 ClipboardConfigError::InvalidMaxTransferBytes => {
                     messages::config_error_clipboard_max_transfer()

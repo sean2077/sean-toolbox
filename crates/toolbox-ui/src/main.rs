@@ -5,7 +5,9 @@ mod i18n;
 mod launcher;
 mod lifecycle;
 mod model;
+mod pin;
 mod profiles;
+mod screenshot;
 mod settings;
 mod shortcut;
 mod skills;
@@ -119,6 +121,8 @@ pub(crate) struct State {
     pub shortcut_ending: Option<u64>,
     pub applied_language: Locale,
     pub skills: skills::SkillsUiState,
+    pub screenshot: screenshot::ScreenshotUiState,
+    pub pins: pin::PinsUiState,
 }
 
 impl State {
@@ -159,6 +163,8 @@ impl State {
             shortcut_ending: None,
             applied_language: Locale::ZhCn,
             skills: skills::SkillsUiState::default(),
+            screenshot: screenshot::ScreenshotUiState::default(),
+            pins: pin::PinsUiState::default(),
         }
     }
 }
@@ -303,6 +309,7 @@ impl Controller {
         self.validate_settings();
         self.sync_project_message();
         self.sync_clipboard_status();
+        self.sync_ocr_model_ui();
         self.sync_diagnostics();
         self.render_skills();
         self.sync_launcher();
@@ -680,6 +687,10 @@ impl Controller {
                             ui.set_launch_cwd(path.into());
                             self.profile_changed();
                         }
+                        3 => {
+                            ui.set_setting_screenshot_save_dir(path.into());
+                            self.settings_changed();
+                        }
                         _ => {
                             ui.set_setting_code_path(path.into());
                             self.settings_changed();
@@ -722,6 +733,19 @@ impl Controller {
                     self.error(error);
                 }
             }
+            Event::OcrDownloadProgress { percent, file } => {
+                self.receive_ocr_download_progress(percent, file);
+            }
+            Event::OcrDownloadDone(result) => {
+                self.receive_ocr_download_done(result);
+            }
+            Event::OcrResult {
+                request_id,
+                target,
+                result,
+            } => {
+                self.receive_ocr_result(request_id, target, result);
+            }
             Event::SkillsLoaded(result) => self.receive_skills(result, false),
             Event::SkillsSubmitted(result) => self.receive_skills(result, true),
             Event::SkillFolderPicked(path) => self.import_skill_folder(path),
@@ -759,9 +783,10 @@ fn arguments() -> Result<(UiPage, String), String> {
                     Some("diagnostics") => UiPage::Diagnostics,
                     Some("skills") => UiPage::Skills,
                     Some("clipboard") => UiPage::Clipboard,
+                    Some("screenshot") => UiPage::Screenshot,
                     _ => {
                         return Err(
-                            "--page expects projects/windows/settings/diagnostics/skills/clipboard"
+                            "--page expects projects/windows/settings/diagnostics/skills/clipboard/screenshot"
                                 .into(),
                         );
                     }
@@ -856,6 +881,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_set_clipboard_suspended(|paused| {
         with_controller(|controller| controller.set_clipboard_suspended(paused))
     });
+    ui.on_take_screenshot(|| {
+        with_controller(|c| {
+            if let Err(err) = c.start_screenshot(true) {
+                c.error(err);
+            }
+        });
+    });
+    ui.on_download_ocr_model(|| {
+        with_controller(|c| c.start_ocr_model_download(false));
+    });
+    ui.on_cancel_ocr_download(|| with_controller(Controller::cancel_ocr_model_download));
+    ui.on_delete_ocr_model(|| with_controller(Controller::delete_ocr_model));
     ui.on_confirm_action(|yes| with_controller(|c| c.confirm(yes)));
     ui.on_open_link(|index| with_controller(|c| c.send(Work::Link(index))));
     skills::connect_callbacks(&ui);

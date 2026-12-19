@@ -759,3 +759,81 @@ msgstr ""
 msgctxt "rust.clipboard_disabled_hint"
 msgid "Cross-machine clipboard is turned off."
 msgstr ""
+
+msgctxt "rust.shortcut_conflict_screenshot"
+msgid "Already used to start screenshot capture. Choose another shortcut."
+msgstr ""
+
+msgctxt "rust.config_error_screenshot_save_dir"
+msgid "Invalid screenshot quick-save folder."
+msgstr ""
+
+msgctxt "rust.config_error_ocr_mirror"
+msgid "Enter a valid http:// or https:// mirror URL, or leave it empty."
+msgstr ""
+
+msgctxt "rust.screenshot_region_block"
+msgid "Smart region"
+msgstr ""
+
+msgctxt "rust.screenshot_region_window"
+msgid "Window"
+msgstr ""
+
+msgctxt "rust.screenshot_region_screen"
+msgid "Screen"
+msgstr ""
+
+msgctxt "rust.screenshot_color_copied"
+msgid "Copied color {hex}"
+msgstr ""
+
+msgctxt "rust.screenshot_copied"
+msgid "Screenshot copied to clipboard."
+msgstr ""
+
+msgctxt "rust.screenshot_saved"
+msgid "Screenshot saved to {path}"
+msgstr ""
+
+msgctxt "rust.screenshot_text_copied"
+msgid "Copied text to clipboard."
+msgstr ""
+
+msgctxt "rust.ocr_downloading"
+msgid "Downloading offline OCR model… {percent}%"
+msgstr ""
+
+msgctxt "rust.ocr_model_required"
+msgid "Offline OCR model (~30 MB) is not downloaded yet. Download once to recognize Chinese, English, and code completely offline."
+msgstr ""
+
+msgctxt "rust.ocr_running"
+msgid "Recognizing text offline…"
+msgstr ""
+
+msgctxt "rust.ocr_model_deleted"
+msgid "Offline OCR model removed."
+msgstr ""
+
+msgctxt "rust.ocr_model_ready"
+msgid "Installed locally ({size}). Runs completely offline."
+msgstr ""
+
+msgctxt "rust.ocr_model_not_installed"
+msgid "Not downloaded (~{size}). Downloaded only when you request it."
+msgstr ""
+
+msgctxt "rust.ocr_model_downloaded"
+msgid "Offline OCR model is ready."
+msgstr ""
+
+msgctxt "rust.ocr_no_text_found"
+msgid "No text detected in this selection."
+msgstr ""
+
+msgctxt "rust.ocr_blocks_found"
+msgid "{count} text block recognized"
+msgid_plural "{count} text blocks recognized"
+msgstr[0] ""
+msgstr[1] ""

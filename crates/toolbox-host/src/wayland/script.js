@@ -66,6 +66,67 @@ function show_projects() {
     start_unit('sean-toolbox-show@projects.service');
 }
 
+function collect_screenshot_snapshot() {
+    const windows = [];
+    const list = workspace.stackingOrder ? workspace.stackingOrder : workspace.windowList();
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+        const w = list[i];
+        if (!w || w.minimized || !(w.normalWindow || w.dialog)) {
+            continue;
+        }
+        const caption = String(w.caption || '');
+        if (caption.indexOf('Sean Toolbox · Screenshot') === 0 ||
+            caption.indexOf('Sean Toolbox · Pin') === 0) {
+            continue;
+        }
+        const g = w.frameGeometry;
+        if (!g || g.width < 24 || g.height < 24) {
+            continue;
+        }
+        windows.push({
+            title: caption,
+            rect: {
+                x: Math.round(g.x),
+                y: Math.round(g.y),
+                width: Math.round(g.width),
+                height: Math.round(g.height)
+            }
+        });
+    }
+    const monitors = [];
+    if (workspace.screens) {
+        for (let i = 0; i < workspace.screens.length; i += 1) {
+            const s = workspace.screens[i];
+            const g = s.geometry;
+            if (!g) {
+                continue;
+            }
+            monitors.push({
+                name: String(s.name || ('Screen ' + (i + 1))),
+                rect: {
+                    x: Math.round(g.x),
+                    y: Math.round(g.y),
+                    width: Math.round(g.width),
+                    height: Math.round(g.height)
+                },
+                scale_factor: Number(s.devicePixelRatio || 1.0),
+                primary: i === 0
+            });
+        }
+    }
+    return JSON.stringify({
+        timestamp_ms: Date.now(),
+        windows: windows,
+        monitors: monitors
+    });
+}
+
+function show_screenshot() {
+    const payload = collect_screenshot_snapshot();
+    callDBus('io.github.sean2077.SeanToolbox', '/Screenshot',
+             'io.github.sean2077.SeanToolbox.Screenshot', 'Trigger', payload);
+}
+
 function activate(window) {
     window.minimized = false;
     workspace.activeWindow = window;
@@ -181,15 +242,29 @@ if (LAUNCHER) {
     }
 }
 
+if (SCREENSHOT !== null) {
+    const screenshotKey = SCREENSHOT || 'none';
+    if (!registerShortcut('Sean Toolbox: screenshot',
+                          'Sean Toolbox: screenshot',
+                          screenshotKey, show_screenshot)) {
+        log('could not register ' + screenshotKey + ' for screenshot');
+    }
+}
+
 // Wayland has no client-side skip-taskbar hint. The recent-projects surface is
 // a panel, not a task: keep it out of the taskbar and the window switcher when
 // KWin maps it. The window title is the translated `ui.launcher.title`
 // ("Sean Toolbox · …"); the management window is titled exactly "Sean Toolbox".
 const LAUNCHER_CAPTION = 'Sean Toolbox · ';
+const SCREENSHOT_CAPTION = 'Sean Toolbox · Screenshot';
+const PIN_CAPTION = 'Sean Toolbox · Pin';
 
 function hide_launcher_panel(window) {
-    if (String(window.resourceClass || '').toLowerCase() !== 'sean-toolbox' ||
-        String(window.caption || '').indexOf(LAUNCHER_CAPTION) !== 0) {
+    if (String(window.resourceClass || '').toLowerCase() !== 'sean-toolbox') {
+        return;
+    }
+    const caption = String(window.caption || '');
+    if (caption.indexOf(LAUNCHER_CAPTION) !== 0) {
         return;
     }
     if (!window.skipTaskbar) {
@@ -197,6 +272,14 @@ function hide_launcher_panel(window) {
     }
     if (!window.skipSwitcher) {
         window.skipSwitcher = true;
+    }
+    if (caption.indexOf(SCREENSHOT_CAPTION) === 0 || caption.indexOf(PIN_CAPTION) === 0) {
+        if (!window.keepAbove) {
+            window.keepAbove = true;
+        }
+        if (!window.noBorder) {
+            window.noBorder = true;
+        }
     }
 }
 

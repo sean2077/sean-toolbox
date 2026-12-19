@@ -19,6 +19,9 @@ pub(crate) struct UnloadGuard {
     pub exit_requested: bool,
     pub visible: bool,
     pub launcher_visible: bool,
+    pub screenshot_active: bool,
+    pub has_pins: bool,
+    pub ocr_downloading: bool,
     pub toggling: bool,
     pub dialog_open: bool,
     pub skills_submitting: bool,
@@ -41,6 +44,9 @@ pub(crate) fn compute_unload_delay(guard: UnloadGuard) -> Option<Duration> {
     if guard.exit_requested
         || guard.visible
         || guard.launcher_visible
+        || guard.screenshot_active
+        || guard.has_pins
+        || guard.ocr_downloading
         || guard.toggling
         || guard.dialog_open
         || guard.skills_submitting
@@ -80,6 +86,9 @@ impl Controller {
         self.end_shortcut_capture();
         // Activation must not move the page underneath an open modal dialog.
         let modal = ui.get_confirm_visible() || ui.get_import_visible() || ui.get_dialog_busy();
+        if page == UiPage::Screenshot && !modal {
+            return self.start_screenshot(false);
+        }
         if page == UiPage::Projects && !modal {
             return self.show_launcher(refresh);
         }
@@ -245,6 +254,9 @@ impl Controller {
             exit_requested: state.exit_requested,
             visible: state.visible,
             launcher_visible: state.launcher_visible,
+            screenshot_active: state.screenshot.session.is_some(),
+            has_pins: !state.pins.pins.is_empty(),
+            ocr_downloading: state.screenshot.ocr_downloading,
             toggling: state.toggling,
             dialog_open: state.dialog_open,
             skills_submitting: state.skills.submitting,
@@ -330,6 +342,18 @@ mod tests {
             },
             UnloadGuard {
                 shortcut_ending: true,
+                ..base
+            },
+            UnloadGuard {
+                screenshot_active: true,
+                ..base
+            },
+            UnloadGuard {
+                has_pins: true,
+                ..base
+            },
+            UnloadGuard {
+                ocr_downloading: true,
                 ..base
             },
         ] {

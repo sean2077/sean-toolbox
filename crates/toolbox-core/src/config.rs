@@ -349,6 +349,37 @@ impl Default for ClipboardSyncConfig {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScreenshotFormat {
+    #[default]
+    Png,
+    Jpeg,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScreenshotConfig {
+    pub enabled: bool,
+    pub hotkey: String,
+    pub quick_save_dir: Option<String>,
+    pub quick_save_format: ScreenshotFormat,
+    /// Optional Hugging Face mirror base URL for offline OCR model downloads.
+    pub ocr_mirror: Option<String>,
+}
+
+impl Default for ScreenshotConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hotkey: "Ctrl+Alt+A".into(),
+            quick_save_dir: None,
+            quick_save_format: ScreenshotFormat::Png,
+            ocr_mirror: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
     pub idle_seconds: u64,
@@ -364,6 +395,7 @@ pub struct Config {
     pub windows: WindowsConfig,
     pub ui: UiConfig,
     pub clipboard: ClipboardSyncConfig,
+    pub screenshot: ScreenshotConfig,
 }
 
 impl Default for Config {
@@ -375,6 +407,7 @@ impl Default for Config {
             windows: WindowsConfig::default(),
             ui: UiConfig::default(),
             clipboard: ClipboardSyncConfig::default(),
+            screenshot: ScreenshotConfig::default(),
         }
     }
 }
@@ -423,6 +456,8 @@ struct GroupedConfig {
     ui: UiConfig,
     #[serde(default)]
     clipboard: ClipboardSyncConfig,
+    #[serde(default)]
+    screenshot: ScreenshotConfig,
 }
 
 impl From<GroupedConfig> for Config {
@@ -434,6 +469,7 @@ impl From<GroupedConfig> for Config {
             windows: config.windows,
             ui: config.ui,
             clipboard: config.clipboard,
+            screenshot: config.screenshot,
         }
     }
 }
@@ -453,6 +489,8 @@ struct LegacyConfig {
     profiles: Vec<AppProfile>,
     #[serde(default)]
     clipboard: ClipboardSyncConfig,
+    #[serde(default)]
+    screenshot: ScreenshotConfig,
 }
 
 impl Default for LegacyConfig {
@@ -470,6 +508,7 @@ impl Default for LegacyConfig {
             vscode_path_override: config.projects.vscode_path,
             profiles: config.windows.profiles,
             clipboard: config.clipboard,
+            screenshot: config.screenshot,
         }
     }
 }
@@ -496,6 +535,7 @@ impl From<LegacyConfig> for Config {
                 idle_seconds: config.ui_idle_seconds,
             },
             clipboard: config.clipboard,
+            screenshot: config.screenshot,
         };
         // Version 1 files are the last flat layout; a missing version stays
         // invalid instead of being silently adopted.
@@ -548,6 +588,8 @@ pub enum ConfigError {
     IdleTimeout,
     /// The recent-projects shortcut does not parse; carries the parser reason.
     LauncherShortcut(String),
+    /// The screenshot shortcut does not parse; carries the parser reason.
+    ScreenshotShortcut(String),
     /// A profile shortcut does not parse: profile id and parser reason.
     ProfileShortcut(String, String),
     QuakeDimensions(String),
@@ -557,6 +599,8 @@ pub enum ConfigError {
     LaunchCandidates(String),
     InvalidLaunchCommand(String),
     InvalidVsCodePath,
+    InvalidScreenshotSaveDir,
+    InvalidOcrMirror,
     Clipboard(ClipboardConfigError),
 }
 
@@ -569,7 +613,9 @@ impl std::fmt::Display for ConfigError {
             Self::InvalidLanguage => f.write_str("Invalid language"),
             Self::TooManyProfiles => f.write_str("At most 100 application profiles are supported"),
             Self::IdleTimeout => f.write_str("UI idle timeout must be between 0 and 3600 seconds"),
-            Self::LauncherShortcut(error) | Self::ProfileShortcut(_, error) => f.write_str(error),
+            Self::LauncherShortcut(error)
+            | Self::ScreenshotShortcut(error)
+            | Self::ProfileShortcut(_, error) => f.write_str(error),
             Self::QuakeDimensions(id) => write!(
                 f,
                 "{id}: Quake dimensions must be between 10 and 100 percent / 下拉窗口宽高须为 10–100%"
@@ -580,6 +626,8 @@ impl std::fmt::Display for ConfigError {
             Self::LaunchCandidates(_) => f.write_str("Each profile needs 1–8 launch candidates"),
             Self::InvalidLaunchCommand(id) => write!(f, "Invalid launch command: {id}"),
             Self::InvalidVsCodePath => f.write_str("Invalid VS Code override"),
+            Self::InvalidScreenshotSaveDir => f.write_str("Invalid screenshot save directory"),
+            Self::InvalidOcrMirror => f.write_str("Invalid OCR mirror URL"),
             Self::Clipboard(reason) => write!(f, "Clipboard: {reason}"),
         }
     }
@@ -614,6 +662,32 @@ impl Config {
             hotkeys.insert(launcher.canonical());
         } else if !self.projects.hotkey.is_empty() {
             HotkeySpec::parse(&self.projects.hotkey).map_err(ConfigError::LauncherShortcut)?;
+        }
+        if !self.screenshot.hotkey.is_empty() {
+            let shot_key = HotkeySpec::parse(&self.screenshot.hotkey)
+                .map_err(ConfigError::ScreenshotShortcut)?;
+            if self.screenshot.enabled && !hotkeys.insert(shot_key.canonical()) {
+                return Err(ConfigError::DuplicateShortcut(
+                    self.screenshot.hotkey.clone(),
+                ));
+            }
+        }
+        if self
+            .screenshot
+            .quick_save_dir
+            .as_ref()
+            .is_some_and(|s| s.contains('\0') || s.len() > 4096)
+        {
+            return Err(ConfigError::InvalidScreenshotSaveDir);
+        }
+        if self.screenshot.ocr_mirror.as_ref().is_some_and(|s| {
+            let trimmed = s.trim();
+            !trimmed.is_empty()
+                && ((!trimmed.starts_with("https://") && !trimmed.starts_with("http://"))
+                    || trimmed.len() > 512
+                    || trimmed.bytes().any(|b| b == 0 || b.is_ascii_control()))
+        }) {
+            return Err(ConfigError::InvalidOcrMirror);
         }
         let mut ids = HashSet::new();
         for p in &self.windows.profiles {
@@ -1231,6 +1305,30 @@ mod tests {
             config.check(),
             Err(ConfigError::LauncherShortcut(_))
         ));
+    }
+
+    #[test]
+    fn screenshot_config_defaults_and_validates_shortcuts_and_mirror() {
+        let mut config = Config::default();
+        assert!(config.screenshot.enabled);
+        assert_eq!(config.screenshot.hotkey, "Ctrl+Alt+A");
+        assert_eq!(config.screenshot.quick_save_format, ScreenshotFormat::Png);
+        assert!(config.check().is_ok());
+
+        // Colliding with launcher shortcut fails when enabled, succeeds when disabled.
+        config.screenshot.hotkey = config.projects.hotkey.clone();
+        assert!(matches!(
+            config.check(),
+            Err(ConfigError::DuplicateShortcut(_))
+        ));
+        config.screenshot.enabled = false;
+        assert!(config.check().is_ok());
+
+        // Invalid OCR mirror URL rejected.
+        config.screenshot.ocr_mirror = Some("ftp://bad-mirror".into());
+        assert_eq!(config.check(), Err(ConfigError::InvalidOcrMirror));
+        config.screenshot.ocr_mirror = Some("https://hf-mirror.com".into());
+        assert!(config.check().is_ok());
     }
 
     #[test]

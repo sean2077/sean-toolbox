@@ -150,6 +150,7 @@ impl UiProcess {
                     UiPage::Diagnostics => "diagnostics",
                     UiPage::Skills => "skills",
                     UiPage::Clipboard => "clipboard",
+                    UiPage::Screenshot => "screenshot",
                 };
                 let mut command = Command::new(&executable);
                 command

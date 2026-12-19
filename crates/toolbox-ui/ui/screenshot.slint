@@ -1,0 +1,594 @@
+import { LineEdit, TextEdit, Spinner } from "std-widgets.slint";
+import { Theme } from "components.slint";
+
+component ToolChip inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> active: false;
+    in property <bool> accent: false;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 30px;
+    min-width: 30px;
+    border-radius: 6px;
+    background: !root.enabled ? transparent
+        : root.accent ? (touch.has-hover ? #2563EB : #3B82F6)
+        : root.danger ? (touch.has-hover ? #DC2626 : #EF444428)
+        : root.active ? #3B82F6
+        : touch.has-hover ? #FFFFFF22
+        : transparent;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: root.active || root.accent ? 600 : 500;
+            color: !root.enabled ? #94A3B866
+                : root.danger && !touch.has-hover ? #FCA5A5
+                : #F8FAFC;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ColorDot inherits Rectangle {
+    in property <color> swatch;
+    in property <bool> selected: false;
+    callback clicked();
+
+    width: 22px;
+    height: 22px;
+    border-radius: 11px;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? #38BDF8 : #FFFFFF55;
+    background: transparent;
+
+    Rectangle {
+        x: 3px;
+        y: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.swatch;
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ScreenshotOverlayWindow inherits Window {
+    title: "Sean Toolbox · Screenshot";
+    no-frame: true;
+    always-on-top: true;
+    background: #000000;
+
+    in property <string> platform-font-family;
+    default-font-family: root.platform-font-family;
+    default-font-size: 13px;
+
+    in property <int> overlay-index: 0;
+    in property <image> canvas-image;
+    in property <bool> has-selection: false;
+    in property <bool> toolbar-visible: false;
+    in property <length> toolbar-x: 0px;
+    in property <length> toolbar-y: 0px;
+    in property <length> stylebar-x: 0px;
+    in property <length> stylebar-y: 0px;
+    in property <bool> stylebar-visible: false;
+
+    in property <bool> dim-badge-visible: false;
+    in property <length> dim-badge-x: 12px;
+    in property <length> dim-badge-y: 12px;
+    in property <string> dim-badge-text;
+
+    // Active tool: 0=Select, 1=Rect, 2=Ellipse, 3=Arrow, 4=Brush, 5=Highlighter, 6=Text, 7=Mosaic, 8=StepNumber
+    in-out property <int> active-tool: 0;
+    // Color index: 0..5 (Red, Orange, Yellow, Green, Blue, White)
+    in-out property <int> active-color: 0;
+    // Stroke size tier: 0=Small, 1=Medium, 2=Large
+    in-out property <int> active-size: 1;
+    // Mosaic style: 0=Pixelate, 1=GaussianBlur
+    in-out property <int> mosaic-style: 0;
+
+    in property <bool> can-undo: false;
+    in property <bool> can-redo: false;
+    in property <bool> has-selected-annotation: false;
+
+    // Inline native IME text input for Text annotation
+    in-out property <bool> text-editor-visible: false;
+    in property <length> text-editor-x: 40px;
+    in property <length> text-editor-y: 40px;
+    in-out property <string> text-editor-value;
+
+    // Toast feedback (color copied, saved path, error)
+    in property <string> toast-text;
+    in property <bool> toast-error: false;
+
+    // V2 OCR & QR panel
+    in-out property <bool> ocr-panel-visible: false;
+    in property <length> ocr-panel-x: 40px;
+    in property <length> ocr-panel-y: 40px;
+    // 0=Idle, 1=NeedModel, 2=Downloading, 3=Running, 4=Ready, 5=Error
+    in property <int> ocr-state: 0;
+    in property <int> ocr-download-percent: 0;
+    in property <string> ocr-status-text;
+    in-out property <string> ocr-result-text;
+    in property <string> qr-result-text;
+    in property <bool> qr-is-url: false;
+
+    callback pointer-moved(int, float, float, float, float);
+    callback pointer-pressed(int, int, float, float, float, float);
+    callback pointer-released(int, int, float, float, float, float);
+    callback key-action(int, string, bool, bool, bool);
+    callback select-tool(int, int);
+    callback select-color(int, int);
+    callback select-size(int, int);
+    callback select-mosaic-style(int, int);
+    callback undo(int);
+    callback redo(int);
+    callback delete-annotation(int);
+    callback commit-text-editor(int, string);
+    callback cancel-text-editor(int);
+    callback run-ocr(int);
+    callback download-ocr-model(int);
+    callback cancel-ocr-download(int);
+    callback copy-ocr-text(int, string);
+    callback copy-qr-text(int);
+    callback open-qr-url(int);
+    callback close-ocr-panel(int);
+    callback pin-selection(int);
+    callback quick-save(int);
+    callback save-as(int);
+    callback copy-and-finish(int);
+    callback cancel-overlay(int);
+
+    public function focus-canvas() {
+        canvas-keys.focus();
+    }
+
+    public function focus-text-editor() {
+        inline-text-input.focus();
+    }
+
+    canvas-keys := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if root.text-editor-visible {
+                if event.text == Key.Escape {
+                    root.cancel-text-editor(root.overlay-index);
+                    return accept;
+                }
+                return reject;
+            }
+            root.key-action(
+                root.overlay-index,
+                event.text,
+                event.modifiers.control,
+                event.modifiers.shift,
+                event.modifiers.alt,
+            );
+            accept
+        }
+
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.canvas-image;
+            image-fit: fill;
+        }
+
+        canvas-touch := TouchArea {
+            width: 100%;
+            height: 100%;
+            mouse-cursor: root.has-selection && root.active-tool == 0 ? default : crosshair;
+            moved => {
+                root.pointer-moved(
+                    root.overlay-index,
+                    self.mouse-x / 1px,
+                    self.mouse-y / 1px,
+                    root.width / 1px,
+                    root.height / 1px,
+                );
+            }
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    canvas-keys.focus();
+                    let btn = event.button == PointerEventButton.right ? 2
+                        : event.button == PointerEventButton.middle ? 1 : 0;
+                    root.pointer-pressed(
+                        root.overlay-index,
+                        btn,
+                        self.mouse-x / 1px,
+                        self.mouse-y / 1px,
+                        root.width / 1px,
+                        root.height / 1px,
+                    );
+                } else if event.kind == PointerEventKind.up {
+                    let btn = event.button == PointerEventButton.right ? 2
+                        : event.button == PointerEventButton.middle ? 1 : 0;
+                    root.pointer-released(
+                        root.overlay-index,
+                        btn,
+                        self.mouse-x / 1px,
+                        self.mouse-y / 1px,
+                        root.width / 1px,
+                        root.height / 1px,
+                    );
+                }
+            }
+        }
+
+        // Dimension / smart-region pill above selection
+        if root.dim-badge-visible && root.dim-badge-text != "": Rectangle {
+            x: root.dim-badge-x;
+            y: root.dim-badge-y;
+            height: 24px;
+            border-radius: 5px;
+            background: #0F172ADD;
+            border-width: 1px;
+            border-color: #FFFFFF22;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                Text {
+                    text: root.dim-badge-text;
+                    color: #F8FAFC;
+                    font-size: 11px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Inline text annotation editor (native IME support)
+        Rectangle {
+            visible: root.text-editor-visible;
+            x: root.text-editor-x;
+            y: root.text-editor-y;
+            width: 280px;
+            height: 40px;
+            border-radius: 7px;
+            background: #0F172AF0;
+            border-width: 1.5px;
+            border-color: #38BDF8;
+            HorizontalLayout {
+                padding: 4px;
+                spacing: 4px;
+                inline-text-input := LineEdit {
+                    text <=> root.text-editor-value;
+                    placeholder-text: @tr("ui.screenshot.text_placeholder" => "Type annotation…");
+                    horizontal-stretch: 1;
+                    accepted => { root.commit-text-editor(root.overlay-index, root.text-editor-value); }
+                }
+                ToolChip {
+                    label: "✓";
+                    accent: true;
+                    clicked => { root.commit-text-editor(root.overlay-index, root.text-editor-value); }
+                }
+                ToolChip {
+                    label: "×";
+                    clicked => { root.cancel-text-editor(root.overlay-index); }
+                }
+            }
+        }
+
+        // Floating WeChat/Feishu-style main toolbar
+        if root.toolbar-visible: Rectangle {
+            x: root.toolbar-x;
+            y: root.toolbar-y;
+            height: 40px;
+            border-radius: 8px;
+            background: #141923EE;
+            border-width: 1px;
+            border-color: #FFFFFF28;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #00000077;
+            drop-shadow-offset-y: 4px;
+
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-top: 5px;
+                padding-bottom: 5px;
+                spacing: 2px;
+
+                ToolChip { label: @tr("ui.screenshot.tool_select" => "Move"); active: root.active-tool == 0; clicked => { root.select-tool(root.overlay-index, 0); } }
+                ToolChip { label: @tr("ui.screenshot.tool_rect" => "Rect"); active: root.active-tool == 1; clicked => { root.select-tool(root.overlay-index, 1); } }
+                ToolChip { label: @tr("ui.screenshot.tool_ellipse" => "Oval"); active: root.active-tool == 2; clicked => { root.select-tool(root.overlay-index, 2); } }
+                ToolChip { label: @tr("ui.screenshot.tool_arrow" => "Arrow"); active: root.active-tool == 3; clicked => { root.select-tool(root.overlay-index, 3); } }
+                ToolChip { label: @tr("ui.screenshot.tool_brush" => "Pen"); active: root.active-tool == 4; clicked => { root.select-tool(root.overlay-index, 4); } }
+                ToolChip { label: @tr("ui.screenshot.tool_highlight" => "Mark"); active: root.active-tool == 5; clicked => { root.select-tool(root.overlay-index, 5); } }
+                ToolChip { label: @tr("ui.screenshot.tool_text" => "Text"); active: root.active-tool == 6; clicked => { root.select-tool(root.overlay-index, 6); } }
+                ToolChip { label: @tr("ui.screenshot.tool_mosaic" => "Mosaic"); active: root.active-tool == 7; clicked => { root.select-tool(root.overlay-index, 7); } }
+                ToolChip { label: @tr("ui.screenshot.tool_step" => "1·2·3"); active: root.active-tool == 8; clicked => { root.select-tool(root.overlay-index, 8); } }
+
+                Rectangle { width: 1px; height: 20px; background: #FFFFFF26; }
+
+                ToolChip { label: "↶"; enabled: root.can-undo; clicked => { root.undo(root.overlay-index); } }
+                ToolChip { label: "↷"; enabled: root.can-redo; clicked => { root.redo(root.overlay-index); } }
+                if root.has-selected-annotation: ToolChip { label: @tr("ui.screenshot.delete" => "Del"); danger: true; clicked => { root.delete-annotation(root.overlay-index); } }
+
+                Rectangle { width: 1px; height: 20px; background: #FFFFFF26; }
+
+                ToolChip { label: @tr("ui.screenshot.ocr" => "OCR"); active: root.ocr-panel-visible; clicked => { root.run-ocr(root.overlay-index); } }
+                ToolChip { label: @tr("ui.screenshot.pin" => "Pin"); clicked => { root.pin-selection(root.overlay-index); } }
+                ToolChip { label: @tr("ui.screenshot.quick_save" => "Quick"); clicked => { root.quick-save(root.overlay-index); } }
+                ToolChip { label: @tr("ui.screenshot.save" => "Save"); clicked => { root.save-as(root.overlay-index); } }
+
+                Rectangle { width: 1px; height: 20px; background: #FFFFFF26; }
+
+                ToolChip { label: "×"; danger: true; clicked => { root.cancel-overlay(root.overlay-index); } }
+                ToolChip { label: @tr("ui.screenshot.done" => "✓ Copy"); accent: true; clicked => { root.copy-and-finish(root.overlay-index); } }
+            }
+        }
+
+        // Style sub-bar (colors, stroke size, mosaic/blur mode)
+        if root.toolbar-visible && root.stylebar-visible: Rectangle {
+            x: root.stylebar-x;
+            y: root.stylebar-y;
+            height: 34px;
+            border-radius: 7px;
+            background: #141923EE;
+            border-width: 1px;
+            border-color: #FFFFFF24;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 5px;
+                padding-bottom: 5px;
+                spacing: 6px;
+                alignment: center;
+
+                if root.active-tool == 7: HorizontalLayout {
+                    spacing: 4px;
+                    ToolChip { label: @tr("ui.screenshot.mosaic_pixelate" => "Pixelate"); active: root.mosaic-style == 0; clicked => { root.select-mosaic-style(root.overlay-index, 0); } }
+                    ToolChip { label: @tr("ui.screenshot.mosaic_blur" => "Blur"); active: root.mosaic-style == 1; clicked => { root.select-mosaic-style(root.overlay-index, 1); } }
+                }
+
+                if root.active-tool != 7: HorizontalLayout {
+                    spacing: 5px;
+                    alignment: center;
+                    ColorDot { swatch: #EF4444; selected: root.active-color == 0; clicked => { root.select-color(root.overlay-index, 0); } }
+                    ColorDot { swatch: #F97316; selected: root.active-color == 1; clicked => { root.select-color(root.overlay-index, 1); } }
+                    ColorDot { swatch: #EAB308; selected: root.active-color == 2; clicked => { root.select-color(root.overlay-index, 2); } }
+                    ColorDot { swatch: #22C55E; selected: root.active-color == 3; clicked => { root.select-color(root.overlay-index, 3); } }
+                    ColorDot { swatch: #3B82F6; selected: root.active-color == 4; clicked => { root.select-color(root.overlay-index, 4); } }
+                    ColorDot { swatch: #FFFFFF; selected: root.active-color == 5; clicked => { root.select-color(root.overlay-index, 5); } }
+                }
+
+                Rectangle { width: 1px; height: 18px; background: #FFFFFF26; }
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: center;
+                    ToolChip { label: @tr("ui.screenshot.size_s" => "S"); active: root.active-size == 0; clicked => { root.select-size(root.overlay-index, 0); } }
+                    ToolChip { label: @tr("ui.screenshot.size_m" => "M"); active: root.active-size == 1; clicked => { root.select-size(root.overlay-index, 1); } }
+                    ToolChip { label: @tr("ui.screenshot.size_l" => "L"); active: root.active-size == 2; clicked => { root.select-size(root.overlay-index, 2); } }
+                }
+            }
+        }
+
+        // V2 OCR & QR Result Floating Panel
+        if root.ocr-panel-visible: Rectangle {
+            x: root.ocr-panel-x;
+            y: root.ocr-panel-y;
+            width: 360px;
+            height: 300px;
+            border-radius: 10px;
+            background: #141923F5;
+            border-width: 1px;
+            border-color: #FFFFFF30;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: #00000099;
+            drop-shadow-offset-y: 6px;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: @tr("ui.screenshot.ocr_panel_title" => "Text & QR Recognition");
+                        color: #F8FAFC;
+                        font-size: 13px;
+                        font-weight: 600;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    ToolChip { label: "×"; clicked => { root.close-ocr-panel(root.overlay-index); } }
+                }
+
+                // QR code decoded banner
+                if root.qr-result-text != "": Rectangle {
+                    border-radius: 6px;
+                    background: #1E3A8A66;
+                    border-width: 1px;
+                    border-color: #60A5FA66;
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 6px;
+                        Text {
+                            text: @tr("ui.screenshot.qr_detected" => "QR Code Detected");
+                            color: #93C5FD;
+                            font-size: 11px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: root.qr-result-text;
+                            color: #F8FAFC;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ToolChip { label: @tr("ui.screenshot.copy_qr" => "Copy QR"); accent: true; clicked => { root.copy-qr-text(root.overlay-index); } }
+                            if root.qr-is-url: ToolChip { label: @tr("ui.screenshot.open_url" => "Open link"); clicked => { root.open-qr-url(root.overlay-index); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                }
+
+                // OCR State: Need model download
+                if root.ocr-state == 1: VerticalLayout {
+                    spacing: 10px;
+                    vertical-stretch: 1;
+                    alignment: center;
+                    Text {
+                        text: root.ocr-status-text;
+                        color: #CBD5E1;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        ToolChip {
+                            label: @tr("ui.screenshot.download_ocr" => "Download Offline OCR Model (~30 MB)");
+                            accent: true;
+                            clicked => { root.download-ocr-model(root.overlay-index); }
+                        }
+                    }
+                }
+
+                // OCR State: Downloading
+                if root.ocr-state == 2: VerticalLayout {
+                    spacing: 10px;
+                    vertical-stretch: 1;
+                    alignment: center;
+                    Text {
+                        text: root.ocr-status-text;
+                        color: #E2E8F0;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                    }
+                    Rectangle {
+                        height: 8px;
+                        border-radius: 4px;
+                        background: #FFFFFF22;
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            height: 8px;
+                            border-radius: 4px;
+                            width: parent.width * clamp(root.ocr-download-percent, 0, 100) / 100;
+                            background: #3B82F6;
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        ToolChip {
+                            label: @tr("ui.screenshot.cancel_download" => "Cancel download");
+                            danger: true;
+                            clicked => { root.cancel-ocr-download(root.overlay-index); }
+                        }
+                    }
+                }
+
+                // OCR State: Running
+                if root.ocr-state == 3: VerticalLayout {
+                    spacing: 10px;
+                    vertical-stretch: 1;
+                    alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Spinner { indeterminate: true; width: 20px; height: 20px; }
+                        Text {
+                            text: @tr("ui.screenshot.ocr_running" => "Recognizing text offline…");
+                            color: #E2E8F0;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // OCR State: Ready
+                if root.ocr-state == 4: VerticalLayout {
+                    spacing: 8px;
+                    vertical-stretch: 1;
+                    TextEdit {
+                        text <=> root.ocr-result-text;
+                        vertical-stretch: 1;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: root.ocr-status-text;
+                            color: #94A3B8;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        ToolChip {
+                            label: @tr("ui.screenshot.copy_all_text" => "Copy text");
+                            accent: true;
+                            clicked => { root.copy-ocr-text(root.overlay-index, root.ocr-result-text); }
+                        }
+                    }
+                }
+
+                // OCR State: Error
+                if root.ocr-state == 5: VerticalLayout {
+                    spacing: 10px;
+                    vertical-stretch: 1;
+                    alignment: center;
+                    Text {
+                        text: root.ocr-status-text;
+                        color: #FCA5A5;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        ToolChip {
+                            label: @tr("ui.screenshot.retry_ocr" => "Retry");
+                            accent: true;
+                            clicked => { root.run-ocr(root.overlay-index); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Top-center floating toast
+        if root.toast-text != "": Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 18px;
+            height: 32px;
+            border-radius: 16px;
+            background: root.toast-error ? #991B1BEE : #0F172AEE;
+            border-width: 1px;
+            border-color: root.toast-error ? #FCA5A566 : #38BDF866;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                Text {
+                    text: root.toast-text;
+                    color: #F8FAFC;
+                    font-size: 12px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

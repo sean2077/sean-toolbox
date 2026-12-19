@@ -85,6 +85,7 @@ fn start(args: &[String]) -> Result<(), String> {
         Some("show") if args.len() <= 2 => HostCommand::Show(parse_page(
             args.get(1).map(String::as_str).unwrap_or("windows"),
         )?),
+        Some("screenshot") if args.len() == 1 => HostCommand::Show(UiPage::Screenshot),
         Some("toggle") if args.len() == 2 => HostCommand::Toggle {
             id: args[1].clone(),
         },
@@ -188,6 +189,7 @@ fn parse_page(page: &str) -> Result<UiPage, String> {
         "diagnostics" => Ok(UiPage::Diagnostics),
         "skills" => Ok(UiPage::Skills),
         "clipboard" => Ok(UiPage::Clipboard),
+        "screenshot" => Ok(UiPage::Screenshot),
         _ => Err(format!("Unknown page: {page}")),
     }
 }
