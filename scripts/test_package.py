@@ -243,7 +243,7 @@ class PackageTests(unittest.TestCase):
             self.assertIn("Linux custom inventory", extracted.read().decode("utf-8"))
 
     def test_windows_zip_and_cli_licenses_flag(self) -> None:
-        make_fixture_repo(self.repo, version="0.4.0")
+        make_fixture_repo(self.repo, version="9.9.9-fixture")
         write_binaries(self.binaries, windows=True)
         licenses = self.base / "win-licenses.txt"
         write_licenses(licenses, "x86_64-pc-windows-msvc")
@@ -265,15 +265,19 @@ class PackageTests(unittest.TestCase):
             with patch("builtins.print"):
                 self.assertEqual(package.main(), 0)
 
-        archive = self.output / "sean-toolbox-0.4.0-windows-x86_64.zip"
+        archive = self.output / "sean-toolbox-9.9.9-fixture-windows-x86_64.zip"
         self.assertTrue(archive.is_file())
         with zipfile.ZipFile(archive, "r") as zf:
             names = set(zf.namelist())
-            prefix = "sean-toolbox-0.4.0-windows-x86_64"
+            prefix = "sean-toolbox-9.9.9-fixture-windows-x86_64"
             self.assertIn(f"{prefix}/sean-toolbox.exe", names)
             self.assertIn(f"{prefix}/sean-toolbox-ui.exe", names)
             self.assertIn(f"{prefix}/INSTALL.md", names)
             self.assertIn(f"{prefix}/THIRD_PARTY_LICENSES.txt", names)
+            self.assertIn(
+                "README.md fixture content",
+                zf.read(f"{prefix}/README.md").decode("utf-8"),
+            )
 
     def test_write_zip_applies_compresslevel_9(self) -> None:
         staging = self.base / "compress-root" / "pkg"
