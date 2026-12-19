@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -37,6 +37,9 @@ use winit::{
     window::WindowId,
 };
 
+const MAX_IPC_CLIENTS: usize = 8;
+const MAX_CONSECUTIVE_ACCEPT_ERRORS: u32 = 10;
+
 type Reply = mpsc::Sender<Response>;
 pub enum Event {
     Command(Request, Reply),
@@ -44,6 +47,7 @@ pub enum Event {
     Menu(MenuEvent),
     Tray(TrayIconEvent),
     WindowDone(String, Result<String, String>, Option<Reply>),
+    LaunchDone(Result<String, String>, Option<Reply>),
     Capabilities(WindowCapabilities, Option<Reply>),
     Ui(Result<(), String>),
     Warning(String),
@@ -51,15 +55,80 @@ pub enum Event {
     ForegroundChanged(u64),
     #[cfg(windows)]
     ForegroundChecked(Result<(), String>),
-    Quit,
 }
 enum WindowTask {
     Toggle(AppProfile, u64, Option<Reply>),
+    Launch(AppProfile, Option<Reply>),
     Reset,
     Probe(Option<Reply>),
     #[cfg(windows)]
     ForegroundChanged,
     Shutdown,
+}
+
+struct ClientSlotGuard(Arc<AtomicUsize>);
+impl ClientSlotGuard {
+    fn try_acquire(counter: &Arc<AtomicUsize>, limit: usize) -> Option<Self> {
+        let mut current = counter.load(Ordering::Acquire);
+        loop {
+            if current >= limit {
+                return None;
+            }
+            match counter.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Self(counter.clone())),
+                Err(observed) => current = observed,
+            }
+        }
+    }
+}
+impl Drop for ClientSlotGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn handle_ipc_connection(
+    connection: toolbox_ipc::PipeConnection,
+    sender: EventLoopProxy<Event>,
+    stopping: Arc<AtomicBool>,
+    shutdown_ipc: toolbox_ipc::ShutdownHandle,
+    _slot: ClientSlotGuard,
+) {
+    if stopping.load(Ordering::Acquire) {
+        let _ = connection.send(&Response::error("Host is shutting down"));
+        return;
+    }
+    let request = match connection.receive::<Request>() {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = connection.send(&Response::error(e.to_string()));
+            return;
+        }
+    };
+    if stopping.load(Ordering::Acquire) {
+        let _ = connection.send(&Response::error("Host is shutting down"));
+        return;
+    }
+    let quitting =
+        matches!(request.command, HostCommand::Quit) && request.version == PROTOCOL_VERSION;
+    let (tx, rx) = mpsc::channel();
+    if sender.send_event(Event::Command(request, tx)).is_err() {
+        let _ = connection.send(&Response::error("Host is shutting down"));
+        return;
+    }
+    let response = rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap_or_else(|_| Response::error("Host operation timed out"));
+    let _ = connection.send(&response);
+    if quitting && response.ok {
+        stopping.store(true, Ordering::Release);
+        shutdown_ipc.trigger();
+    }
 }
 
 pub fn run(
@@ -99,50 +168,68 @@ pub fn run(
     let sender = proxy.clone();
     let stopping = Arc::new(AtomicBool::new(false));
     let server_stopping = stopping.clone();
+    let shutdown_ipc = server.shutdown_handle();
+    let listener_shutdown = shutdown_ipc.clone();
+    let active_clients = Arc::new(AtomicUsize::new(0));
     let listener = thread::spawn(move || {
-        while !server_stopping.load(Ordering::Relaxed) {
+        let mut consecutive_errors = 0u32;
+        while !server_stopping.load(Ordering::Acquire) {
             let connection = match server.accept() {
-                Ok(c) => c,
-                Err(e) => {
-                    let _ = sender.send_event(Event::Warning(format!("IPC listener stopped: {e}")));
-                    break;
+                Ok(c) => {
+                    consecutive_errors = 0;
+                    c
                 }
-            };
-            if server_stopping.load(Ordering::Relaxed) {
-                break;
-            }
-            let request = match connection.receive::<Request>() {
-                Ok(r) => r,
+                Err(e) if e.is_shutdown() => break,
+                Err(e) if e.is_transient_accept() => {
+                    consecutive_errors = 0;
+                    continue;
+                }
                 Err(e) => {
-                    let _ = connection.send(&Response::error(e.to_string()));
+                    consecutive_errors += 1;
+                    if consecutive_errors == 1 {
+                        let _ = sender.send_event(Event::Warning(format!("IPC accept error: {e}")));
+                    }
+                    if consecutive_errors >= MAX_CONSECUTIVE_ACCEPT_ERRORS {
+                        let _ =
+                            sender.send_event(Event::Warning(format!("IPC listener stopped: {e}")));
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
                     continue;
                 }
             };
-            let quitting =
-                matches!(request.command, HostCommand::Quit) && request.version == PROTOCOL_VERSION;
-            let (tx, rx) = mpsc::channel();
-            if sender.send_event(Event::Command(request, tx)).is_err() {
+            if server_stopping.load(Ordering::Acquire) {
                 break;
             }
-            let response = rx
-                .recv_timeout(Duration::from_secs(5))
-                .unwrap_or_else(|_| Response::error("Host operation timed out"));
-            let _ = connection.send(&response);
-            if quitting && response.ok {
-                let _ = sender.send_event(Event::Quit);
-                break;
+            let Some(slot) = ClientSlotGuard::try_acquire(&active_clients, MAX_IPC_CLIENTS) else {
+                let _ = connection.send(&Response::error("Host IPC is busy; retry shortly"));
+                continue;
+            };
+            let client_sender = sender.clone();
+            let client_stopping = server_stopping.clone();
+            let client_shutdown = listener_shutdown.clone();
+            let spawn_result = thread::Builder::new()
+                .name("ipc-client".into())
+                .spawn(move || {
+                    handle_ipc_connection(
+                        connection,
+                        client_sender,
+                        client_stopping,
+                        client_shutdown,
+                        slot,
+                    );
+                });
+            if let Err(error) = spawn_result {
+                let _ =
+                    sender.send_event(Event::Warning(format!("IPC client worker failed: {error}")));
             }
         }
     });
     let result = event_loop.run_app(&mut app).map_err(|e| e.to_string());
-    stopping.store(true, Ordering::Relaxed);
-    if !listener.is_finished()
-        && let Ok(endpoint) = toolbox_ipc::current_user_endpoint(toolbox_core::HOST_ENDPOINT)
-    {
-        let _ = toolbox_ipc::connect_local(&endpoint, 200);
-    }
-    let _ = listener.join();
+    stopping.store(true, Ordering::Release);
+    shutdown_ipc.trigger();
     drop(app);
+    let _ = listener.join();
     result
 }
 
@@ -172,6 +259,7 @@ struct App {
     pressed: HashSet<u32>,
     shortcut_capture: ShortcutCapture,
     clipboard: ClipboardWorker,
+    quit_replies: Vec<Reply>,
 }
 
 impl App {
@@ -237,6 +325,11 @@ impl App {
                         let _ =
                             worker_proxy.send_event(Event::WindowDone(profile.id, result, reply));
                     }
+                    WindowTask::Launch(profile, reply) => {
+                        let result = toolbox_windows::launch_profile(&profile)
+                            .map(|()| "应用已启动 / Application launched".into());
+                        let _ = worker_proxy.send_event(Event::LaunchDone(result, reply));
+                    }
                     WindowTask::Reset => {}
                     WindowTask::Probe(reply) => {
                         let _ = worker_proxy
@@ -286,6 +379,7 @@ impl App {
             pressed: HashSet::new(),
             shortcut_capture: ShortcutCapture::default(),
             clipboard,
+            quit_replies: Vec::new(),
         })
     }
 
@@ -293,24 +387,34 @@ impl App {
         self.ui.show(page)
     }
 
-    fn launch(&self, id: &str) -> Result<(), String> {
-        if !self.config.windows.enabled {
-            return Err("窗口模块已停用 / Window module is disabled".into());
+    fn launch(&mut self, id: &str, reply: Option<Reply>) {
+        let result: Result<(), String> = (|| {
+            if !self.config.windows.enabled {
+                return Err("窗口模块已停用 / Window module is disabled".into());
+            }
+            let profile = self
+                .config
+                .windows
+                .profiles
+                .iter()
+                .find(|p| p.id == id)
+                .ok_or("Unknown profile")?;
+            if !profile.enabled {
+                return Err("此应用配置已停用 / Profile is disabled".into());
+            }
+            if profile.platform != Platform::current() {
+                return Err("此配置属于其他操作系统 / Profile belongs to another platform".into());
+            }
+            self.window_tx
+                .try_send(WindowTask::Launch(profile.clone(), reply.clone()))
+                .map_err(|_| "Window worker is busy".to_string())
+        })();
+        if let Err(error) = result {
+            self.status.last_action = error.clone();
+            if let Some(reply) = reply {
+                let _ = reply.send(Response::error(error));
+            }
         }
-        let profile = self
-            .config
-            .windows
-            .profiles
-            .iter()
-            .find(|p| p.id == id)
-            .ok_or("Unknown profile")?;
-        if !profile.enabled {
-            return Err("此应用配置已停用 / Profile is disabled".into());
-        }
-        if profile.platform != Platform::current() {
-            return Err("此配置属于其他操作系统 / Profile belongs to another platform".into());
-        }
-        toolbox_windows::launch_profile(profile)
     }
 
     fn toggle(&mut self, id: &str, mut reply: Option<Reply>) {
@@ -340,12 +444,18 @@ impl App {
             }
             #[cfg(target_os = "linux")]
             if self.hotkeys.as_ref().is_some_and(Hotkeys::is_wayland) {
-                let result = self
+                let hotkeys = self
                     .hotkeys
                     .as_ref()
-                    .expect("the Wayland backend was checked above")
-                    .invoke_profile(id)
-                    .or_else(|_| toolbox_windows::launch_profile(profile).map(|_| ()));
+                    .expect("the Wayland backend was checked above");
+                let result = if hotkeys.available() {
+                    hotkeys.invoke_profile(id)
+                } else {
+                    Err(
+                        "Wayland KWin 脚本未加载，请重新保存配置或检查运行状态 / Wayland KWin script is not loaded"
+                            .into(),
+                    )
+                };
                 if let Some(reply) = reply.take() {
                     let _ = reply.send(match &result {
                         Ok(()) => Response::success("应用切换已请求 / Toggle requested"),
@@ -426,10 +536,20 @@ impl App {
         }
         let warnings = hotkeys.commit(prepared);
         self.status.hotkeys = hotkeys.available();
-        self.status
-            .warnings
-            .retain(|s| !s.starts_with("Hotkeys:") || !self.status.hotkeys);
+        self.status.warnings.retain(|s| {
+            !s.starts_with("Hotkeys:") && !s.starts_with("Wayland:") && !s.starts_with("Clipboard:")
+        });
         self.status.warnings.extend(warnings);
+        #[cfg(target_os = "linux")]
+        if hotkeys.is_wayland() {
+            if hotkeys.available() {
+                self.status.backend = "Linux / KWin (Wayland)".into();
+                self.status.window_control = true;
+                self.status.warnings.retain(|w| !w.starts_with("Windows:"));
+            } else {
+                self.status.window_control = false;
+            }
+        }
         let language_changed = self.config.general.language != config.general.language;
         self.config = config;
         self.clipboard.apply(&self.config.clipboard);
@@ -495,7 +615,7 @@ impl App {
         }
     }
 
-    fn command(&mut self, request: Request, reply: Reply) {
+    fn command(&mut self, request: Request, reply: Reply, event_loop: &ActiveEventLoop) {
         if request.version != PROTOCOL_VERSION {
             let _ = reply.send(Response::error("Unsupported protocol version"));
             return;
@@ -529,14 +649,18 @@ impl App {
                 },
                 Err(error) => Response::error(error),
             },
-            HostCommand::ShortcutCapture { token, action } => Response {
-                shortcut_capture: Some(self.shortcut_capture.request(
-                    token,
-                    action,
-                    Instant::now(),
-                )),
-                ..Response::success("Shortcut capture")
-            },
+            HostCommand::ShortcutCapture { token, action } => {
+                let state = if self.hotkeys.as_ref().is_some_and(Hotkeys::is_wayland) {
+                    // KWin owns Wayland shortcuts directly, so the host cannot intercept them.
+                    toolbox_core::ShortcutCaptureState::default()
+                } else {
+                    self.shortcut_capture.request(token, action, Instant::now())
+                };
+                Response {
+                    shortcut_capture: Some(state),
+                    ..Response::success("Shortcut capture")
+                }
+            }
             HostCommand::Status => {
                 if self
                     .window_tx
@@ -565,16 +689,23 @@ impl App {
                 self.toggle(&id, Some(reply));
                 return;
             }
-            HostCommand::Launch { id } => match self.launch(&id) {
-                Ok(()) => self.response("应用已启动 / Application launched", false),
-                Err(e) => Response::error(e),
-            },
-            HostCommand::Quit => self.response("Sean Toolbox stopped", false),
+            HostCommand::Launch { id } => {
+                self.launch(&id, Some(reply));
+                return;
+            }
+            HostCommand::Quit => {
+                self.quit_replies.push(reply);
+                event_loop.exit();
+                return;
+            }
         };
         let _ = reply.send(response);
     }
 
     fn create_tray(&mut self) {
+        // Release the existing icon first so the replacement does not collide
+        // with the same tray/SNI ID or leave a stale icon on failure.
+        self.tray = None;
         self.status
             .warnings
             .retain(|warning| !warning.starts_with("Tray:"));
@@ -687,12 +818,18 @@ impl ApplicationHandler<Event> for App {
             hotkeys.shutdown();
         }
         self.skills.stop();
+        self.clipboard.stop();
         self.stop_window_worker();
+        self.ui.stop();
+        let response = self.response("Sean Toolbox stopped", false);
+        for reply in self.quit_replies.drain(..) {
+            let _ = reply.send(response.clone());
+        }
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         match event {
-            Event::Command(request, reply) => self.command(request, reply),
+            Event::Command(request, reply) => self.command(request, reply, event_loop),
             Event::Hotkey(event) => {
                 if event.state == HotKeyState::Released {
                     self.pressed.remove(&event.id);
@@ -717,11 +854,12 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 match binding {
-                    Some(Binding::Launcher) => {
+                    Some(Binding::Launcher) if self.config.projects.enabled => {
                         if let Err(e) = self.show(UiPage::Projects) {
                             self.status.last_action = e;
                         }
                     }
+                    Some(Binding::Launcher) => {}
                     Some(Binding::Profile(id)) => self.toggle(&id, None),
                     None => {}
                 }
@@ -770,6 +908,21 @@ impl ApplicationHandler<Event> for App {
             Event::Tray(_) => {}
             Event::WindowDone(id, result, reply) => {
                 self.busy.remove(&id);
+                let response = match result {
+                    Ok(message) => {
+                        self.status.last_action = message.clone();
+                        self.response(&message, false)
+                    }
+                    Err(error) => {
+                        self.status.last_action = error.clone();
+                        Response::error(error)
+                    }
+                };
+                if let Some(reply) = reply {
+                    let _ = reply.send(response);
+                }
+            }
+            Event::LaunchDone(result, reply) => {
                 let response = match result {
                     Ok(message) => {
                         self.status.last_action = message.clone();
@@ -833,7 +986,6 @@ impl ApplicationHandler<Event> for App {
                     self.status.warnings.push(format!("Quake focus: {error}"));
                 }
             }
-            Event::Quit => event_loop.exit(),
         }
         #[cfg(windows)]
         if !event_loop.exiting() {
@@ -844,8 +996,13 @@ impl ApplicationHandler<Event> for App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        if let Some(hotkeys) = &mut self.hotkeys {
+            hotkeys.shutdown();
+        }
+        self.skills.stop();
         self.clipboard.stop();
         self.stop_window_worker();
+        self.ui.stop();
     }
 }
 
@@ -914,5 +1071,19 @@ mod tests {
         let (result, cleanup) = toggle_at_revision(7, &revision, || Err("focus denied".into()));
         assert_eq!(result, Err("focus denied".into()));
         assert!(!cleanup);
+    }
+
+    #[test]
+    fn client_slot_guard_bounds_concurrency_and_releases_on_drop() {
+        use super::{Arc, AtomicUsize, ClientSlotGuard};
+        let active = Arc::new(AtomicUsize::new(0));
+        let g1 = ClientSlotGuard::try_acquire(&active, 2).unwrap();
+        let g2 = ClientSlotGuard::try_acquire(&active, 2).unwrap();
+        assert!(ClientSlotGuard::try_acquire(&active, 2).is_none());
+        drop(g1);
+        let g3 = ClientSlotGuard::try_acquire(&active, 2).unwrap();
+        drop(g2);
+        drop(g3);
+        assert_eq!(active.load(Ordering::Acquire), 0);
     }
 }

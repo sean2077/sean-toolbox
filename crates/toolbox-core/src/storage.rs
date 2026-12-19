@@ -79,7 +79,25 @@ impl ConfigStore {
 }
 
 pub fn default_config_path() -> Result<PathBuf, String> {
-    if let Some(path) = env::var_os("SEAN_TOOLBOX_CONFIG") {
+    resolve_config_path(
+        env::var_os("SEAN_TOOLBOX_CONFIG"),
+        env::var_os("LOCALAPPDATA"),
+        env::var_os("XDG_CONFIG_HOME"),
+        env::var_os("HOME"),
+    )
+}
+
+fn absolute_env(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    value.map(PathBuf::from).filter(|path| path.is_absolute())
+}
+
+fn resolve_config_path(
+    override_path: Option<std::ffi::OsString>,
+    local_app_data: Option<std::ffi::OsString>,
+    xdg_config_home: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Result<PathBuf, String> {
+    if let Some(path) = override_path {
         let path = PathBuf::from(path);
         return if path.is_absolute() {
             Ok(path)
@@ -89,23 +107,24 @@ pub fn default_config_path() -> Result<PathBuf, String> {
     }
     #[cfg(windows)]
     {
-        env::var_os("LOCALAPPDATA")
-            .map(|p| PathBuf::from(p).join("SeanToolbox/config.json"))
-            .ok_or("LOCALAPPDATA is unavailable".into())
+        let _ = (xdg_config_home, home);
+        absolute_env(local_app_data)
+            .map(|p| p.join("SeanToolbox/config.json"))
+            .ok_or("LOCALAPPDATA is unavailable or not absolute".into())
     }
     #[cfg(target_os = "macos")]
     {
-        env::var_os("HOME")
-            .map(|p| PathBuf::from(p).join("Library/Application Support/SeanToolbox/config.json"))
-            .ok_or("HOME is unavailable".into())
+        let _ = (local_app_data, xdg_config_home);
+        absolute_env(home)
+            .map(|p| p.join("Library/Application Support/SeanToolbox/config.json"))
+            .ok_or("HOME is unavailable or not absolute".into())
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let root = env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))
-            .ok_or("HOME is unavailable")?;
+        let _ = local_app_data;
+        let root = absolute_env(xdg_config_home)
+            .or_else(|| absolute_env(home).map(|p| p.join(".config")))
+            .ok_or("HOME is unavailable or not absolute")?;
         Ok(root.join("sean-toolbox/config.json"))
     }
 }
@@ -155,5 +174,24 @@ mod tests {
         assert!(store.save(&config).is_err());
         assert_eq!(fs::read(store.path()).unwrap(), original);
         assert!(store.load().is_ok());
+    }
+
+    #[test]
+    fn empty_or_relative_environment_directories_are_rejected() {
+        assert!(
+            resolve_config_path(Some("relative/config.json".into()), None, None, None).is_err()
+        );
+        assert!(
+            resolve_config_path(None, Some("".into()), Some("".into()), Some("".into())).is_err()
+        );
+        assert!(
+            resolve_config_path(
+                None,
+                Some("relative".into()),
+                Some("relative".into()),
+                Some("relative".into()),
+            )
+            .is_err()
+        );
     }
 }

@@ -125,15 +125,17 @@ impl ClipboardWorker {
     }
 
     /// Delete received files. Without a running bridge the cache directory is
-    /// cleared directly.
+    /// cleared on a background thread so large caches never block the event loop.
     pub fn clear_cache(&self) {
         match &self.handle {
             Some(handle) => handle.clear_cache(),
             None => {
-                toolbox_clipboard::transfer::clear_cache(
-                    &toolbox_clipboard::default_cache_dir(),
-                    None,
-                );
+                let cache_dir = toolbox_clipboard::default_cache_dir();
+                let _ = std::thread::Builder::new()
+                    .name("clipboard-clear-cache".into())
+                    .spawn(move || {
+                        toolbox_clipboard::transfer::clear_cache(&cache_dir, None);
+                    });
             }
         }
     }
@@ -159,9 +161,32 @@ impl Drop for ClipboardWorker {
 }
 
 fn host_name() -> String {
-    std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_else(|_| "sean-toolbox".into())
+    let from_env = |key: &str| {
+        std::env::var(key)
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    };
+    if let Some(name) = from_env("HOSTNAME").or_else(|| from_env("COMPUTERNAME")) {
+        return name;
+    }
+    #[cfg(unix)]
+    if let Some(name) = unix_hostname() {
+        return name;
+    }
+    "sean-toolbox".into()
+}
+
+#[cfg(unix)]
+fn unix_hostname() -> Option<String> {
+    let mut buffer = [0u8; 256];
+    let rc = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+    if rc != 0 {
+        return None;
+    }
+    let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+    let name = std::str::from_utf8(&buffer[..end]).ok()?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 #[cfg(test)]
 mod tests {
@@ -200,5 +225,15 @@ mod tests {
         let status = worker.status().unwrap();
         assert!(status.enabled);
         assert!(status.last_error.is_some());
+    }
+
+    #[test]
+    fn host_name_resolves_non_empty_machine_identifier() {
+        let name = host_name();
+        assert!(!name.trim().is_empty());
+        #[cfg(unix)]
+        if let Some(sys) = unix_hostname() {
+            assert!(!sys.is_empty());
+        }
     }
 }

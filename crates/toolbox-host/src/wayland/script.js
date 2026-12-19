@@ -7,8 +7,6 @@
  * systemd template units installed by the host.
  */
 
-const PROFILES = __PROFILES__;
-const LAUNCHER = __LAUNCHER__;
 const LAUNCH_COOLDOWN_MS = 5000;
 
 const cycles = {};
@@ -140,7 +138,7 @@ PROFILES.forEach(function (profile) {
     // An empty shortcut keeps an unbound action so the host can still invoke
     // this toggle; KGlobalAccel already uses "none" for that state.
     const key = profile.hotkey || 'none';
-    if (!registerShortcut('Sean Toolbox: ' + profile.id,
+    if (!registerShortcut('Sean Toolbox: profile:' + profile.id,
                           'Sean Toolbox: ' + profile.name,
                           key, toggle_callback(profile))) {
         log('could not register ' + key + ' for ' + profile.id);
@@ -148,7 +146,7 @@ PROFILES.forEach(function (profile) {
 });
 
 if (LAUNCHER) {
-    if (!registerShortcut('Sean Toolbox: projects',
+    if (!registerShortcut('Sean Toolbox: launcher',
                           'Sean Toolbox: recent projects',
                           LAUNCHER, show_projects)) {
         log('could not register ' + LAUNCHER + ' for recent projects');

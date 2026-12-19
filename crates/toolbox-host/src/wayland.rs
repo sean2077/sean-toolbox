@@ -11,17 +11,20 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::Command,
+    time::Duration,
 };
 use toolbox_core::{Config, HotkeySpec, Platform};
-use zbus::blocking::{Connection, Proxy};
+use zbus::blocking::{Connection, Proxy, connection::Builder};
 
 const SCRIPT_NAME: &str = "sean-toolbox-wayland";
 const SCRIPT: &str = include_str!("wayland/script.js");
 const LAUNCH_UNIT: &str = "sean-toolbox-launch@.service";
 const SHOW_UNIT: &str = "sean-toolbox-show@.service";
 const KWIN_COMPONENT: &str = "kwin";
+const LAUNCHER_ACTION: &str = "Sean Toolbox: launcher";
 const LAUNCHER_RULE_GROUP: &str = "sean-toolbox-launcher-panel";
 const LAUNCHER_RULE_TITLE: &str = "Sean Toolbox · ";
+const DBUS_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A shortcut the KWin script owns and the binding it expects in
 /// KGlobalAccel. KWin keeps the first binding registered for an action name,
@@ -31,6 +34,8 @@ pub struct ShortcutBinding {
     pub action: String,
     pub friendly: String,
     pub keys: Vec<i32>,
+    /// When true, clear an existing binding if present without warning when absent.
+    pub optional: bool,
 }
 
 /// An update the host prepares before committing a configuration change.
@@ -44,6 +49,14 @@ pub struct KWinHotkeys {
     unit_dir: PathBuf,
     executable: PathBuf,
     loaded: bool,
+}
+
+fn session_bus() -> Result<Connection, String> {
+    Builder::session()
+        .map_err(|error| format!("Cannot connect to the session bus: {error}"))?
+        .method_timeout(DBUS_TIMEOUT)
+        .build()
+        .map_err(|error| format!("Cannot connect to the session bus: {error}"))
 }
 
 impl KWinHotkeys {
@@ -63,16 +76,16 @@ impl KWinHotkeys {
                     .into(),
             );
         }
-        let qdbus = qdbus_command()?;
-        query(
-            qdbus,
-            &[
-                "org.kde.KWin",
-                "/Scripting",
-                "org.freedesktop.DBus.Peer.Ping",
-            ],
+        let connection = session_bus()?;
+        let peer = Proxy::new(
+            &connection,
+            "org.kde.KWin",
+            "/Scripting",
+            "org.freedesktop.DBus.Peer",
         )
         .map_err(|error| format!("KWin scripting is not reachable: {error}"))?;
+        peer.call_method("Ping", &())
+            .map_err(|error| format!("KWin scripting is not reachable: {error}"))?;
         let data_dir = data_dir()?.join("sean-toolbox").join("kwin");
         fs::create_dir_all(&data_dir)
             .map_err(|error| format!("Cannot create {}: {error}", data_dir.display()))?;
@@ -136,6 +149,7 @@ impl KWinHotkeys {
     /// in the taskbar. Install a window rule that KWin applies while creating
     /// the window, before the task manager sees it.
     fn sync_launcher_rule(&self) -> Result<(), String> {
+        // Propagate kreadconfig6 failures instead of wiping existing rules.
         let rules = query(
             "kreadconfig6",
             &[
@@ -146,44 +160,9 @@ impl KWinHotkeys {
                 "--key",
                 "rules",
             ],
-        )
-        .unwrap_or_default();
-        let mut groups: Vec<&str> = rules
-            .split(',')
-            .map(str::trim)
-            .filter(|group| !group.is_empty())
-            .collect();
-        if !groups.contains(&LAUNCHER_RULE_GROUP) {
-            groups.push(LAUNCHER_RULE_GROUP);
-        }
-        for (key, value) in launcher_rule_entries() {
-            query(
-                "kwriteconfig6",
-                &[
-                    "--file",
-                    "kwinrulesrc",
-                    "--group",
-                    LAUNCHER_RULE_GROUP,
-                    "--key",
-                    key,
-                    value,
-                ],
-            )?;
-        }
-        query(
-            "kwriteconfig6",
-            &[
-                "--file",
-                "kwinrulesrc",
-                "--group",
-                "General",
-                "--key",
-                "rules",
-                &groups.join(","),
-            ],
         )?;
-        query(
-            "kwriteconfig6",
+        let count_raw = query(
+            "kreadconfig6",
             &[
                 "--file",
                 "kwinrulesrc",
@@ -191,13 +170,76 @@ impl KWinHotkeys {
                 "General",
                 "--key",
                 "count",
-                &groups.len().to_string(),
             ],
         )?;
-        query(
-            qdbus_command()?,
-            &["org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure"],
-        )?;
+        let existing_count = count_raw.trim().parse::<usize>().ok();
+        let (merged_rules, merged_count, list_changed) =
+            merge_kwin_rules(&rules, existing_count, LAUNCHER_RULE_GROUP);
+
+        let entries = launcher_rule_entries();
+        let mut entries_changed = false;
+        for (key, expected) in entries {
+            let current = query(
+                "kreadconfig6",
+                &[
+                    "--file",
+                    "kwinrulesrc",
+                    "--group",
+                    LAUNCHER_RULE_GROUP,
+                    "--key",
+                    key,
+                ],
+            )?;
+            if current != expected {
+                entries_changed = true;
+                query(
+                    "kwriteconfig6",
+                    &[
+                        "--file",
+                        "kwinrulesrc",
+                        "--group",
+                        LAUNCHER_RULE_GROUP,
+                        "--key",
+                        key,
+                        expected,
+                    ],
+                )?;
+            }
+        }
+        if !list_changed && !entries_changed {
+            return Ok(());
+        }
+        if list_changed {
+            query(
+                "kwriteconfig6",
+                &[
+                    "--file",
+                    "kwinrulesrc",
+                    "--group",
+                    "General",
+                    "--key",
+                    "rules",
+                    &merged_rules,
+                ],
+            )?;
+            query(
+                "kwriteconfig6",
+                &[
+                    "--file",
+                    "kwinrulesrc",
+                    "--group",
+                    "General",
+                    "--key",
+                    "count",
+                    &merged_count.to_string(),
+                ],
+            )?;
+        }
+        let connection = session_bus()?;
+        let kwin = Proxy::new(&connection, "org.kde.KWin", "/KWin", "org.kde.KWin")
+            .map_err(|error| format!("Cannot reach KWin: {error}"))?;
+        kwin.call_method("reconfigure", &())
+            .map_err(|error| format!("KWin.reconfigure failed: {error}"))?;
         Ok(())
     }
 
@@ -215,41 +257,36 @@ impl KWinHotkeys {
     /// action, so the host must not need window-enumeration privileges.
     pub fn invoke(&self, profile_id: &str) -> Result<(), String> {
         let title = action_title(profile_id);
-        let qdbus = qdbus_command()?;
-        let names = query(
-            qdbus,
-            &[
-                "org.kde.kglobalaccel",
-                "/component/kwin",
-                "org.kde.kglobalaccel.Component.shortcutNames",
-            ],
-        )?;
-        if !names.lines().any(|line| line.trim() == title) {
+        let connection = session_bus()?;
+        let component = Proxy::new(
+            &connection,
+            "org.kde.kglobalaccel",
+            "/component/kwin",
+            "org.kde.kglobalaccel.Component",
+        )
+        .map_err(|error| format!("Cannot reach KGlobalAccel: {error}"))?;
+        let names: Vec<String> = component
+            .call("shortcutNames", &())
+            .map_err(|error| format!("Cannot read KGlobalAccel shortcuts: {error}"))?;
+        if !names.iter().any(|line| line.trim() == title) {
             return Err(format!("Wayland shortcut {title} is not registered"));
         }
-        query(
-            qdbus,
-            &[
-                "org.kde.kglobalaccel",
-                "/component/kwin",
-                "org.kde.kglobalaccel.Component.invokeShortcut",
-                &title,
-            ],
-        )?;
+        component
+            .call_method("invokeShortcut", &(title.as_str(),))
+            .map_err(|error| format!("Cannot invoke Wayland shortcut {title}: {error}"))?;
         Ok(())
     }
 
     pub fn shutdown(&mut self) {
-        if let Ok(qdbus) = qdbus_command() {
-            let _ = query(
-                qdbus,
-                &[
-                    "org.kde.KWin",
-                    "/Scripting",
-                    "org.kde.kwin.Scripting.unloadScript",
-                    SCRIPT_NAME,
-                ],
-            );
+        if let Ok(connection) = session_bus()
+            && let Ok(scripting) = Proxy::new(
+                &connection,
+                "org.kde.KWin",
+                "/Scripting",
+                "org.kde.kwin.Scripting",
+            )
+        {
+            let _ = scripting.call_method("unloadScript", &(SCRIPT_NAME,));
         }
         self.loaded = false;
     }
@@ -275,14 +312,14 @@ impl KWinHotkeys {
     }
 
     fn write_units(&self) -> Result<(), String> {
+        let escaped_exe = systemd_escape(&self.executable)?;
         let mut changed = false;
         for (name, description, arguments) in [
             (LAUNCH_UNIT, "Sean Toolbox launch %i", "launch %i"),
             (SHOW_UNIT, "Sean Toolbox show %i", "show %i"),
         ] {
             let content = format!(
-                "[Unit]\nDescription={description}\n\n[Service]\nType=oneshot\nExecStart=\"{}\" {arguments}\n",
-                systemd_escape(&self.executable)
+                "[Unit]\nDescription={description}\n\n[Service]\nType=oneshot\nExecStart=\"{escaped_exe}\" {arguments}\n",
             );
             let path = self.unit_dir.join(name);
             let current = fs::read_to_string(&path).ok();
@@ -312,44 +349,29 @@ impl KWinHotkeys {
     }
 
     fn reload(&mut self) -> Result<(), String> {
-        let qdbus = qdbus_command()?;
         let path = self
             .script_path
             .to_str()
             .ok_or("The script path is not valid UTF-8")?;
-        let _ = query(
-            qdbus,
-            &[
-                "org.kde.KWin",
-                "/Scripting",
-                "org.kde.kwin.Scripting.unloadScript",
-                SCRIPT_NAME,
-            ],
-        );
-        query(
-            qdbus,
-            &[
-                "org.kde.KWin",
-                "/Scripting",
-                "org.kde.kwin.Scripting.loadScript",
-                path,
-                SCRIPT_NAME,
-            ],
-        )?;
-        query(
-            qdbus,
-            &["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.start"],
-        )?;
-        let loaded = query(
-            qdbus,
-            &[
-                "org.kde.KWin",
-                "/Scripting",
-                "org.kde.kwin.Scripting.isScriptLoaded",
-                SCRIPT_NAME,
-            ],
-        )?;
-        self.loaded = loaded.trim() == "true";
+        let connection = session_bus()?;
+        let scripting = Proxy::new(
+            &connection,
+            "org.kde.KWin",
+            "/Scripting",
+            "org.kde.kwin.Scripting",
+        )
+        .map_err(|error| format!("Cannot reach KWin scripting: {error}"))?;
+        let _ = scripting.call_method("unloadScript", &(SCRIPT_NAME,));
+        scripting
+            .call_method("loadScript", &(path, SCRIPT_NAME))
+            .map_err(|error| format!("KWin loadScript failed: {error}"))?;
+        scripting
+            .call_method("start", &())
+            .map_err(|error| format!("KWin Scripting.start failed: {error}"))?;
+        let loaded: bool = scripting
+            .call("isScriptLoaded", &(SCRIPT_NAME,))
+            .map_err(|error| format!("KWin isScriptLoaded failed: {error}"))?;
+        self.loaded = loaded;
         if self.loaded {
             Ok(())
         } else {
@@ -358,14 +380,84 @@ impl KWinHotkeys {
     }
 }
 
+/// Merge `group` into `kwinrulesrc`'s `[General] rules` and `count`, preserving
+/// legacy numeric rule groups `[1]..[count]` when `rules` is absent/empty.
+/// Returns `(merged_rules, merged_count, changed)`.
+fn merge_kwin_rules(
+    existing_rules: &str,
+    existing_count: Option<usize>,
+    group: &str,
+) -> (String, usize, bool) {
+    let mut groups: Vec<String> = existing_rules
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if groups.is_empty()
+        && let Some(count) = existing_count
+        && count > 0
+    {
+        for index in 1..=count {
+            groups.push(index.to_string());
+        }
+    }
+    let already_present = groups.iter().any(|entry| entry == group);
+    if !already_present {
+        groups.push(group.to_owned());
+    }
+    let merged_rules = groups.join(",");
+    let merged_count = groups.len();
+    let changed = !already_present
+        || existing_rules.trim() != merged_rules
+        || existing_count != Some(merged_count);
+    (merged_rules, merged_count, changed)
+}
+
 pub fn is_wayland() -> bool {
     env::var("XDG_SESSION_TYPE").is_ok_and(|value| value.eq_ignore_ascii_case("wayland"))
         || env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
 }
 
+/// Format a shortcut using Qt's `QKeySequence::fromString` syntax (`Meta`
+/// instead of `Super`, `Return`/`Esc`/`Space`/`Tab`).
+pub fn qt_shortcut_string(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let Ok(spec) = HotkeySpec::parse(text) else {
+        return text.to_owned();
+    };
+    let mut parts = Vec::new();
+    if spec.ctrl {
+        parts.push("Ctrl");
+    }
+    if spec.alt {
+        parts.push("Alt");
+    }
+    if spec.shift {
+        parts.push("Shift");
+    }
+    if spec.super_key {
+        parts.push("Meta");
+    }
+    let key = match spec.key.as_str() {
+        "SPACE" => "Space",
+        "TAB" => "Tab",
+        "ENTER" => "Return",
+        "ESCAPE" => "Esc",
+        other => other,
+    };
+    parts.push(key);
+    parts.join("+")
+}
+
 /// Render the KWin script for the current configuration. Every enabled
 /// profile on this platform gets an action; a profile without a shortcut is
 /// registered with `none` so the CLI can still invoke its toggle.
+///
+/// Constants are prepended directly instead of chained string replacement so
+/// user-controlled profile text cannot collide with template placeholders.
 pub fn render(config: &Config) -> String {
     let profiles: Vec<serde_json::Value> = if config.windows.enabled {
         config
@@ -378,7 +470,7 @@ pub fn render(config: &Config) -> String {
                     "id": profile.id,
                     "name": profile.name,
                     "matcher": profile.matcher,
-                    "hotkey": profile.hotkey,
+                    "hotkey": qt_shortcut_string(&profile.hotkey),
                     "maximize": profile.maximize,
                     "cycle_continuous": profile.cycle_continuous,
                 })
@@ -387,30 +479,40 @@ pub fn render(config: &Config) -> String {
     } else {
         Vec::new()
     };
-    let launcher = serde_json::to_string(&config.projects.hotkey).unwrap_or_else(|_| "null".into());
+    let launcher_key = if config.projects.enabled && !config.projects.hotkey.is_empty() {
+        Some(qt_shortcut_string(&config.projects.hotkey))
+    } else {
+        None
+    };
+    let launcher = serde_json::to_string(&launcher_key).unwrap_or_else(|_| "null".into());
     let profiles = serde_json::to_string(&profiles).unwrap_or_else(|_| "[]".into());
-    SCRIPT
-        .replace("__PROFILES__", &profiles)
-        .replace("__LAUNCHER__", &launcher)
+    format!("const PROFILES = {profiles};\nconst LAUNCHER = {launcher};\n{SCRIPT}")
 }
 
 fn action_title(profile_id: &str) -> String {
-    format!("Sean Toolbox: {profile_id}")
+    format!("Sean Toolbox: profile:{profile_id}")
 }
 
-/// The bindings the generated script owns. Mirrors `render`: the launcher is
-/// only registered with a non-empty shortcut; every enabled profile on this
-/// platform keeps an action even without a shortcut so a stale binding can be
-/// cleared.
+/// The bindings the generated script owns. Mirrors `render`: when projects are
+/// disabled, emits an optional empty binding so any previously persisted
+/// launcher shortcut is cleared in KGlobalAccel without warning if absent.
 pub fn desired_bindings(config: &Config) -> Vec<ShortcutBinding> {
     let mut bindings = Vec::new();
-    if !config.projects.hotkey.is_empty()
-        && let Some(keys) = qt_keys(&config.projects.hotkey)
-    {
+    if config.projects.enabled && !config.projects.hotkey.is_empty() {
+        if let Some(keys) = qt_keys(&config.projects.hotkey) {
+            bindings.push(ShortcutBinding {
+                action: LAUNCHER_ACTION.into(),
+                friendly: "Sean Toolbox: recent projects".into(),
+                keys,
+                optional: false,
+            });
+        }
+    } else {
         bindings.push(ShortcutBinding {
-            action: action_title("projects"),
+            action: LAUNCHER_ACTION.into(),
             friendly: "Sean Toolbox: recent projects".into(),
-            keys,
+            keys: Vec::new(),
+            optional: true,
         });
     }
     if config.windows.enabled {
@@ -422,6 +524,7 @@ pub fn desired_bindings(config: &Config) -> Vec<ShortcutBinding> {
                 action: action_title(&profile.id),
                 friendly: format!("Sean Toolbox: {}", profile.name),
                 keys: qt_keys(&profile.hotkey).unwrap_or_default(),
+                optional: false,
             });
         }
     }
@@ -438,9 +541,9 @@ fn qt_keys(text: &str) -> Option<Vec<i32>> {
     let key = HotkeySpec::parse(text).ok()?;
     let code = match key.key.as_str() {
         "SPACE" => 0x20,
-        "TAB" => 0x09,
-        "ENTER" => 0x0d,
-        "ESCAPE" => 0x1b,
+        "ESCAPE" => 0x0100_0000,
+        "TAB" => 0x0100_0001,
+        "ENTER" => 0x0100_0004,
         name if name.len() == 1 => i32::from(name.as_bytes()[0]),
         name => {
             let number: i32 = name.strip_prefix('F')?.parse().ok()?;
@@ -494,17 +597,17 @@ fn update_bindings(bindings: &[ShortcutBinding]) -> Result<Vec<String>, String> 
     if bindings.is_empty() {
         return Ok(Vec::new());
     }
-    let connection = Connection::session()
-        .map_err(|error| format!("Cannot connect to the session bus: {error}"))?;
+    let connection = session_bus()?;
     let mut infos = shortcut_infos(&connection)?;
     let missing = |infos: &[ShortcutInfo], binding: &ShortcutBinding| {
-        !infos
-            .iter()
-            .any(|info| info.2 == KWIN_COMPONENT && info.0 == binding.action)
+        !binding.optional
+            && !infos
+                .iter()
+                .any(|info| info.2 == KWIN_COMPONENT && info.0 == binding.action)
     };
     if bindings.iter().any(|binding| missing(&infos, binding)) {
         // KWin may still be executing the script; retry once before warning.
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(100));
         infos = shortcut_infos(&connection)?;
     }
     let global = Proxy::new(
@@ -520,10 +623,12 @@ fn update_bindings(bindings: &[ShortcutBinding]) -> Result<Vec<String>, String> 
             .iter()
             .find(|info| info.2 == KWIN_COMPONENT && info.0 == binding.action)
         else {
-            warnings.push(format!(
-                "Wayland: shortcut {} is not registered",
-                binding.action
-            ));
+            if !binding.optional {
+                warnings.push(format!(
+                    "Wayland: shortcut {} is not registered",
+                    binding.action
+                ));
+            }
             continue;
         };
         if info.6 == binding.keys {
@@ -567,17 +672,6 @@ fn launcher_rule_entries() -> [(&'static str, &'static str); 10] {
     ]
 }
 
-fn qdbus_command() -> Result<&'static str, String> {
-    for candidate in ["qdbus6", "qdbus"] {
-        if env::var_os("PATH").is_some_and(|paths| {
-            env::split_paths(&paths).any(|directory| directory.join(candidate).is_file())
-        }) {
-            return Ok(candidate);
-        }
-    }
-    Err("qdbus6 is required for Wayland global shortcuts / 需要 qdbus6".into())
-}
-
 fn query(program: &str, arguments: &[&str]) -> Result<String, String> {
     let output = Command::new(program)
         .args(arguments)
@@ -595,12 +689,17 @@ fn query(program: &str, arguments: &[&str]) -> Result<String, String> {
     }
 }
 
-fn systemd_escape(executable: &Path) -> String {
-    executable
-        .to_string_lossy()
+fn systemd_escape(executable: &Path) -> Result<String, String> {
+    let text = executable
+        .to_str()
+        .ok_or("Executable path is not valid UTF-8")?;
+    if text.contains(['\n', '\r']) {
+        return Err("Executable path contains a line break".into());
+    }
+    Ok(text
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
-        .replace('%', "%%")
+        .replace('%', "%%"))
 }
 
 fn home_dir() -> Result<PathBuf, String> {
@@ -655,7 +754,25 @@ mod tests {
         assert!(script.contains("\"hotkey\":\"F4\""));
         assert!(script.contains("\"id\":\"code\""));
         assert!(script.contains("\"hotkey\":\"\""));
-        assert!(script.contains(&config.projects.hotkey));
+        assert!(script.contains("\"Ctrl+Alt+Space\""));
+    }
+
+    #[test]
+    fn profile_text_containing_placeholder_tokens_never_breaks_rendered_js() {
+        let mut config = Config::default();
+        config.windows.profiles[0].name = "My __LAUNCHER__ App".into();
+        config.windows.profiles[0].matcher = "__PROFILES__".into();
+        let script = render(&config);
+        assert!(script.contains("\"name\":\"My __LAUNCHER__ App\""));
+        assert!(script.contains("\"matcher\":\"__PROFILES__\""));
+        let first_line = script.lines().next().unwrap();
+        let json = first_line
+            .strip_prefix("const PROFILES = ")
+            .unwrap()
+            .strip_suffix(';')
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed[0]["name"], "My __LAUNCHER__ App");
     }
 
     #[test]
@@ -685,47 +802,103 @@ mod tests {
     }
 
     #[test]
-    fn action_titles_are_stable_for_invoke() {
-        assert_eq!(action_title("vscode"), "Sean Toolbox: vscode");
+    fn kwin_rule_merge_preserves_existing_named_and_legacy_numeric_rules() {
+        assert_eq!(
+            merge_kwin_rules("", None, LAUNCHER_RULE_GROUP),
+            (LAUNCHER_RULE_GROUP.into(), 1, true)
+        );
+        assert_eq!(
+            merge_kwin_rules("rule-a,rule-b", Some(2), LAUNCHER_RULE_GROUP),
+            (format!("rule-a,rule-b,{LAUNCHER_RULE_GROUP}"), 3, true)
+        );
+        assert_eq!(
+            merge_kwin_rules(
+                &format!("rule-a,{LAUNCHER_RULE_GROUP}"),
+                Some(2),
+                LAUNCHER_RULE_GROUP
+            ),
+            (format!("rule-a,{LAUNCHER_RULE_GROUP}"), 2, false)
+        );
+        // Legacy Plasma numeric rules (count=2, [1], [2], no rules key) must be preserved.
+        assert_eq!(
+            merge_kwin_rules("", Some(2), LAUNCHER_RULE_GROUP),
+            (format!("1,2,{LAUNCHER_RULE_GROUP}"), 3, true)
+        );
     }
 
     #[test]
-    fn qt_key_values_match_kglobalaccel() {
-        assert_eq!(qt_keys("Alt+C"), Some(vec![134_217_795]));
-        assert_eq!(qt_keys("F5"), Some(vec![16_777_268]));
-        assert_eq!(qt_keys("Ctrl+Alt+Space"), Some(vec![201_326_624]));
+    fn action_titles_are_distinct_from_launcher_even_for_projects_profile_id() {
+        assert_eq!(action_title("vscode"), "Sean Toolbox: profile:vscode");
+        assert_ne!(action_title("projects"), LAUNCHER_ACTION);
+        assert_ne!(action_title("launcher"), LAUNCHER_ACTION);
+    }
+
+    #[test]
+    fn qt_key_values_and_strings_match_qt6_and_kglobalaccel() {
+        assert_eq!(qt_keys("Alt+C"), Some(vec![0x0800_0000 | 0x43]));
+        assert_eq!(qt_keys("F5"), Some(vec![0x0100_0034]));
+        assert_eq!(
+            qt_keys("Ctrl+Alt+Space"),
+            Some(vec![0x0400_0000 | 0x0800_0000 | 0x20])
+        );
+        assert_eq!(qt_keys("Alt+Tab"), Some(vec![0x0800_0000 | 0x0100_0001]));
+        assert_eq!(qt_keys("Ctrl+Enter"), Some(vec![0x0400_0000 | 0x0100_0004]));
+        assert_eq!(
+            qt_keys("Shift+Escape"),
+            Some(vec![0x0200_0000 | 0x0100_0000])
+        );
+        assert_eq!(qt_keys("Super+F3"), Some(vec![0x1000_0000 | 0x0100_0032]));
         assert_eq!(qt_keys(""), Some(Vec::new()));
         assert_eq!(qt_keys("Ctrl+Alt+Unknown"), None);
+
+        assert_eq!(qt_shortcut_string("Super+F3"), "Meta+F3");
+        assert_eq!(qt_shortcut_string("Ctrl+Alt+Space"), "Ctrl+Alt+Space");
+        assert_eq!(qt_shortcut_string("Alt+Tab"), "Alt+Tab");
+        assert_eq!(qt_shortcut_string("Ctrl+Enter"), "Ctrl+Return");
+        assert_eq!(qt_shortcut_string("Shift+Escape"), "Shift+Esc");
     }
 
     #[test]
-    fn desired_bindings_mirror_the_generated_script() {
-        let config = Config::default();
+    fn desired_bindings_mirror_the_generated_script_and_projects_enabled() {
+        let mut config = Config::default();
         let bindings = desired_bindings(&config);
         assert_eq!(bindings.len(), 4);
         let launcher = bindings
             .iter()
-            .find(|binding| binding.action == "Sean Toolbox: projects")
+            .find(|binding| binding.action == LAUNCHER_ACTION)
             .unwrap();
         assert_eq!(launcher.keys, vec![201_326_624]);
+        assert!(!launcher.optional);
         let terminal = bindings
             .iter()
-            .find(|binding| binding.action == "Sean Toolbox: terminal")
+            .find(|binding| binding.action == action_title("terminal"))
             .unwrap();
         assert!(terminal.keys.is_empty());
         let vscode = bindings
             .iter()
-            .find(|binding| binding.action == "Sean Toolbox: vscode")
+            .find(|binding| binding.action == action_title("vscode"))
             .unwrap();
         assert_eq!(vscode.friendly, "Sean Toolbox: VS Code");
         assert_eq!(vscode.keys, vec![16_777_267]);
+
+        config.projects.enabled = false;
+        let disabled_script = render(&config);
+        assert!(disabled_script.contains("const LAUNCHER = null;"));
+        let disabled_bindings = desired_bindings(&config);
+        let launcher = disabled_bindings
+            .iter()
+            .find(|binding| binding.action == LAUNCHER_ACTION)
+            .unwrap();
+        assert!(launcher.keys.is_empty());
+        assert!(launcher.optional);
     }
 
     #[test]
-    fn systemd_executable_is_quoted_safely() {
+    fn systemd_executable_is_quoted_safely_and_rejects_newlines() {
         assert_eq!(
-            systemd_escape(Path::new("/opt/Sean 100%/sean-toolbox")),
+            systemd_escape(Path::new("/opt/Sean 100%/sean-toolbox")).unwrap(),
             "/opt/Sean 100%%/sean-toolbox"
         );
+        assert!(systemd_escape(Path::new("/opt/bad\nExecStart=/bin/sh")).is_err());
     }
 }

@@ -11,6 +11,11 @@ use std::{
 };
 use toolbox_core::{Response, UiPage, UiRequest};
 
+const WARM_CONNECT_BUDGET: Duration = Duration::from_secs(2);
+const WARM_CONNECT_SLICE_MS: u32 = 100;
+const EXIT_GRACE_DEFAULT: Duration = Duration::from_millis(200);
+const EXIT_GRACE_CLOSING: Duration = Duration::from_secs(2);
+
 pub struct UiProcess {
     tx: mpsc::Sender<Option<UiPage>>,
     stopping: Arc<AtomicBool>,
@@ -25,14 +30,14 @@ impl UiProcess {
         let worker = thread::spawn(move || {
             let mut child: Option<Child> = None;
             let mut endpoint = String::new();
-            let mut generation = 0;
+            let mut generation = 0u64;
             loop {
                 let message = if child.is_some() {
                     rx.recv_timeout(Duration::from_secs(1))
                 } else {
                     rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
                 };
-                let page = match message {
+                let initial_page = match message {
                     Ok(Some(page)) => page,
                     Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -46,7 +51,12 @@ impl UiProcess {
                         continue;
                     }
                 };
-                if stopping_worker.load(Ordering::Relaxed) {
+                // Coalesce burst Show requests so stale presses during slow
+                // startup or shutdown do not replay after the UI is up.
+                let Some(page) = drain_latest_show(&rx, initial_page) else {
+                    break;
+                };
+                if stopping_worker.load(Ordering::Acquire) {
                     break;
                 }
                 let alive = match child.as_mut().map(Child::try_wait) {
@@ -71,55 +81,60 @@ impl UiProcess {
                             );
                         }
                     }
-                    let response: Result<Response, _> = toolbox_ipc::request(
+                    let outcome = activate_warm_ui(
                         &endpoint,
-                        &UiRequest {
-                            page,
-                            readiness_only: false,
-                        },
-                        2_000,
+                        page,
+                        child.as_mut().expect("alive child checked above"),
+                        &stopping_worker,
                     );
-                    let failure = match response {
-                        Ok(response) if response.ok => {
+                    match outcome {
+                        WarmOutcome::Activated => {
                             notify(Ok(()));
                             continue;
                         }
-                        Ok(response) => response.message,
-                        Err(_) => {
-                            "界面未响应，请关闭界面后重试 / The existing UI is not responding"
-                                .into()
-                        }
-                    };
-                    // Closing the last surface can end the UI between the
-                    // initial try_wait and this request. Only a confirmed exit
-                    // permits replacement; a live, unresponsive child is never
-                    // killed or duplicated to satisfy another Show request.
-                    match wait_for_exit(
-                        child.as_mut().expect("alive child checked above"),
-                        &stopping_worker,
-                        Duration::from_millis(200),
-                    ) {
-                        Ok(true) => {
+                        WarmOutcome::Exited => {
                             child = None;
                             cleanup_endpoint(&endpoint);
                         }
-                        Ok(false) => {
-                            if stopping_worker.load(Ordering::Relaxed) {
-                                break;
+                        WarmOutcome::Stopping => break,
+                        WarmOutcome::Failed { message, closing } => {
+                            let grace = if closing {
+                                EXIT_GRACE_CLOSING
+                            } else {
+                                EXIT_GRACE_DEFAULT
+                            };
+                            // Closing the last surface can end the UI between the
+                            // initial try_wait and this request. Only a confirmed exit
+                            // permits replacement; a live, unresponsive child is never
+                            // killed or duplicated to satisfy another Show request.
+                            match wait_for_exit(
+                                child.as_mut().expect("alive child checked above"),
+                                &stopping_worker,
+                                grace,
+                            ) {
+                                Ok(true) => {
+                                    child = None;
+                                    cleanup_endpoint(&endpoint);
+                                }
+                                Ok(false) => {
+                                    if stopping_worker.load(Ordering::Acquire) {
+                                        break;
+                                    }
+                                    notify(Err(message));
+                                    continue;
+                                }
+                                Err(error) => {
+                                    notify(Err(format!("Cannot inspect the UI process: {error}")));
+                                    continue;
+                                }
                             }
-                            notify(Err(failure));
-                            continue;
-                        }
-                        Err(error) => {
-                            notify(Err(format!("Cannot inspect the UI process: {error}")));
-                            continue;
                         }
                     }
                 }
-                if stopping_worker.load(Ordering::Relaxed) {
+                if stopping_worker.load(Ordering::Acquire) {
                     break;
                 }
-                generation += 1;
+                generation = generation.wrapping_add(1);
                 let id = format!("sean-toolbox-ui-{}-{generation}", std::process::id());
                 endpoint = match toolbox_ipc::current_user_endpoint(&id) {
                     Ok(x) => x,
@@ -162,13 +177,15 @@ impl UiProcess {
                 }
                 let started = Instant::now();
                 loop {
-                    if stopping_worker.load(Ordering::Relaxed) {
+                    if stopping_worker.load(Ordering::Acquire) {
                         break;
                     }
                     if child
                         .as_mut()
                         .is_some_and(|c| matches!(c.try_wait(), Ok(Some(_))))
                     {
+                        child = None;
+                        cleanup_endpoint(&endpoint);
                         notify(Err(
                             "界面进程提前退出 / UI process exited during startup".into()
                         ));
@@ -209,10 +226,111 @@ impl UiProcess {
             worker: Some(worker),
         }
     }
+
     pub fn show(&self, page: UiPage) -> Result<(), String> {
         self.tx
             .send(Some(page))
             .map_err(|_| "UI supervisor stopped".into())
+    }
+
+    pub fn stop(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+        let _ = self.tx.send(None);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+enum WarmOutcome {
+    Activated,
+    Exited,
+    Stopping,
+    Failed { message: String, closing: bool },
+}
+
+/// Connect in bounded slices while checking `child.try_wait()` between retries
+/// so an exiting UI never stalls `Show` for the full 2s timeout.
+fn activate_warm_ui(
+    endpoint: &str,
+    page: UiPage,
+    child: &mut Child,
+    stopping: &AtomicBool,
+) -> WarmOutcome {
+    let deadline = Instant::now() + WARM_CONNECT_BUDGET;
+    let mut connection = loop {
+        if stopping.load(Ordering::Acquire) {
+            return WarmOutcome::Stopping;
+        }
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return WarmOutcome::Exited;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return WarmOutcome::Failed {
+                message: "界面未响应，请关闭界面后重试 / The existing UI is not responding".into(),
+                closing: false,
+            };
+        }
+        let slice_ms = remaining
+            .as_millis()
+            .min(u128::from(WARM_CONNECT_SLICE_MS))
+            .max(1) as u32;
+        match toolbox_ipc::connect(endpoint, slice_ms) {
+            Ok(conn) => break conn,
+            Err(error) if error.is_unavailable() => continue,
+            Err(_) => {
+                return WarmOutcome::Failed {
+                    message: "界面未响应，请关闭界面后重试 / The existing UI is not responding"
+                        .into(),
+                    closing: false,
+                };
+            }
+        }
+    };
+    let remaining = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(250));
+    connection.set_timeout(remaining);
+    let result = connection
+        .send(&UiRequest {
+            page,
+            readiness_only: false,
+        })
+        .and_then(|()| connection.receive::<Response>());
+    match result {
+        Ok(response) if response.ok => WarmOutcome::Activated,
+        Ok(response) => WarmOutcome::Failed {
+            closing: is_closing_message(&response.message),
+            message: response.message,
+        },
+        Err(_) => {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                WarmOutcome::Exited
+            } else {
+                WarmOutcome::Failed {
+                    message: "界面未响应，请关闭界面后重试 / The existing UI is not responding"
+                        .into(),
+                    closing: false,
+                }
+            }
+        }
+    }
+}
+
+fn is_closing_message(message: &str) -> bool {
+    message.eq_ignore_ascii_case("UI is closing")
+}
+
+/// Coalesce queued `Show` pages to the most recent page while preserving any
+/// queued shutdown sentinel (`None`).
+fn drain_latest_show(rx: &mpsc::Receiver<Option<UiPage>>, mut latest: UiPage) -> Option<UiPage> {
+    loop {
+        match rx.try_recv() {
+            Ok(Some(next)) => latest = next,
+            Ok(None) | Err(mpsc::TryRecvError::Disconnected) => return None,
+            Err(mpsc::TryRecvError::Empty) => return Some(latest),
+        }
     }
 }
 
@@ -227,7 +345,7 @@ fn wait_for_exit(
         if child.try_wait()?.is_some() {
             return Ok(true);
         }
-        if stopping.load(Ordering::Relaxed) || started.elapsed() >= grace {
+        if stopping.load(Ordering::Acquire) || started.elapsed() >= grace {
             return Ok(false);
         }
         // Retry only after failed activation, with a small fixed total budget.
@@ -253,11 +371,7 @@ fn cleanup_endpoint(endpoint: &str) {
 
 impl Drop for UiProcess {
     fn drop(&mut self) {
-        self.stopping.store(true, Ordering::Relaxed);
-        let _ = self.tx.send(None);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+        self.stop();
     }
 }
 
@@ -289,6 +403,48 @@ mod tests {
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
+    }
+
+    #[test]
+    fn queued_show_requests_coalesce_to_latest_and_preserve_shutdown() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Some(UiPage::Windows)).unwrap();
+        tx.send(Some(UiPage::Settings)).unwrap();
+        tx.send(Some(UiPage::Clipboard)).unwrap();
+        assert_eq!(
+            drain_latest_show(&rx, UiPage::Projects),
+            Some(UiPage::Clipboard)
+        );
+
+        tx.send(Some(UiPage::Windows)).unwrap();
+        tx.send(None).unwrap();
+        tx.send(Some(UiPage::Projects)).unwrap();
+        assert_eq!(drain_latest_show(&rx, UiPage::Settings), None);
+    }
+
+    #[test]
+    fn exiting_child_aborts_warm_connect_without_waiting_full_timeout() {
+        let mut child = ControlledChild::new();
+        let endpoint = toolbox_ipc::current_user_endpoint(&format!(
+            "sean-toolbox-ui-exit-test-{}",
+            std::process::id()
+        ))
+        .unwrap();
+        let stopping = AtomicBool::new(false);
+        let mut stdin = child.0.stdin.take().unwrap();
+        let closer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            let _ = stdin.write_all(b"close\n");
+        });
+        let started = Instant::now();
+        let outcome = activate_warm_ui(&endpoint, UiPage::Windows, &mut child.0, &stopping);
+        closer.join().unwrap();
+        assert!(matches!(outcome, WarmOutcome::Exited));
+        assert!(
+            started.elapsed() < Duration::from_millis(600),
+            "expected prompt exit detection, took {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

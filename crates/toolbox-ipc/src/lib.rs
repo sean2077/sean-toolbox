@@ -6,6 +6,8 @@
 //! Each connection has one request/response owner. The synchronous handle must
 //! not be cloned for concurrent reads and writes; doing so can deadlock.
 
+use std::time::{Duration, Instant};
+
 use serde::{Serialize, de::DeserializeOwned};
 
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
@@ -14,6 +16,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 pub enum IpcError {
     #[error("IPC is unsupported on this platform")]
     Unsupported,
+    #[error("IPC server is shutting down")]
+    Shutdown,
     #[error("invalid current-user endpoint: {0}")]
     InvalidEndpoint(String),
     #[error("message exceeds the IPC limit")]
@@ -28,6 +32,54 @@ pub enum IpcError {
     },
     #[error("protocol encoding failed: {0}")]
     Protocol(#[from] serde_json::Error),
+}
+
+impl IpcError {
+    /// True when `PipeServer::accept` was cancelled by a shutdown signal.
+    pub fn is_shutdown(&self) -> bool {
+        matches!(self, Self::Shutdown)
+    }
+
+    /// True for per-connection handshake/abort errors that must not stop the accept loop.
+    pub fn is_transient_accept(&self) -> bool {
+        match self {
+            Self::InvalidEndpoint(_) => true,
+            Self::Io { source, .. } => matches!(
+                source.kind(),
+                std::io::ErrorKind::Interrupted
+                    | std::io::ErrorKind::ConnectionAborted
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::WouldBlock
+            ),
+            // ERROR_BROKEN_PIPE (109), ERROR_NO_DATA (232), ERROR_PIPE_NOT_CONNECTED (233),
+            // ERROR_OPERATION_ABORTED (995)
+            Self::Windows { code, .. } => matches!(*code, 109 | 232 | 233 | 995),
+            _ => false,
+        }
+    }
+
+    /// True when no server was reachable at the endpoint (distinct from an RPC timeout).
+    pub fn is_unavailable(&self) -> bool {
+        match self {
+            Self::Io { operation, source }
+                if matches!(*operation, "connect" | "connect Unix socket") =>
+            {
+                matches!(
+                    source.kind(),
+                    std::io::ErrorKind::NotFound
+                        | std::io::ErrorKind::ConnectionRefused
+                        | std::io::ErrorKind::TimedOut
+                )
+            }
+            // ERROR_FILE_NOT_FOUND (2)
+            Self::Windows {
+                operation: "CreateFileW",
+                code: 2,
+            } => true,
+            _ => false,
+        }
+    }
 }
 
 pub fn current_user_endpoint(id: &str) -> Result<String, IpcError> {
@@ -49,29 +101,91 @@ pub fn current_user_endpoint(id: &str) -> Result<String, IpcError> {
 
     #[cfg(unix)]
     {
-        use std::{env, os::unix::ffi::OsStrExt, path::PathBuf};
+        use std::env;
 
         let uid = unsafe { libc::geteuid() };
-        let runtime_root = env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute());
-        let directory = if let Some(root) = runtime_root {
-            root.join("sean-toolbox")
-        } else {
-            PathBuf::from("/tmp").join(format!("sean-toolbox-{uid}"))
-        };
-        ensure_private_directory(&directory, uid)?;
-        let endpoint = directory.join(format!("{id}.sock"));
-        if endpoint.as_os_str().as_bytes().len() > 100 {
-            return Err(IpcError::InvalidEndpoint(
-                "the Unix socket path exceeds 100 bytes".to_owned(),
-            ));
-        }
-        return Ok(endpoint.to_string_lossy().into_owned());
+        return resolve_unix_endpoint(
+            id,
+            uid,
+            env::var_os("XDG_RUNTIME_DIR"),
+            env::var_os("TMPDIR"),
+            env::var_os("HOME"),
+            cfg!(target_os = "macos"),
+        );
     }
 
     #[allow(unreachable_code)]
     Err(IpcError::Unsupported)
+}
+
+#[cfg(unix)]
+fn resolve_unix_endpoint(
+    id: &str,
+    uid: u32,
+    xdg_runtime_dir: Option<std::ffi::OsString>,
+    tmpdir: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+    prefer_macos_tmpdir: bool,
+) -> Result<String, IpcError> {
+    use std::{
+        fs,
+        os::unix::{ffi::OsStrExt, fs::MetadataExt},
+        path::PathBuf,
+    };
+
+    let socket_fits = |dir: &std::path::Path| -> Option<PathBuf> {
+        let candidate = dir.join(format!("{id}.sock"));
+        (candidate.as_os_str().as_bytes().len() <= 100).then_some(candidate)
+    };
+
+    let directory = if let Some(root) = xdg_runtime_dir
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+    {
+        root.join("sean-toolbox")
+    } else if prefer_macos_tmpdir {
+        // On macOS, XDG_RUNTIME_DIR is unset and /tmp is world-writable; prefer
+        // the per-user owner-only $TMPDIR (or ~/Library/Caches/SeanToolbox) when
+        // the resulting socket path fits within the 100-byte Unix limit.
+        let owner_only_dir = |candidate: PathBuf| -> Option<PathBuf> {
+            let meta = fs::symlink_metadata(&candidate).ok()?;
+            if !meta.file_type().is_symlink()
+                && meta.is_dir()
+                && meta.uid() == uid
+                && meta.mode() & 0o077 == 0
+            {
+                let sub = candidate.join("sean-toolbox");
+                socket_fits(&sub).map(|_| sub)
+            } else {
+                None
+            }
+        };
+        tmpdir
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .and_then(owner_only_dir)
+            .or_else(|| {
+                home.map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
+                    .map(|h| h.join("Library/Caches/SeanToolbox"))
+                    .filter(|dir| socket_fits(dir).is_some())
+            })
+            .unwrap_or_else(|| PathBuf::from("/tmp").join(format!("sean-toolbox-{uid}")))
+    } else {
+        PathBuf::from("/tmp").join(format!("sean-toolbox-{uid}"))
+    };
+
+    ensure_private_directory(&directory, uid)?;
+    let endpoint = directory.join(format!("{id}.sock"));
+    if endpoint.as_os_str().as_bytes().len() > 100 {
+        return Err(IpcError::InvalidEndpoint(
+            "the Unix socket path exceeds 100 bytes".to_owned(),
+        ));
+    }
+    endpoint
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| IpcError::InvalidEndpoint("the Unix socket path is not valid UTF-8".into()))
 }
 
 #[cfg(unix)]
@@ -149,6 +263,10 @@ mod platform {
         marker::PhantomData,
         mem::size_of,
         ptr::{null, null_mut},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
         thread,
         time::{Duration, Instant},
     };
@@ -169,8 +287,9 @@ mod platform {
             TOKEN_USER, TokenUser,
         },
         Storage::FileSystem::{
-            CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile,
-            SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
+            CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
+            PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+            WriteFile,
         },
         System::{
             IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
@@ -179,7 +298,8 @@ mod platform {
                 PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
             },
             Threading::{
-                CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
+                CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent,
+                WaitForMultipleObjects, WaitForSingleObject,
             },
         },
     };
@@ -187,10 +307,46 @@ mod platform {
     use super::{IpcError, MAX_MESSAGE_BYTES};
 
     struct Handle(HANDLE);
+    // Owned Win32 handles can be transferred safely between threads.
+    unsafe impl Send for Handle {}
+    impl Handle {
+        fn into_raw(self) -> HANDLE {
+            let raw = self.0;
+            std::mem::forget(self);
+            raw
+        }
+    }
     impl Drop for Handle {
         fn drop(&mut self) {
             unsafe {
                 CloseHandle(self.0);
+            }
+        }
+    }
+
+    struct ShutdownEvent(HANDLE);
+    // Win32 manual-reset events support concurrent SetEvent and WaitForMultipleObjects.
+    unsafe impl Send for ShutdownEvent {}
+    unsafe impl Sync for ShutdownEvent {}
+    impl Drop for ShutdownEvent {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    #[derive(Clone)]
+    pub struct ShutdownHandle {
+        shutdown: Arc<AtomicBool>,
+        event: Arc<ShutdownEvent>,
+    }
+
+    impl ShutdownHandle {
+        pub fn trigger(&self) {
+            self.shutdown.store(true, Ordering::Release);
+            unsafe {
+                SetEvent(self.event.0);
             }
         }
     }
@@ -245,6 +401,9 @@ mod platform {
 
     pub struct PipeServer {
         name: Vec<u16>,
+        next_pipe: Mutex<Option<Handle>>,
+        shutdown: Arc<AtomicBool>,
+        shutdown_event: Arc<ShutdownEvent>,
     }
 
     pub struct PipeConnection {
@@ -366,6 +525,39 @@ mod platform {
             self.pending = false;
             Ok(transferred)
         }
+        fn complete_cancellable(
+            &mut self,
+            immediate: bool,
+            shutdown_event: HANDLE,
+            shutdown: &AtomicBool,
+            operation: &'static str,
+        ) -> Result<(), IpcError> {
+            if !immediate {
+                let code = unsafe { GetLastError() };
+                if code != ERROR_IO_PENDING {
+                    return Err(IpcError::Windows { operation, code });
+                }
+                self.pending = true;
+                let handles = [self.event.0, shutdown_event];
+                let waited = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+                if waited == WAIT_OBJECT_0 + 1 || shutdown.load(Ordering::Acquire) {
+                    return Err(IpcError::Shutdown);
+                }
+                if waited != WAIT_OBJECT_0 {
+                    return Err(last_error("WaitForMultipleObjects"));
+                }
+            }
+            let mut transferred = 0;
+            if unsafe { GetOverlappedResult(self.handle, &*self.state, &mut transferred, 0) } == 0 {
+                let code = unsafe { GetLastError() };
+                if code != ERROR_IO_INCOMPLETE {
+                    self.pending = false;
+                }
+                return Err(IpcError::Windows { operation, code });
+            }
+            self.pending = false;
+            Ok(())
+        }
     }
     impl Drop for Operation {
         fn drop(&mut self) {
@@ -390,20 +582,46 @@ mod platform {
             Ok(())
         }
     }
+
     impl PipeServer {
-        /// Prepares the endpoint. Named-pipe instances are created by accept;
-        /// process-level single-instance ownership is enforced by the host lock.
+        /// Claims the first named-pipe instance exclusively with
+        /// `FILE_FLAG_FIRST_PIPE_INSTANCE`, rejecting duplicate servers on the
+        /// same endpoint.
         pub fn bind(name: &str) -> Result<Self, IpcError> {
             validate_name(name)?;
-            Ok(Self { name: wide(name) })
+            let event = unsafe { CreateEventW(null(), 1, 0, null()) };
+            if event.is_null() {
+                return Err(last_error("CreateEventW"));
+            }
+            let server = Self {
+                name: wide(name),
+                next_pipe: Mutex::new(None),
+                shutdown: Arc::new(AtomicBool::new(false)),
+                shutdown_event: Arc::new(ShutdownEvent(event)),
+            };
+            let first = server.create_instance(true)?;
+            *server.next_pipe.lock().unwrap_or_else(|e| e.into_inner()) = Some(first);
+            Ok(server)
         }
-        pub fn accept(&self) -> Result<PipeConnection, IpcError> {
+
+        pub fn shutdown_handle(&self) -> ShutdownHandle {
+            ShutdownHandle {
+                shutdown: self.shutdown.clone(),
+                event: self.shutdown_event.clone(),
+            }
+        }
+
+        fn create_instance(&self, first: bool) -> Result<Handle, IpcError> {
             let mut descriptor = SecurityDescriptor::current_owner_only()?;
             let attributes = descriptor.attributes();
+            let mut open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
+            if first {
+                open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+            }
             let handle = unsafe {
                 CreateNamedPipeW(
                     self.name.as_ptr(),
-                    PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                    open_mode,
                     PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                     PIPE_UNLIMITED_INSTANCES,
                     64 * 1024,
@@ -413,27 +631,70 @@ mod platform {
                 )
             };
             if handle == INVALID_HANDLE_VALUE {
-                return Err(last_error("CreateNamedPipeW"));
+                Err(last_error("CreateNamedPipeW"))
+            } else {
+                Ok(Handle(handle))
             }
-            let connection = PipeConnection {
-                handle,
-                timeout: Duration::from_secs(5),
-                poisoned: Cell::new(false),
-                _not_sync: PhantomData,
-            };
-            let mut operation = Operation::new(handle)?;
-            let connected = unsafe { ConnectNamedPipe(handle, &mut *operation.state) };
-            if connected == 0 && unsafe { GetLastError() } == ERROR_PIPE_CONNECTED {
-                return Ok(connection);
+        }
+
+        pub fn accept(&self) -> Result<PipeConnection, IpcError> {
+            loop {
+                if self.shutdown.load(Ordering::Acquire) {
+                    return Err(IpcError::Shutdown);
+                }
+                let handle = match self
+                    .next_pipe
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                {
+                    Some(handle) => handle,
+                    None => self.create_instance(false)?,
+                };
+                let raw = handle.0;
+                let mut operation = Operation::new(raw)?;
+                let connected = unsafe { ConnectNamedPipe(raw, &mut *operation.state) };
+                let result = if connected == 0 && unsafe { GetLastError() } == ERROR_PIPE_CONNECTED
+                {
+                    Ok(())
+                } else {
+                    operation.complete_cancellable(
+                        connected != 0,
+                        self.shutdown_event.0,
+                        &self.shutdown,
+                        "ConnectNamedPipe",
+                    )
+                };
+                drop(operation);
+                match result {
+                    Ok(()) => {
+                        // Pre-create the next listening instance immediately so
+                        // concurrent clients never see a zero-instance gap.
+                        if !self.shutdown.load(Ordering::Acquire)
+                            && let Ok(next) = self.create_instance(false)
+                        {
+                            *self.next_pipe.lock().unwrap_or_else(|e| e.into_inner()) = Some(next);
+                        }
+                        return Ok(PipeConnection {
+                            handle: handle.into_raw(),
+                            timeout: Duration::from_secs(5),
+                            poisoned: Cell::new(false),
+                            _not_sync: PhantomData,
+                        });
+                    }
+                    Err(IpcError::Shutdown) => return Err(IpcError::Shutdown),
+                    Err(error) if error.is_transient_accept() => continue,
+                    Err(error) => return Err(error),
+                }
             }
-            // An accept may wait indefinitely; once connected, every read and
-            // write uses the bounded connection timeout.
-            operation.complete(connected != 0, None, "ConnectNamedPipe")?;
-            Ok(connection)
         }
     }
 
     impl PipeConnection {
+        pub fn set_timeout(&mut self, timeout: Duration) {
+            self.timeout = timeout.max(Duration::from_millis(1));
+        }
+
         pub fn send<T: Serialize>(&self, message: &T) -> Result<(), IpcError> {
             let payload = serde_json::to_vec(message)?;
             if payload.len() > MAX_MESSAGE_BYTES {
@@ -541,6 +802,7 @@ mod platform {
         let name = wide(name);
         let started = Instant::now();
         let timeout = Duration::from_millis(u64::from(timeout_ms));
+        let mut backoff = Duration::from_millis(2);
         loop {
             let handle = unsafe {
                 CreateFileW(
@@ -557,7 +819,7 @@ mod platform {
             if handle != INVALID_HANDLE_VALUE {
                 return Ok(PipeConnection {
                     handle,
-                    timeout,
+                    timeout: timeout.max(Duration::from_millis(1)),
                     poisoned: Cell::new(false),
                     _not_sync: PhantomData,
                 });
@@ -579,11 +841,14 @@ mod platform {
                     ),
                 });
             }
-            let wait_ms = remaining.as_millis().min(100) as u32;
-            unsafe {
-                WaitNamedPipeW(name.as_ptr(), wait_ms);
+            if code == ERROR_PIPE_BUSY {
+                let wait_ms = remaining.as_millis().min(50) as u32;
+                unsafe {
+                    WaitNamedPipeW(name.as_ptr(), wait_ms);
+                }
             }
-            thread::sleep(Duration::from_millis(1));
+            thread::sleep(backoff.min(remaining));
+            backoff = (backoff * 2).min(Duration::from_millis(25));
         }
     }
     fn wide(value: &str) -> Vec<u16> {
@@ -604,13 +869,19 @@ mod platform {
         fs,
         io::{Read, Write},
         marker::PhantomData,
-        os::unix::{
-            ffi::OsStrExt,
-            fs::{FileTypeExt, MetadataExt, PermissionsExt},
-            io::AsRawFd,
-            net::{UnixListener, UnixStream},
+        os::{
+            fd::{AsRawFd, FromRawFd, OwnedFd},
+            unix::{
+                ffi::OsStrExt,
+                fs::{FileTypeExt, MetadataExt, PermissionsExt},
+                net::{UnixListener, UnixStream},
+            },
         },
         path::{Path, PathBuf},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
         thread,
         time::{Duration, Instant},
     };
@@ -619,20 +890,85 @@ mod platform {
 
     use super::{IpcError, MAX_MESSAGE_BYTES, ensure_private_directory};
 
+    #[derive(Clone)]
+    pub struct ShutdownHandle {
+        shutdown: Arc<AtomicBool>,
+        wake_write: Arc<Mutex<Option<OwnedFd>>>,
+    }
+
+    impl ShutdownHandle {
+        pub fn trigger(&self) {
+            self.shutdown.store(true, Ordering::Release);
+            if let Some(fd) = self
+                .wake_write
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            {
+                let byte = [1u8; 1];
+                let _ = unsafe { libc::write(fd.as_raw_fd(), byte.as_ptr().cast(), 1) };
+            }
+        }
+    }
+
+    fn create_wake_pipe() -> Result<(OwnedFd, OwnedFd), IpcError> {
+        let mut fds = [0 as libc::c_int; 2];
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(IpcError::Io {
+                operation: "create wakeup pipe",
+                source: std::io::Error::last_os_error(),
+            });
+        }
+        let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+        let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+        for fd in [read_fd.as_raw_fd(), write_fd.as_raw_fd()] {
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            if flags == -1
+                || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } == -1
+            {
+                return Err(IpcError::Io {
+                    operation: "configure wakeup pipe cloexec",
+                    source: std::io::Error::last_os_error(),
+                });
+            }
+            let status = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+            if status == -1
+                || unsafe { libc::fcntl(fd, libc::F_SETFL, status | libc::O_NONBLOCK) } == -1
+            {
+                return Err(IpcError::Io {
+                    operation: "configure wakeup pipe nonblocking",
+                    source: std::io::Error::last_os_error(),
+                });
+            }
+        }
+        Ok((read_fd, write_fd))
+    }
+
     pub struct PipeServer {
         listener: UnixListener,
         path: PathBuf,
         device: u64,
         inode: u64,
+        shutdown: Arc<AtomicBool>,
+        wake_read: OwnedFd,
+        wake_write: Arc<Mutex<Option<OwnedFd>>>,
     }
 
     pub struct PipeConnection {
         stream: UnixStream,
+        timeout: Duration,
+        poisoned: Cell<bool>,
         _not_sync: PhantomData<Cell<()>>,
     }
 
     impl Drop for PipeServer {
         fn drop(&mut self) {
+            self.shutdown.store(true, Ordering::Release);
+            let _ = self
+                .wake_write
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
             if let Ok(metadata) = fs::symlink_metadata(&self.path)
                 && metadata.file_type().is_socket()
                 && metadata.dev() == self.device
@@ -656,91 +992,289 @@ mod platform {
             })?;
             ensure_private_directory(parent, unsafe { libc::geteuid() })?;
             let listener = bind_listener(&path)?;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(|source| {
-                IpcError::Io {
-                    operation: "secure Unix socket",
+            let setup = (|| -> Result<(u64, u64, OwnedFd, OwnedFd), IpcError> {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(
+                    |source| IpcError::Io {
+                        operation: "secure Unix socket",
+                        source,
+                    },
+                )?;
+                let metadata = fs::symlink_metadata(&path).map_err(|source| IpcError::Io {
+                    operation: "inspect Unix socket",
                     source,
+                })?;
+                if !metadata.file_type().is_socket()
+                    || metadata.uid() != unsafe { libc::geteuid() }
+                    || metadata.mode() & 0o077 != 0
+                {
+                    return Err(IpcError::InvalidEndpoint(
+                        "the Unix socket is not owner-only".to_owned(),
+                    ));
                 }
-            })?;
-            let metadata = fs::symlink_metadata(&path).map_err(|source| IpcError::Io {
-                operation: "inspect Unix socket",
-                source,
-            })?;
-            if !metadata.file_type().is_socket()
-                || metadata.uid() != unsafe { libc::geteuid() }
-                || metadata.mode() & 0o077 != 0
-            {
-                let _ = fs::remove_file(&path);
-                return Err(IpcError::InvalidEndpoint(
-                    "the Unix socket is not owner-only".to_owned(),
-                ));
-            }
+                listener
+                    .set_nonblocking(true)
+                    .map_err(|source| IpcError::Io {
+                        operation: "set Unix listener nonblocking",
+                        source,
+                    })?;
+                let (wake_read, wake_write) = create_wake_pipe()?;
+                Ok((metadata.dev(), metadata.ino(), wake_read, wake_write))
+            })();
+            let (device, inode, wake_read, wake_write) = match setup {
+                Ok(values) => values,
+                Err(error) => {
+                    let _ = fs::remove_file(&path);
+                    return Err(error);
+                }
+            };
             Ok(Self {
                 listener,
                 path,
-                device: metadata.dev(),
-                inode: metadata.ino(),
+                device,
+                inode,
+                shutdown: Arc::new(AtomicBool::new(false)),
+                wake_read,
+                wake_write: Arc::new(Mutex::new(Some(wake_write))),
             })
         }
 
+        pub fn shutdown_handle(&self) -> ShutdownHandle {
+            ShutdownHandle {
+                shutdown: self.shutdown.clone(),
+                wake_write: self.wake_write.clone(),
+            }
+        }
+
         pub fn accept(&self) -> Result<PipeConnection, IpcError> {
-            let (stream, _) = self.listener.accept().map_err(|source| IpcError::Io {
-                operation: "accept Unix socket",
-                source,
-            })?;
-            verify_peer(&stream)?;
-            let deadline = Some(Duration::from_secs(5));
-            stream
-                .set_read_timeout(deadline)
-                .and_then(|()| stream.set_write_timeout(deadline))
-                .map_err(|source| IpcError::Io {
-                    operation: "set server socket timeout",
-                    source,
-                })?;
-            Ok(PipeConnection {
-                stream,
-                _not_sync: PhantomData,
-            })
+            loop {
+                if self.shutdown.load(Ordering::Acquire) {
+                    return Err(IpcError::Shutdown);
+                }
+                match self.listener.accept() {
+                    Ok((stream, _)) => {
+                        if self.shutdown.load(Ordering::Acquire) {
+                            return Err(IpcError::Shutdown);
+                        }
+                        // Per-connection peer/setup failures must not kill the accept loop.
+                        if verify_peer(&stream).is_err() {
+                            continue;
+                        }
+                        if stream.set_nonblocking(true).is_err() {
+                            continue;
+                        }
+                        return Ok(PipeConnection {
+                            stream,
+                            timeout: Duration::from_secs(5),
+                            poisoned: Cell::new(false),
+                            _not_sync: PhantomData,
+                        });
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        let mut fds = [
+                            libc::pollfd {
+                                fd: self.listener.as_raw_fd(),
+                                events: libc::POLLIN,
+                                revents: 0,
+                            },
+                            libc::pollfd {
+                                fd: self.wake_read.as_raw_fd(),
+                                events: libc::POLLIN,
+                                revents: 0,
+                            },
+                        ];
+                        let rc = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+                        if rc < 0 {
+                            let err = std::io::Error::last_os_error();
+                            if err.kind() == std::io::ErrorKind::Interrupted {
+                                continue;
+                            }
+                            return Err(IpcError::Io {
+                                operation: "poll Unix socket",
+                                source: err,
+                            });
+                        }
+                        if fds[1].revents != 0 && self.shutdown.load(Ordering::Acquire) {
+                            return Err(IpcError::Shutdown);
+                        }
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::Interrupted
+                                | std::io::ErrorKind::ConnectionAborted
+                                | std::io::ErrorKind::ConnectionReset
+                        ) =>
+                    {
+                        continue;
+                    }
+                    Err(source) => {
+                        return Err(IpcError::Io {
+                            operation: "accept Unix socket",
+                            source,
+                        });
+                    }
+                }
+            }
         }
     }
 
     impl PipeConnection {
+        pub fn set_timeout(&mut self, timeout: Duration) {
+            self.timeout = timeout.max(Duration::from_millis(1));
+        }
+
         pub fn send<T: Serialize>(&self, message: &T) -> Result<(), IpcError> {
             let payload = serde_json::to_vec(message)?;
             if payload.len() > MAX_MESSAGE_BYTES {
                 return Err(IpcError::MessageTooLarge);
             }
-            let mut stream = &self.stream;
-            stream
-                .write_all(&(payload.len() as u32).to_le_bytes())
-                .and_then(|()| stream.write_all(&payload))
-                .map_err(|source| IpcError::Io {
-                    operation: "write Unix socket",
-                    source,
-                })
+            let deadline = Instant::now() + self.timeout;
+            self.write_all_deadline(&(payload.len() as u32).to_le_bytes(), deadline)?;
+            self.write_all_deadline(&payload, deadline)
         }
 
         pub fn receive<T: DeserializeOwned>(&self) -> Result<T, IpcError> {
-            let mut stream = &self.stream;
+            let deadline = Instant::now() + self.timeout;
             let mut length = [0u8; 4];
-            stream
-                .read_exact(&mut length)
-                .map_err(|source| IpcError::Io {
-                    operation: "read Unix socket frame",
-                    source,
-                })?;
+            self.read_exact_deadline(&mut length, deadline, "read Unix socket frame")?;
             let length = u32::from_le_bytes(length) as usize;
             if length > MAX_MESSAGE_BYTES {
+                self.poisoned.set(true);
                 return Err(IpcError::MessageTooLarge);
             }
             let mut payload = vec![0u8; length];
-            stream
-                .read_exact(&mut payload)
-                .map_err(|source| IpcError::Io {
-                    operation: "read Unix socket payload",
-                    source,
-                })?;
+            self.read_exact_deadline(&mut payload, deadline, "read Unix socket payload")?;
             Ok(serde_json::from_slice(&payload)?)
+        }
+
+        fn check_connection(&self) -> Result<(), IpcError> {
+            if self.poisoned.get() {
+                Err(IpcError::Io {
+                    operation: "IPC connection",
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "connection is unusable after an incomplete transfer",
+                    ),
+                })
+            } else {
+                Ok(())
+            }
+        }
+
+        fn read_exact_deadline(
+            &self,
+            mut buffer: &mut [u8],
+            deadline: Instant,
+            operation: &'static str,
+        ) -> Result<(), IpcError> {
+            self.check_connection()?;
+            let mut stream = &self.stream;
+            while !buffer.is_empty() {
+                match stream.read(buffer) {
+                    Ok(0) => {
+                        self.poisoned.set(true);
+                        return Err(IpcError::Io {
+                            operation,
+                            source: std::io::Error::from(std::io::ErrorKind::UnexpectedEof),
+                        });
+                    }
+                    Ok(n) => buffer = &mut buffer[n..],
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if let Err(err) =
+                            poll_fd(self.stream.as_raw_fd(), libc::POLLIN, deadline, operation)
+                        {
+                            self.poisoned.set(true);
+                            return Err(err);
+                        }
+                    }
+                    Err(source) => {
+                        self.poisoned.set(true);
+                        return Err(IpcError::Io { operation, source });
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        fn write_all_deadline(&self, mut buffer: &[u8], deadline: Instant) -> Result<(), IpcError> {
+            self.check_connection()?;
+            let mut stream = &self.stream;
+            while !buffer.is_empty() {
+                match stream.write(buffer) {
+                    Ok(0) => {
+                        self.poisoned.set(true);
+                        return Err(IpcError::Io {
+                            operation: "write Unix socket",
+                            source: std::io::Error::from(std::io::ErrorKind::WriteZero),
+                        });
+                    }
+                    Ok(n) => buffer = &buffer[n..],
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if let Err(err) = poll_fd(
+                            self.stream.as_raw_fd(),
+                            libc::POLLOUT,
+                            deadline,
+                            "write Unix socket",
+                        ) {
+                            self.poisoned.set(true);
+                            return Err(err);
+                        }
+                    }
+                    Err(source) => {
+                        self.poisoned.set(true);
+                        return Err(IpcError::Io {
+                            operation: "write Unix socket",
+                            source,
+                        });
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+
+    fn poll_fd(
+        fd: libc::c_int,
+        events: libc::c_short,
+        deadline: Instant,
+        operation: &'static str,
+    ) -> Result<(), IpcError> {
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(IpcError::Io {
+                    operation,
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "IPC operation timed out",
+                    ),
+                });
+            }
+            let timeout_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+            let mut pfd = libc::pollfd {
+                fd,
+                events,
+                revents: 0,
+            };
+            let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+            if rc > 0 {
+                return Ok(());
+            }
+            if rc == 0 {
+                return Err(IpcError::Io {
+                    operation,
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "IPC operation timed out",
+                    ),
+                });
+            }
+            let source = std::io::Error::last_os_error();
+            if source.kind() != std::io::ErrorKind::Interrupted {
+                return Err(IpcError::Io { operation, source });
+            }
         }
     }
 
@@ -753,13 +1287,15 @@ mod platform {
         }
         let started = Instant::now();
         let timeout = Duration::from_millis(u64::from(timeout_ms));
+        let mut backoff = Duration::from_millis(2);
         loop {
             match verify_socket_path(path) {
                 Ok(()) => {}
                 Err(IpcError::Io { source, .. })
                     if source.kind() == std::io::ErrorKind::NotFound =>
                 {
-                    if started.elapsed() >= timeout {
+                    let remaining = timeout.saturating_sub(started.elapsed());
+                    if remaining.is_zero() {
                         return Err(IpcError::Io {
                             operation: "connect Unix socket",
                             source: std::io::Error::new(
@@ -768,7 +1304,8 @@ mod platform {
                             ),
                         });
                     }
-                    thread::sleep(Duration::from_millis(2));
+                    thread::sleep(backoff.min(remaining));
+                    backoff = (backoff * 2).min(Duration::from_millis(25));
                     continue;
                 }
                 Err(error) => return Err(error),
@@ -776,21 +1313,16 @@ mod platform {
             match UnixStream::connect(path) {
                 Ok(stream) => {
                     verify_peer(&stream)?;
-                    let io_timeout = timeout.max(Duration::from_millis(1));
                     stream
-                        .set_read_timeout(Some(io_timeout))
+                        .set_nonblocking(true)
                         .map_err(|source| IpcError::Io {
-                            operation: "set Unix socket read timeout",
-                            source,
-                        })?;
-                    stream
-                        .set_write_timeout(Some(io_timeout))
-                        .map_err(|source| IpcError::Io {
-                            operation: "set Unix socket write timeout",
+                            operation: "set Unix socket nonblocking",
                             source,
                         })?;
                     return Ok(PipeConnection {
                         stream,
+                        timeout: timeout.max(Duration::from_millis(1)),
+                        poisoned: Cell::new(false),
                         _not_sync: PhantomData,
                     });
                 }
@@ -802,7 +1334,8 @@ mod platform {
                             | std::io::ErrorKind::WouldBlock
                     ) =>
                 {
-                    if started.elapsed() >= timeout {
+                    let remaining = timeout.saturating_sub(started.elapsed());
+                    if remaining.is_zero() {
                         return Err(IpcError::Io {
                             operation: "connect Unix socket",
                             source: std::io::Error::new(
@@ -811,7 +1344,8 @@ mod platform {
                             ),
                         });
                     }
-                    thread::sleep(Duration::from_millis(2));
+                    thread::sleep(backoff.min(remaining));
+                    backoff = (backoff * 2).min(Duration::from_millis(25));
                 }
                 Err(source) => {
                     return Err(IpcError::Io {
@@ -841,10 +1375,16 @@ mod platform {
     }
 
     fn recover_stale_endpoint(path: &Path) -> Result<(), IpcError> {
-        let metadata = fs::symlink_metadata(path).map_err(|source| IpcError::Io {
-            operation: "inspect occupied Unix endpoint",
-            source,
-        })?;
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(source) => {
+                return Err(IpcError::Io {
+                    operation: "inspect occupied Unix endpoint",
+                    source,
+                });
+            }
+        };
         if metadata.file_type().is_symlink()
             || !metadata.file_type().is_socket()
             || metadata.uid() != unsafe { libc::geteuid() }
@@ -867,10 +1407,14 @@ mod platform {
                     std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
                 ) =>
             {
-                fs::remove_file(path).map_err(|source| IpcError::Io {
-                    operation: "remove stale Unix socket",
-                    source,
-                })
+                match fs::remove_file(path) {
+                    Ok(()) => Ok(()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(source) => Err(IpcError::Io {
+                        operation: "remove stale Unix socket",
+                        source,
+                    }),
+                }
             }
             Err(source) => Err(IpcError::Io {
                 operation: "probe occupied Unix endpoint",
@@ -954,9 +1498,17 @@ mod platform {
 
 #[cfg(not(any(windows, unix)))]
 mod platform {
+    use std::time::Duration;
+
     use serde::{Serialize, de::DeserializeOwned};
 
     use super::IpcError;
+
+    #[derive(Clone)]
+    pub struct ShutdownHandle;
+    impl ShutdownHandle {
+        pub fn trigger(&self) {}
+    }
 
     pub struct PipeServer;
     pub struct PipeConnection;
@@ -966,12 +1518,18 @@ mod platform {
             Err(IpcError::Unsupported)
         }
 
+        pub fn shutdown_handle(&self) -> ShutdownHandle {
+            ShutdownHandle
+        }
+
         pub fn accept(&self) -> Result<PipeConnection, IpcError> {
             Err(IpcError::Unsupported)
         }
     }
 
     impl PipeConnection {
+        pub fn set_timeout(&mut self, _timeout: Duration) {}
+
         pub fn send<T: Serialize>(&self, _message: &T) -> Result<(), IpcError> {
             Err(IpcError::Unsupported)
         }
@@ -986,7 +1544,7 @@ mod platform {
     }
 }
 
-pub use platform::{PipeConnection, PipeServer, connect};
+pub use platform::{PipeConnection, PipeServer, ShutdownHandle, connect};
 
 pub type LocalConnection = PipeConnection;
 pub type LocalServer = PipeServer;
@@ -1000,9 +1558,38 @@ pub fn request<Req: Serialize, Resp: DeserializeOwned>(
     request: &Req,
     timeout_ms: u32,
 ) -> Result<Resp, IpcError> {
-    let connection = connect(name, timeout_ms)?;
+    let total = Duration::from_millis(u64::from(timeout_ms));
+    let deadline = Instant::now() + total;
+    let mut connection = connect(name, timeout_ms)?;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() && timeout_ms > 0 {
+        return Err(IpcError::Io {
+            operation: "IPC request",
+            source: std::io::Error::new(std::io::ErrorKind::TimedOut, "IPC request timed out"),
+        });
+    }
+    connection.set_timeout(remaining.max(Duration::from_millis(1)));
     connection.send(request)?;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() && timeout_ms > 0 {
+        return Err(IpcError::Io {
+            operation: "IPC request",
+            source: std::io::Error::new(std::io::ErrorKind::TimedOut, "IPC request timed out"),
+        });
+    }
+    connection.set_timeout(remaining.max(Duration::from_millis(1)));
     connection.receive()
+}
+
+/// Make a bounded local request to the resident host, preserving typed IPC errors.
+pub fn call_result(command: toolbox_core::HostCommand) -> Result<toolbox_core::Response, IpcError> {
+    let endpoint = current_user_endpoint(toolbox_core::HOST_ENDPOINT)?;
+    request(&endpoint, &toolbox_core::Request::new(command), 5_000)
+}
+
+/// Make a bounded local request to the resident host.
+pub fn call(command: toolbox_core::HostCommand) -> Result<toolbox_core::Response, String> {
+    call_result(command).map_err(|e| e.to_string())
 }
 
 #[cfg(all(test, windows))]
@@ -1064,6 +1651,18 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_pipe_bind_is_rejected_and_shutdown_cancels_accept() {
+        let name = test_pipe("exclusive-shutdown");
+        let server = PipeServer::bind(&name).unwrap();
+        assert!(PipeServer::bind(&name).is_err());
+        let shutdown = server.shutdown_handle();
+        let worker = thread::spawn(move || server.accept());
+        thread::sleep(Duration::from_millis(30));
+        shutdown.trigger();
+        assert!(matches!(worker.join().unwrap(), Err(IpcError::Shutdown)));
+    }
+
+    #[test]
     fn transport_rejects_oversized_messages_before_writing() {
         let name = test_pipe("oversized");
         let server = PipeServer::bind(&name).unwrap();
@@ -1112,10 +1711,17 @@ mod tests {
 #[cfg(all(test, unix))]
 mod unix_tests {
     use std::{
+        ffi::OsString,
         fs,
-        os::unix::{fs::PermissionsExt, net::UnixListener},
+        io::Write,
+        os::unix::{
+            ffi::OsStringExt,
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+        },
         path::Path,
         process, thread,
+        time::{Duration, Instant},
     };
 
     use crate::test_protocol::{HostCommand, HostResponse};
@@ -1192,6 +1798,74 @@ mod unix_tests {
     }
 
     #[test]
+    fn shutdown_handle_unblocks_accept_deterministically() {
+        let endpoint = test_endpoint("shutdown");
+        let server = LocalServer::bind(&endpoint).unwrap();
+        let shutdown = server.shutdown_handle();
+        let worker = thread::spawn(move || server.accept());
+        thread::sleep(Duration::from_millis(25));
+        shutdown.trigger();
+        let result = worker.join().unwrap();
+        assert!(matches!(result, Err(IpcError::Shutdown)));
+        assert!(!Path::new(&endpoint).exists());
+    }
+
+    #[test]
+    fn slow_drip_peer_hits_overall_deadline_and_poisons_connection() {
+        let endpoint = test_endpoint("slow-drip");
+        let server = LocalServer::bind(&endpoint).unwrap();
+        let server_thread = thread::spawn(move || {
+            let mut conn = server.accept().unwrap();
+            conn.set_timeout(Duration::from_millis(120));
+            let started = Instant::now();
+            let err = conn.receive::<HostCommand>().unwrap_err();
+            let elapsed = started.elapsed();
+            assert!(
+                matches!(err, IpcError::Io { ref source, .. } if source.kind() == std::io::ErrorKind::TimedOut),
+                "expected timeout, got {err:?}"
+            );
+            assert!(elapsed < Duration::from_secs(1), "took {elapsed:?}");
+            // Subsequent read on poisoned connection must fail immediately with BrokenPipe.
+            assert!(
+                matches!(conn.receive::<HostCommand>(), Err(IpcError::Io { source, .. }) if source.kind() == std::io::ErrorKind::BrokenPipe)
+            );
+        });
+        let mut raw = UnixStream::connect(&endpoint).unwrap();
+        // Send 1 byte every 40ms across a 4-byte frame header + payload (>120ms total).
+        for byte in [10u8, 0, 0, 0, b'x', b'x'] {
+            if raw.write_all(&[byte]).is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        server_thread.join().unwrap();
+    }
+
+    #[test]
+    fn macos_prefers_owner_only_tmpdir_and_non_utf8_runtime_dir_is_rejected() {
+        let uid = unsafe { libc::geteuid() };
+        let temp = std::env::temp_dir().join(format!("sean-toolbox-macos-tmp-{}", process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        fs::create_dir(&temp).unwrap();
+        fs::set_permissions(&temp, fs::Permissions::from_mode(0o700)).unwrap();
+        let endpoint = resolve_unix_endpoint(
+            "test-ep",
+            uid,
+            None,
+            Some(temp.as_os_str().to_owned()),
+            None,
+            true,
+        )
+        .unwrap();
+        assert!(endpoint.starts_with(temp.to_str().unwrap()));
+        let _ = fs::remove_dir_all(&temp);
+
+        let invalid = OsString::from_vec(vec![b'/', b't', b'm', b'p', b'/', 0xff, b'x']);
+        let err = resolve_unix_endpoint("test-ep", uid, Some(invalid), None, None, false);
+        assert!(err.is_err());
+    }
+
+    #[test]
     fn stale_owner_socket_is_recovered_but_active_socket_is_rejected() {
         let endpoint = test_endpoint("stale");
         let stale = UnixListener::bind(&endpoint).unwrap();
@@ -1219,12 +1893,26 @@ mod unix_tests {
         let _connection = connect_local(&endpoint, 5_000).unwrap();
         worker.join().unwrap();
     }
-}
 
-/// Make a bounded local request to the resident host.
-pub fn call(command: toolbox_core::HostCommand) -> Result<toolbox_core::Response, String> {
-    let endpoint = current_user_endpoint(toolbox_core::HOST_ENDPOINT).map_err(|e| e.to_string())?;
-    request(&endpoint, &toolbox_core::Request::new(command), 5_000).map_err(|e| e.to_string())
+    #[test]
+    fn unavailable_endpoint_is_distinct_from_rpc_timeout() {
+        let missing = test_endpoint("missing-unavailable");
+        let err = request::<_, HostResponse>(&missing, &HostCommand::Ping, 40).unwrap_err();
+        assert!(err.is_unavailable(), "expected unavailable, got {err:?}");
+
+        let endpoint = test_endpoint("rpc-timeout");
+        let server = LocalServer::bind(&endpoint).unwrap();
+        let worker = thread::spawn(move || {
+            let _conn = server.accept().unwrap();
+            thread::sleep(Duration::from_millis(200));
+        });
+        let err = request::<_, HostResponse>(&endpoint, &HostCommand::Ping, 60).unwrap_err();
+        assert!(
+            !err.is_unavailable(),
+            "RPC timeout must not look unavailable: {err:?}"
+        );
+        worker.join().unwrap();
+    }
 }
 
 #[cfg(test)]

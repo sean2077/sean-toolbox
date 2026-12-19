@@ -4,7 +4,10 @@ pub mod catalog;
 pub mod generate;
 
 fn main() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales");
+    let manifest_dir = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo CARGO_MANIFEST_DIR"),
+    );
+    let root = manifest_dir.join("../../locales");
     for path in ["rust.pot", "ui.pot", "zh-CN/LC_MESSAGES/toolbox-ui.po"] {
         println!("cargo:rerun-if-changed={}", root.join(path).display());
     }
