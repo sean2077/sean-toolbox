@@ -427,19 +427,22 @@ fn unix_backslash_paths_remain_distinct_from_nested_directories() {
         target_key_with_policy(&slash_path, TargetIdentityPolicy::CaseInsensitiveAscii),
         target_key_with_policy(&backslash_path, TargetIdentityPolicy::CaseInsensitiveAscii),
     );
-    let projects = parse_recent_value_with_policy(
-        &serde_json::json!({
-            "entries": [
-                {"folderUri": {"scheme": "file", "path": "/work/a/b"}},
-                {"folderUri": {"scheme": "file", "path": r"/work/a\b"}}
-            ]
-        })
-        .to_string(),
-        TargetIdentityPolicy::CaseSensitive,
-    )
-    .unwrap();
-    assert_eq!(
-        deduplicate_with_policy(projects, TargetIdentityPolicy::CaseSensitive).len(),
-        2
-    );
+    #[cfg(unix)]
+    {
+        let projects = parse_recent_value_with_policy(
+            &serde_json::json!({
+                "entries": [
+                    {"folderUri": {"scheme": "file", "path": "/work/a/b"}},
+                    {"folderUri": {"scheme": "file", "path": r"/work/a\b"}}
+                ]
+            })
+            .to_string(),
+            TargetIdentityPolicy::CaseSensitive,
+        )
+        .unwrap();
+        assert_eq!(
+            deduplicate_with_policy(projects, TargetIdentityPolicy::CaseSensitive).len(),
+            2
+        );
+    }
 }
