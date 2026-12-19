@@ -2389,3 +2389,35 @@ fn windows_dir_attr_self_nesting_and_blocked_ancestor_helpers() {
     assert!(is_blocked_path(&blocked, "skills/colliding/nested-skill"));
     assert!(!is_blocked_path(&blocked, "skills/colliding-other/nested"));
 }
+
+#[test]
+fn checkout_drop_removes_readonly_packfiles_cleanly() {
+    let parent = tempfile::tempdir().unwrap();
+    let temp = tempfile::Builder::new()
+        .prefix("checkout-")
+        .tempdir_in(parent.path())
+        .unwrap();
+    let temp_path = temp.path().to_path_buf();
+    let pack_dir = temp_path.join("repository.git/objects/pack");
+    fs::create_dir_all(&pack_dir).unwrap();
+    let pack = pack_dir.join("pack-0123.pack");
+    fs::write(&pack, b"packdata").unwrap();
+    let mut perms = fs::metadata(&pack).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&pack, perms).unwrap();
+    let mut dir_perms = fs::metadata(&pack_dir).unwrap().permissions();
+    dir_perms.set_readonly(true);
+    fs::set_permissions(&pack_dir, dir_perms).unwrap();
+
+    let checkout = git::Checkout {
+        _temporary: temp.into(),
+        tree: temp_path.join("tree"),
+        revision: "0".repeat(40),
+        blocked: Vec::new(),
+    };
+    drop(checkout);
+    assert!(
+        !temp_path.exists(),
+        "dropping Checkout must remove read-only .git packfile trees"
+    );
+}

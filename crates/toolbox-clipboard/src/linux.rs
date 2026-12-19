@@ -192,6 +192,7 @@ struct State {
     current_offer: Option<ExtDataControlOfferV1>,
     pending_offers: HashMap<u32, ExtDataControlOfferV1>,
     offers: HashMap<u32, Vec<String>>,
+    active_writers: Arc<AtomicUsize>,
     read_at: Option<Instant>,
     finished: bool,
 }
@@ -211,7 +212,7 @@ impl State {
         if let Some(old) = self.source.take() {
             old.destroy();
         }
-        let data = SourceData::new(content);
+        let data = SourceData::new(content, self.active_writers.clone());
         let mimes = data.mimes.keys().cloned().collect::<Vec<_>>();
         let source = manager.create_data_source(qh, data);
         for mime in mimes {
@@ -238,7 +239,14 @@ impl State {
         if let Some(old) = self.source.take() {
             old.destroy();
         }
-        let source = manager.create_data_source(qh, FileSourceData { id, fetcher });
+        let source = manager.create_data_source(
+            qh,
+            FileSourceData {
+                id,
+                fetcher,
+                active_writers: self.active_writers.clone(),
+            },
+        );
         for mime in FILE_MIMES
             .into_iter()
             .chain([ORIGIN_MIME, PASSWORD_HINT_MIME])
@@ -517,7 +525,7 @@ struct SourceData {
 }
 
 impl SourceData {
-    fn new(content: &ClipboardContent) -> Self {
+    fn new(content: &ClipboardContent, active_writers: Arc<AtomicUsize>) -> Self {
         let mut mimes: HashMap<String, Arc<[u8]>> = HashMap::new();
         if let Some(text) = &content.text {
             let bytes: Arc<[u8]> = Arc::from(text.as_bytes());
@@ -547,7 +555,7 @@ impl SourceData {
         );
         Self {
             mimes,
-            active_writers: Arc::new(AtomicUsize::new(0)),
+            active_writers,
         }
     }
 }
@@ -564,6 +572,7 @@ impl SourceData {
 struct FileSourceData {
     id: String,
     fetcher: Fetcher,
+    active_writers: Arc<AtomicUsize>,
 }
 
 impl FileSourceData {
@@ -893,17 +902,21 @@ impl Dispatch<ExtDataControlSourceV1, FileSourceData> for State {
         match event {
             ext_data_control_source_v1::Event::Send { mime_type, fd } => {
                 // The file list may wait for the transfer; never block the
-                // Wayland thread.
-                let data = data.clone();
-                thread::spawn(move || {
-                    if let Some(bytes) = data.bytes_for(&mime_type) {
-                        let _ = write_all_deadline(
-                            fd.as_raw_fd(),
-                            &bytes,
-                            Instant::now() + Duration::from_secs(5),
-                        );
-                    }
-                });
+                // Wayland thread, and share the MAX_WRITER_THREADS cap so rapid
+                // client reads cannot exhaust OS thread limits.
+                if let Some(guard) = try_acquire_writer(&data.active_writers) {
+                    let data = data.clone();
+                    thread::spawn(move || {
+                        let _guard = guard;
+                        if let Some(bytes) = data.bytes_for(&mime_type) {
+                            let _ = write_all_deadline(
+                                fd.as_raw_fd(),
+                                &bytes,
+                                Instant::now() + Duration::from_secs(5),
+                            );
+                        }
+                    });
+                }
             }
             ext_data_control_source_v1::Event::Cancelled => {
                 let id = source.id().protocol_id();
@@ -969,7 +982,7 @@ mod tests {
             image: Some(vec![1, 2, 3]),
             files: vec![PathBuf::from("/tmp/中文.txt")],
         };
-        let data = SourceData::new(&content);
+        let data = SourceData::new(&content, Arc::new(AtomicUsize::new(0)));
         for mime in [
             "text/plain;charset=utf-8",
             "text/plain",
@@ -1017,7 +1030,7 @@ mod tests {
             text: Some("shared payload".into()),
             ..Default::default()
         };
-        let data = SourceData::new(&content);
+        let data = SourceData::new(&content, Arc::new(AtomicUsize::new(0)));
         let first = data.mimes.get("text/plain;charset=utf-8").unwrap();
         let second = data.mimes.get("UTF8_STRING").unwrap();
         assert!(Arc::ptr_eq(first, second));

@@ -15,18 +15,22 @@ use crate::backend::{
 use crate::cf_html;
 use crate::image_codec::{dib_to_png, png_to_dib};
 use crate::model::ClipboardContent;
+use crate::protocol::MAX_MANIFEST_ENTRIES;
 use std::{
     cell::RefCell,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicIsize, Ordering},
         mpsc::Sender,
     },
     thread,
 };
 use windows_sys::Win32::{
-    Foundation::{GlobalFree, HGLOBAL, HMODULE, HWND, LPARAM, LRESULT, WPARAM},
+    Foundation::{
+        ERROR_CLASS_ALREADY_EXISTS, GetLastError, GlobalFree, HGLOBAL, HMODULE, HWND, LPARAM,
+        LRESULT, WPARAM,
+    },
     System::{
         DataExchange::{
             AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
@@ -42,8 +46,8 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, HWND_MESSAGE, MSG,
             MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW, QS_ALLINPUT,
-            RegisterClassW, TranslateMessage, UnregisterClassW, WM_APP, WM_CLIPBOARDUPDATE,
-            WM_RENDERALLFORMATS, WM_RENDERFORMAT, WNDCLASSW,
+            RegisterClassW, TranslateMessage, WM_APP, WM_CLIPBOARDUPDATE, WM_RENDERALLFORMATS,
+            WM_RENDERFORMAT, WNDCLASSW,
         },
     },
 };
@@ -75,7 +79,7 @@ pub fn backend() -> Result<Box<dyn Backend>, String> {
 
 pub struct WindowsBackend {
     inner: Arc<Inner>,
-    started: bool,
+    thread: Option<thread::JoinHandle<()>>,
 }
 
 struct Inner {
@@ -108,7 +112,7 @@ impl WindowsBackend {
                 stop: AtomicBool::new(false),
                 hwnd: AtomicIsize::new(0),
             }),
-            started: false,
+            thread: None,
         }
     }
 }
@@ -123,18 +127,20 @@ impl Drop for WindowsBackend {
     fn drop(&mut self) {
         self.inner.stop.store(true, Ordering::Release);
         self.inner.wake();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
 impl Backend for WindowsBackend {
     fn watch(&mut self, events: Sender<BackendEvent>) -> Result<(), String> {
-        if self.started {
+        if self.thread.is_some() {
             return Ok(());
         }
-        self.started = true;
         *self.inner.events.lock().unwrap() = Some(events);
         let inner = self.inner.clone();
-        thread::Builder::new()
+        let handle = thread::Builder::new()
             .name("toolbox-clipboard-win32".into())
             .spawn(move || {
                 if let Err(error) = run(inner.clone()) {
@@ -144,8 +150,9 @@ impl Backend for WindowsBackend {
                     }
                 }
             })
-            .map(|_| ())
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        self.thread = Some(handle);
+        Ok(())
     }
 
     fn read(&mut self) -> Result<ReadContent, String> {
@@ -171,26 +178,42 @@ impl Backend for WindowsBackend {
     }
 }
 
+/// Register the process-wide Win32 message-only window class once so rapid
+/// backend restarts (`stop()` -> `start()`) never race `RegisterClassW` against
+/// `UnregisterClassW`.
+fn ensure_window_class(class_name: &[u16], hinstance: HMODULE) -> Result<(), String> {
+    static REGISTERED: OnceLock<Result<(), String>> = OnceLock::new();
+    REGISTERED
+        .get_or_init(|| {
+            let window_class = WNDCLASSW {
+                style: 0,
+                lpfnWndProc: Some(wndproc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: hinstance as _,
+                hIcon: std::ptr::null_mut(),
+                hCursor: std::ptr::null_mut(),
+                hbrBackground: std::ptr::null_mut(),
+                lpszMenuName: std::ptr::null(),
+                lpszClassName: class_name.as_ptr(),
+            };
+            let atom = unsafe { RegisterClassW(&window_class) };
+            if atom == 0 && unsafe { GetLastError() } != ERROR_CLASS_ALREADY_EXISTS {
+                return Err("RegisterClassW failed".into());
+            }
+            Ok(())
+        })
+        .clone()
+}
+
 fn run(inner: Arc<Inner>) -> Result<(), String> {
+    if inner.stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
     let class_name = wide("SeanToolboxClipboard");
     let hinstance =
         unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) };
-    let window_class = WNDCLASSW {
-        style: 0,
-        lpfnWndProc: Some(wndproc),
-        cbClsExtra: 0,
-        cbWndExtra: 0,
-        hInstance: hinstance as _,
-        hIcon: std::ptr::null_mut(),
-        hCursor: std::ptr::null_mut(),
-        hbrBackground: std::ptr::null_mut(),
-        lpszMenuName: std::ptr::null(),
-        lpszClassName: class_name.as_ptr(),
-    };
-    let registered = unsafe { RegisterClassW(&window_class) };
-    if registered == 0 {
-        return Err("RegisterClassW failed".into());
-    }
+    ensure_window_class(&class_name, hinstance)?;
     let hwnd = unsafe {
         CreateWindowExW(
             0,
@@ -208,17 +231,20 @@ fn run(inner: Arc<Inner>) -> Result<(), String> {
         )
     };
     if hwnd as isize == 0 {
-        unsafe {
-            UnregisterClassW(class_name.as_ptr(), hinstance as _);
-        }
         return Err("CreateWindowExW failed".into());
     }
     WINDOW_INNER.with(|slot| *slot.borrow_mut() = Some(inner.clone()));
     inner.hwnd.store(hwnd as isize, Ordering::Release);
+    if inner.stop.load(Ordering::Acquire) {
+        inner.hwnd.store(0, Ordering::Release);
+        WINDOW_INNER.with(|slot| *slot.borrow_mut() = None);
+        unsafe { DestroyWindow(hwnd) };
+        return Ok(());
+    }
     if unsafe { AddClipboardFormatListener(hwnd) } == 0 {
         inner.hwnd.store(0, Ordering::Release);
         WINDOW_INNER.with(|slot| *slot.borrow_mut() = None);
-        cleanup(hwnd, &class_name, hinstance);
+        unsafe { DestroyWindow(hwnd) };
         return Err("AddClipboardFormatListener failed".into());
     }
     while !inner.stop.load(Ordering::Acquire) {
@@ -262,15 +288,14 @@ fn run(inner: Arc<Inner>) -> Result<(), String> {
     }
     inner.hwnd.store(0, Ordering::Release);
     WINDOW_INNER.with(|slot| *slot.borrow_mut() = None);
-    cleanup(hwnd, &class_name, hinstance);
+    cleanup(hwnd);
     Ok(())
 }
 
-fn cleanup(hwnd: HWND, class_name: &[u16], hinstance: HMODULE) {
+fn cleanup(hwnd: HWND) {
     unsafe {
         RemoveClipboardFormatListener(hwnd);
         DestroyWindow(hwnd);
-        UnregisterClassW(class_name.as_ptr(), hinstance as _);
     }
 }
 
@@ -312,8 +337,11 @@ fn publish_latest(inner: &Arc<Inner>, read: ReadContent) {
     notify(inner);
 }
 
-fn open_clipboard(hwnd: HWND) -> bool {
+fn open_clipboard(hwnd: HWND, stop: &AtomicBool) -> bool {
     for _ in 0..10 {
+        if stop.load(Ordering::Acquire) {
+            return false;
+        }
         if unsafe { OpenClipboard(hwnd) } != 0 {
             return true;
         }
@@ -323,8 +351,10 @@ fn open_clipboard(hwnd: HWND) -> bool {
 }
 
 fn read_clipboard(hwnd: HWND, inner: &Arc<Inner>) {
-    if !open_clipboard(hwnd) {
-        eprintln!("Sean Toolbox clipboard: OpenClipboard stayed busy after 10 retries");
+    if !open_clipboard(hwnd, &inner.stop) {
+        if !inner.stop.load(Ordering::Acquire) {
+            eprintln!("Sean Toolbox clipboard: OpenClipboard stayed busy after 10 retries");
+        }
         return;
     }
     let read = read_locked();
@@ -409,7 +439,7 @@ fn write_clipboard(
     content: &ClipboardContent,
     inner: &Arc<Inner>,
 ) -> Result<(), String> {
-    if !open_clipboard(hwnd) {
+    if !open_clipboard(hwnd, &inner.stop) {
         return Err("OpenClipboard failed after 10 retries".into());
     }
     let result = write_locked(content);
@@ -467,7 +497,7 @@ fn set_bytes(format: u32, bytes: &[u8]) -> Result<(), String> {
 
 /// Publish announced files as a delayed-rendered `CF_HDROP`.
 fn write_files(hwnd: HWND, id: String, fetcher: Fetcher, inner: &Arc<Inner>) -> Result<(), String> {
-    if !open_clipboard(hwnd) {
+    if !open_clipboard(hwnd, &inner.stop) {
         return Err("OpenClipboard failed after 10 retries".into());
     }
     let result = (|| -> Result<(), String> {
@@ -588,8 +618,13 @@ fn read_files() -> Vec<PathBuf> {
     }
     let drop = handle as HDROP;
     let count = unsafe { DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0) };
-    let mut files = Vec::with_capacity(count as usize);
-    for index in 0..count {
+    // Cap pre-allocation and iteration at MAX_MANIFEST_ENTRIES + 1 so
+    // malformed or massive CF_HDROP lists cannot stall or OOM the message loop
+    // while still preserving the "too many files" rejection in `collect_manifest`.
+    let limit = (count as usize).min(MAX_MANIFEST_ENTRIES + 1);
+    let mut files = Vec::with_capacity(limit);
+    for index in 0..limit {
+        let index = index as u32;
         let length = unsafe { DragQueryFileW(drop, index, std::ptr::null_mut(), 0) };
         if length == 0 {
             continue;

@@ -31,7 +31,6 @@ use crate::transfer::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
-    fs::File,
     io::{ErrorKind, Read, Write},
     net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
@@ -374,24 +373,27 @@ enum Event {
 // Connections
 
 fn handshake(
+    stream: TcpStream,
+    initiator: bool,
+    key: &[u8; crypto::KEY_BYTES],
+) -> Result<(TcpStream, Session), String> {
+    handshake_with_deadline(stream, initiator, key, Instant::now() + HANDSHAKE_TIMEOUT)
+}
+
+fn handshake_with_deadline(
     mut stream: TcpStream,
     initiator: bool,
     key: &[u8; crypto::KEY_BYTES],
+    deadline: Instant,
 ) -> Result<(TcpStream, Session), String> {
     // Frames are small and a paste waits for them: disable Nagle.
     stream
         .set_nodelay(true)
         .map_err(|error| error.to_string())?;
-    stream
-        .set_read_timeout(Some(HANDSHAKE_TIMEOUT))
-        .map_err(|error| error.to_string())?;
-    stream
-        .set_write_timeout(Some(HANDSHAKE_TIMEOUT))
-        .map_err(|error| error.to_string())?;
     let session = if initiator {
-        Session::initiator(&mut stream, key)
+        Session::initiator_with_deadline(&mut stream, key, deadline)
     } else {
-        Session::responder(&mut stream, key)
+        Session::responder_with_deadline(&mut stream, key, deadline)
     }
     .map_err(|error| format!("Noise handshake: {error}"))?;
     Ok((stream, session))
@@ -441,9 +443,17 @@ fn responder_handshake(
     stream: TcpStream,
     key: &[u8; crypto::KEY_BYTES],
 ) -> Result<(TcpStream, Session), String> {
-    let (mut stream, session) = handshake(stream, false, key)?;
+    responder_handshake_with_deadline(stream, key, Instant::now() + HANDSHAKE_TIMEOUT)
+}
+
+fn responder_handshake_with_deadline(
+    stream: TcpStream,
+    key: &[u8; crypto::KEY_BYTES],
+    deadline: Instant,
+) -> Result<(TcpStream, Session), String> {
+    let (mut stream, session) = handshake_with_deadline(stream, false, key, deadline)?;
     let session = Mutex::new(session);
-    let frame = read_frame(&mut stream, &session)?;
+    let frame = read_frame_deadline(&mut stream, &session, deadline)?;
     let message = Message::from_frame(&frame).map_err(|error| error.to_string())?;
     match message {
         Message::Hello { proto_version, .. } => {
@@ -650,6 +660,9 @@ impl OutboundQueue {
     }
 
     fn wake_senders(&self) {
+        // Acquire `self.state` before notifying `space` so a sender in
+        // `push_data` cannot observe `!cancelled()` and sleep after the notify.
+        let _guard = self.state.lock().unwrap();
         self.space.notify_all();
     }
 
@@ -763,6 +776,34 @@ fn write_frame(
     stream
         .write_all(&packet)
         .map_err(|error| format!("write: {error}"))
+}
+
+fn read_frame_deadline(
+    stream: &mut TcpStream,
+    session: &Mutex<Session>,
+    deadline: Instant,
+) -> Result<Frame, String> {
+    fn map_err(error: std::io::Error) -> String {
+        match error.kind() {
+            ErrorKind::WouldBlock | ErrorKind::TimedOut => "handshake timed out".to_string(),
+            ErrorKind::UnexpectedEof => "peer closed the connection".to_string(),
+            _ => format!("read: {error}"),
+        }
+    }
+    let mut length = [0u8; 2];
+    crypto::read_exact_deadline(stream, &mut length, deadline).map_err(map_err)?;
+    let length = u16::from_be_bytes(length) as usize;
+    if length < 16 {
+        return Err("invalid transport frame length".into());
+    }
+    let mut cipher = vec![0u8; length];
+    crypto::read_exact_deadline(stream, &mut cipher, deadline).map_err(map_err)?;
+    let plain = session
+        .lock()
+        .unwrap()
+        .open(&cipher)
+        .map_err(|error| error.to_string())?;
+    Frame::decode(&plain).map_err(|error| error.to_string())
 }
 
 fn read_frame(stream: &mut TcpStream, session: &Mutex<Session>) -> Result<Frame, String> {
@@ -1250,8 +1291,12 @@ impl Worker {
         if read.remote_origin {
             return;
         }
-        // The user replaced the clipboard: announced files are no longer on it.
+        // Any non-remote local clipboard change replaces announced files on
+        // both sides (including sensitive or oversized copies that won't send
+        // an Offer).
         self.drop_remote_files("the clipboard changed");
+        self.local_files = None;
+        self.cancel_send_job();
         if !read.sensitive {
             self.guard.observe(read.content, Instant::now());
         }
@@ -1321,6 +1366,8 @@ impl Worker {
         if parts.is_empty() {
             return Ok(false);
         }
+        self.local_files = None;
+        self.cancel_send_job();
         let meta = |kind| {
             parts
                 .iter()
@@ -1388,24 +1435,26 @@ impl Worker {
 
     /// Announce local files. Returns whether the offer was sent.
     fn offer_files(&mut self, content: &ClipboardContent) -> Result<bool, String> {
-        let manifest =
-            match transfer::collect_manifest(&content.files, self.settings.max_transfer_bytes) {
-                Ok(manifest) => manifest,
-                Err(transfer::TransferError::TooLarge(_)) => {
-                    self.notifier.notify(
-                        "Sean Toolbox",
-                        &format!(
-                            "文件总大小超过 {}，不会同步",
-                            human_size(self.settings.max_transfer_bytes)
-                        ),
-                    );
-                    return Ok(false);
-                }
-                Err(error) => {
-                    self.fail(error.to_string());
-                    return Ok(false);
-                }
-            };
+        let (manifest, roots) = match transfer::collect_manifest_with_roots(
+            &content.files,
+            self.settings.max_transfer_bytes,
+        ) {
+            Ok(collected) => collected,
+            Err(transfer::TransferError::TooLarge(_)) => {
+                self.notifier.notify(
+                    "Sean Toolbox",
+                    &format!(
+                        "文件总大小超过 {}，不会同步",
+                        human_size(self.settings.max_transfer_bytes)
+                    ),
+                );
+                return Ok(false);
+            }
+            Err(error) => {
+                self.fail(error.to_string());
+                return Ok(false);
+            }
+        };
         let id = new_id();
         let offer_frame = Message::FileOffer {
             id: id.clone(),
@@ -1422,14 +1471,6 @@ impl Worker {
         }
         self.cancel_push();
         self.cancel_send_job();
-        let roots = content
-            .files
-            .iter()
-            .filter_map(|path| {
-                let name = path.file_name()?.to_str()?.to_owned();
-                Some((name, path.clone()))
-            })
-            .collect();
         match &self.connection {
             Some(connection) if connection.hello => connection.send_frame(offer_frame)?,
             _ => return Err("the other PC is not connected".into()),
@@ -1878,15 +1919,9 @@ impl FileSender {
             if cancelled() {
                 return SendOutcome::Cancelled;
             }
-            let path = match self.local_path(&entry.path) {
-                Ok(path) => path,
+            let (path, mut file) = match self.open_local_file(&entry.path) {
+                Ok(opened) => opened,
                 Err(error) => return SendOutcome::Failed(error),
-            };
-            let mut file = match File::open(&path) {
-                Ok(file) => file,
-                Err(error) => {
-                    return SendOutcome::Failed(format!("open {}: {error}", path.display()));
-                }
             };
             let size = match file.metadata() {
                 Ok(meta) => meta.len(),
@@ -1961,14 +1996,15 @@ impl FileSender {
         }
     }
 
-    fn local_path(&self, wire: &str) -> Result<PathBuf, String> {
+    fn open_local_file(&self, wire: &str) -> Result<(PathBuf, std::fs::File), String> {
         let mut parts = wire.split('/');
         let root = parts.next().unwrap_or_default();
         let base = self
             .roots
             .get(root)
             .ok_or_else(|| format!("{root} is no longer available"))?;
-        Ok(parts.fold(base.clone(), |path, part| path.join(part)))
+        let rest: Vec<&str> = parts.collect();
+        transfer::open_regular_file_nofollow(base, &rest)
     }
 }
 
