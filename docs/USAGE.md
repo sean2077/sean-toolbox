@@ -52,7 +52,7 @@
 
 默认配置包含 VS Code `F4` 和 Chrome `F5`；WezTerm 默认不绑定快捷键，由 WezTerm 自带的 quake 下拉（Windows fork 或 Linux KWin 脚本）或托盘切换。Windows 会尝试常用安装目录，macOS 使用 `/Applications`，Linux 使用 `PATH`；安装位置不同时，在编辑区修改启动程序。
 
-Linux Wayland（KDE Plasma）由合成器通过 KWin 后端负责全局快捷键和窗口切换：宿主把当前配置渲染成 KWin 脚本，写入 `~/.local/share/sean-toolbox/kwin/sean-toolbox-wayland.js` 并通过 KWin 的 D-Bus 接口（`qdbus6`）加载，同时写入 KWin 窗口规则（`kreadconfig6` / `kwriteconfig6`）将最近项目面板排除在任务栏之外。脚本按快捷键切换应用窗口；应用没有窗口时，脚本启动 `sean-toolbox-launch@<id>.service`，由宿主执行启动命令。宿主退出时卸载脚本。
+Linux Wayland（KDE Plasma）由合成器通过 KWin 后端负责全局快捷键和窗口切换：宿主把当前配置渲染成 KWin 脚本，写入 `~/.local/share/sean-toolbox/kwin/sean-toolbox-wayland.js` 并直接通过会话 D-Bus 调用 KWin 的脚本接口加载，同时写入 KWin 窗口规则（`kreadconfig6` / `kwriteconfig6`）将最近项目面板排除在任务栏之外。脚本按快捷键切换应用窗口；应用没有窗口时，脚本启动 `sean-toolbox-launch@<id>.service`，由宿主执行启动命令。宿主退出时卸载脚本。
 
 - 保存配置后，脚本会重写并重载，宿主同时把新快捷键写入 KGlobalAccel（KWin 不会更新已注册动作的绑定）；`sean-toolbox toggle <id>` 和托盘切换通过 KGlobalAccel 触发同一个脚本动作，与物理快捷键行为一致。
 - WezTerm 的 `F3` 由 quake 的 KWin 脚本持有，默认配置已不绑定该键；手动设置 `F3` 会让两个动作争用同一键。
@@ -446,7 +446,7 @@ Skills 命令立即返回是否接受任务，接受不代表更新完成。使�
 | 现象 | 检查方法 |
 | --- | --- |
 | 快捷键没有响应 | 在“运行状态”检查注册结果，调整与系统或其他应用冲突的快捷键 |
-| Linux Wayland 快捷键没有响应 | 确认运行状态显示 `Linux / KWin (Wayland)`；需要 KDE Plasma 与 `qdbus6`（最近项目面板的任务栏排除规则还需 `kreadconfig6` 和 `kwriteconfig6`），非 KDE 合成器暂不支持；`F3` 是否与 quake 冲突 |
+| Linux Wayland 快捷键没有响应 | 确认运行状态显示 `Linux / KWin (Wayland)`；需要 KDE Plasma 与会话 D-Bus（最近项目面板的任务栏排除规则还需 `kreadconfig6` 和 `kwriteconfig6`），非 KDE 合成器暂不支持；`F3` 是否与 quake 冲突 |
 | 应用可以启动但无法切回窗口 | 核对匹配标识；Windows 检查目标应用的权限，macOS 检查辅助功能授权 |
 | macOS 更换安装位置后无法控制窗口 | 在“系统设置 → 隐私与安全性 → 辅助功能”重新授权，再到运行状态页重新检查 |
 | Linux 没有托盘图标 | 先确认宿主在运行：`systemctl --user status 'app-sean\x2dtoolbox@autostart.service'`；桌面需提供托盘宿主；托盘使用图标主题名 `sean-toolbox`，按安装步骤安装 `packaging/sean-toolbox.svg` |

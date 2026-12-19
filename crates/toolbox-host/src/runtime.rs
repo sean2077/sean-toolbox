@@ -293,7 +293,7 @@ impl App {
         let worker_revision = window_revision.clone();
         let worker_proxy = proxy.clone();
         let window_worker = thread::spawn(move || {
-            let mut windows = WindowService::new();
+            let mut windows = WindowService::with_cancel(worker_stopping.clone());
             let _ = worker_proxy.send_event(Event::Capabilities(windows.capabilities(), None));
             while let Ok(task) = rx.recv() {
                 // Quit cancels queued work, then drops the backend on its owner

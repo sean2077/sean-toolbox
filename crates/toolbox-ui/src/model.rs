@@ -233,7 +233,7 @@ pub fn shortcut_problem(
 pub struct ImportedConfig {
     pub profiles: Vec<AppProfile>,
     pub config: Option<Config>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<toolbox_core::import::ImportWarning>,
     pub filename: String,
 }
 
@@ -254,7 +254,7 @@ impl ImportedConfig {
                 filename,
             })
         } else {
-            let preview = toolbox_core::import::parse_ini(text)?;
+            let preview = toolbox_core::import::parse_ini_detailed(text)?;
             Ok(Self {
                 profiles: preview.profiles,
                 config: None,
@@ -376,7 +376,7 @@ impl ImportedConfig {
         if !self.warnings.is_empty() {
             out.push_str(&messages::import_notes().render(locale));
             for warning in &self.warnings {
-                out.push_str(&format!("• {warning}\n"));
+                out.push_str(&format!("• {}\n", UiText::from(warning).render(locale)));
             }
         }
         out
@@ -845,5 +845,22 @@ mod tests {
             ImportedConfig::parse(r#"{"schema_version":1,"unexpected":"no"}"#, "a.json".into())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn ini_import_warnings_render_in_selected_locale() {
+        let imported = ImportedConfig::parse(
+            "[Code]\nexe=ahk_exe Code.exe\nlaunchCmd=Code.exe\nunknown=1\n",
+            "legacy.ini".into(),
+        )
+        .unwrap();
+        let en = imported.summary(Locale::En);
+        assert!(en.contains("• Code: Ignored unknown key unknown.\n"));
+        assert!(en.contains("• Code: Converted ahk_exe to an exact process name match.\n"));
+        assert!(!en.contains("未识别"));
+        let zh = imported.summary(Locale::ZhCn);
+        assert!(zh.contains("• Code：未识别的配置项 unknown 已忽略。\n"));
+        assert!(zh.contains("• Code：已将 ahk_exe 转换为精确进程名匹配。\n"));
+        assert!(!zh.contains("Ignored unknown key"));
     }
 }
