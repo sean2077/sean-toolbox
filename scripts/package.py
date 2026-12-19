@@ -42,7 +42,8 @@ def verify_license_inventory(license_inventory: Path, system: str, architecture:
         raise ValueError(
             "Dependency license collection is incomplete; resolve the reported packages before packaging"
         )
-    match = re.search(r"^Target platform:\s*(.+)$", text, re.MULTILINE)
+    header = text.split(f"\n{'=' * 78}\n", 1)[0]
+    match = re.search(r"^Target platform:[ \t]*(.*)$", header, re.MULTILINE)
     target = match.group(1).strip() if match else ""
     expected_os = {"windows": "windows", "macos": "darwin", "linux": "linux"}[system]
     parts = target.split("-") if target else []
@@ -90,10 +91,15 @@ def write_zip(archive: Path, root: Path, executable_arcnames: set[str], *, unix_
                     info.external_attr = (stat.S_IFREG | mode) << 16
             if path.is_dir():
                 info.compress_type = zipfile.ZIP_STORED
-                target.writestr(info, b"")
+                target.writestr(info, b"", compress_type=zipfile.ZIP_STORED)
             else:
                 info.compress_type = zipfile.ZIP_DEFLATED
-                target.writestr(info, path.read_bytes())
+                target.writestr(
+                    info,
+                    path.read_bytes(),
+                    compress_type=zipfile.ZIP_DEFLATED,
+                    compresslevel=target.compresslevel,
+                )
 
 
 def package(

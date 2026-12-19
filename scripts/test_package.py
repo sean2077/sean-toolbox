@@ -134,6 +134,28 @@ class PackageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "does not match package target"):
                     package.verify_license_inventory(inventory, system, arch)
 
+        blank_then_triple = self.base / "blank-then-triple.txt"
+        blank_then_triple.write_text(
+            "Sean Toolbox — dependency license texts\n"
+            "Target platform:   \n"
+            "x86_64-unknown-linux-gnu\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "missing"):
+            package.verify_license_inventory(blank_then_triple, "linux", "x86_64")
+
+        body_spoof = self.base / "body-spoof.txt"
+        body_spoof.write_text(
+            "Sean Toolbox — dependency license texts\n"
+            "No target header here.\n"
+            f"\n{'=' * 78}\n"
+            "some-crate 1.0.0\n"
+            "Target platform: x86_64-unknown-linux-gnu\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "missing"):
+            package.verify_license_inventory(body_spoof, "linux", "x86_64")
+
     def test_macos_package_strips_build_metadata_and_forces_unix_exec_bits(self) -> None:
         make_fixture_repo(self.repo, version="0.4.0+build.7")
         write_binaries(self.binaries)
@@ -252,6 +274,33 @@ class PackageTests(unittest.TestCase):
             self.assertIn(f"{prefix}/sean-toolbox-ui.exe", names)
             self.assertIn(f"{prefix}/INSTALL.md", names)
             self.assertIn(f"{prefix}/THIRD_PARTY_LICENSES.txt", names)
+
+    def test_write_zip_applies_compresslevel_9(self) -> None:
+        staging = self.base / "compress-root" / "pkg"
+        staging.mkdir(parents=True)
+        payload = (
+            Path(__file__).resolve().parents[1] / "crates/toolbox-ui/ui/main.slint"
+        ).read_bytes()
+        sample = staging / "main.slint"
+        sample.write_bytes(payload)
+
+        via_helper = self.base / "helper.zip"
+        package.write_zip(via_helper, staging, set(), unix_modes=True)
+
+        ref_level9 = self.base / "ref9.zip"
+        with zipfile.ZipFile(ref_level9, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+            zf.write(sample, arcname="pkg/main.slint")
+
+        ref_level6 = self.base / "ref6.zip"
+        with zipfile.ZipFile(ref_level6, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            zf.write(sample, arcname="pkg/main.slint")
+
+        with zipfile.ZipFile(via_helper, "r") as actual, zipfile.ZipFile(ref_level9, "r") as expected9, zipfile.ZipFile(ref_level6, "r") as expected6:
+            actual_size = actual.getinfo("pkg/main.slint").compress_size
+            level9_size = expected9.getinfo("pkg/main.slint").compress_size
+            level6_size = expected6.getinfo("pkg/main.slint").compress_size
+        self.assertEqual(actual_size, level9_size)
+        self.assertLess(actual_size, level6_size)
 
     def test_mismatched_license_target_prevents_archive_creation(self) -> None:
         make_fixture_repo(self.repo, version="0.4.0")
