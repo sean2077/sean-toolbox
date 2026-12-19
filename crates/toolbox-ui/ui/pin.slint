@@ -30,7 +30,7 @@ export component PinWindow inherits Window {
     title: "Sean Toolbox · Pin";
     no-frame: true;
     always-on-top: true;
-    background: #0F172A;
+    background: transparent;
     in property <length> target-width: 100px;
     in property <length> target-height: 100px;
     preferred-width: root.target-width;
@@ -147,6 +147,7 @@ export component PinWindow inherits Window {
 
         // Brief HUD pill for zoom/opacity/copy feedback
         if root.hud-text != "": Rectangle {
+            width: hud-row.preferred-width;
             x: (parent.width - self.width) / 2;
             y: 10px;
             height: 26px;
@@ -154,7 +155,7 @@ export component PinWindow inherits Window {
             background: #0F172ADD;
             border-width: 1px;
             border-color: #38BDF888;
-            HorizontalLayout {
+            hud-row := HorizontalLayout {
                 padding-left: 10px;
                 padding-right: 10px;
                 Text {
@@ -172,6 +173,7 @@ export component PinWindow inherits Window {
             x: root.menu-x;
             y: root.menu-y;
             width: 150px;
+            height: menu-col.preferred-height;
             border-radius: 8px;
             background: #141923F5;
             border-width: 1px;
@@ -180,7 +182,7 @@ export component PinWindow inherits Window {
             drop-shadow-color: #00000088;
             drop-shadow-offset-y: 4px;
 
-            VerticalLayout {
+            menu-col := VerticalLayout {
                 padding: 5px;
                 spacing: 2px;
                 PinMenuItem { label: @tr("ui.pin.copy" => "Copy image"); clicked => { root.menu-visible = false; root.copy-pin(root.pin-id); } }

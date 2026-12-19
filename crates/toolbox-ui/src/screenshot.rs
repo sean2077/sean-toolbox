@@ -653,7 +653,8 @@ impl Controller {
             surface.window.set_annotations_visible(false);
         }
 
-        // Compact icon toolbar placement (~530px wide) anchored to bottom-right of selection.
+        // Compact icon toolbar vertical placement; horizontal alignment is computed
+        // right-flush to the selection edge in Slint from the toolbar's exact preferred-width.
         let show_toolbar = selection.is_some()
             && !matches!(
                 session.drag,
@@ -662,37 +663,25 @@ impl Controller {
                     | DragMode::ResizeSelection { .. }
             );
         if let (true, Some(sel)) = (show_toolbar, selection) {
-            let (lw, lh) = surface.logical_size;
-            let (sx1, sy1) = physical_to_logical(surface, sel.x, sel.y);
-            let (sx2, sy2) = physical_to_logical(surface, sel.right(), sel.bottom());
-            let est_tb_w = 540.0_f32.min(lw - 16.0);
-            let tb_x = (sx2 - est_tb_w)
-                .max(sx1)
-                .clamp(8.0, (lw - est_tb_w - 8.0).max(8.0));
+            let (_, lh) = surface.logical_size;
+            let (_, sy1) = physical_to_logical(surface, sel.x, sel.y);
+            let (_, sy2) = physical_to_logical(surface, sel.right(), sel.bottom());
+            let show_style = session.tool != ToolKind::Select;
+            let needed_below = if show_style { 84.0 } else { 46.0 };
             let below_y = sy2 + 8.0;
             let above_y = sy1 - 46.0;
-            let tb_y = if below_y + 82.0 <= lh {
+            let tb_y = if below_y + needed_below <= lh {
                 below_y
             } else if above_y >= 8.0 {
                 above_y
             } else {
                 (sy2 - 46.0).clamp(8.0, (lh - 46.0).max(8.0))
             };
+            let stylebar_above = tb_y + 42.0 + 36.0 > lh;
             surface.window.set_toolbar_visible(true);
-            surface.window.set_toolbar_x(tb_x);
             surface.window.set_toolbar_y(tb_y);
-
-            let show_style = session.tool != ToolKind::Select;
             surface.window.set_stylebar_visible(show_style);
-            if show_style {
-                let sb_y = if tb_y + 42.0 + 36.0 <= lh {
-                    tb_y + 42.0
-                } else {
-                    (tb_y - 38.0).max(8.0)
-                };
-                surface.window.set_stylebar_x(tb_x);
-                surface.window.set_stylebar_y(sb_y);
-            }
+            surface.window.set_stylebar_above(stylebar_above);
         } else {
             surface.window.set_toolbar_visible(false);
             surface.window.set_stylebar_visible(false);
