@@ -444,7 +444,8 @@ fn screens() -> Vec<Rect> {
         return Vec::new();
     }
     let main = unsafe { CGMainDisplayID() };
-    let active = &mut ids[..(count as usize).min(ids.len())];
+    let len = (count as usize).min(ids.len());
+    let active = &mut ids[..len];
     if let Some(pos) = active.iter().position(|id| *id == main) {
         active.swap(0, pos);
     }

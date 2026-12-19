@@ -1106,6 +1106,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(unix)]
     fn resolve_xdg_root_ignores_empty_and_relative_values() {
         let home = Path::new("/home/sean");
         assert_eq!(
