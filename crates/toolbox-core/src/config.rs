@@ -692,24 +692,12 @@ impl Config {
                 ClipboardConfigError::InvalidMaxTransferBytes,
             ));
         }
-        if self.clipboard.listen.len() > 512
-            || self
-                .clipboard
-                .listen
-                .bytes()
-                .any(|b| b == 0 || b.is_ascii_control())
-        {
+        if !is_valid_clipboard_address_chars(&self.clipboard.listen) {
             return Err(ConfigError::Clipboard(
                 ClipboardConfigError::InvalidListenAddress(self.clipboard.listen.clone()),
             ));
         }
-        if self.clipboard.peer.len() > 512
-            || self
-                .clipboard
-                .peer
-                .bytes()
-                .any(|b| b == 0 || b.is_ascii_control())
-        {
+        if !is_valid_clipboard_address_chars(&self.clipboard.peer) {
             return Err(ConfigError::Clipboard(
                 ClipboardConfigError::InvalidPeerAddress(self.clipboard.peer.clone()),
             ));
@@ -771,7 +759,15 @@ impl Config {
     }
 }
 
-fn is_valid_peer_address(peer: &str) -> bool {
+/// True when a clipboard address stays within the 512-byte budget and contains
+/// no NUL or ASCII control characters, matching [`Config::check`].
+pub fn is_valid_clipboard_address_chars(value: &str) -> bool {
+    value.len() <= 512 && !value.bytes().any(|b| b == 0 || b.is_ascii_control())
+}
+
+/// True when `peer` is a valid `host:port` (or `[ipv6]:port`) peer address
+/// with a non-zero port, matching [`Config::check`].
+pub fn is_valid_peer_address(peer: &str) -> bool {
     if peer.is_empty()
         || peer.len() > 512
         || peer

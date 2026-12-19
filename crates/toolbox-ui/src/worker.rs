@@ -505,47 +505,103 @@ fn activation_reply(receive: &Receiver<Response>, stopping: &AtomicBool) -> Resp
     }
 }
 
-pub fn serve(endpoint_id: String, stopping: Arc<AtomicBool>) {
-    let result = (|| -> Result<(), String> {
-        let endpoint =
-            toolbox_ipc::current_user_endpoint(&endpoint_id).map_err(|e| e.to_string())?;
-        let server = toolbox_ipc::PipeServer::bind(&endpoint).map_err(|e| e.to_string())?;
-        while !stopping.load(Ordering::Acquire) {
-            let connection = server.accept().map_err(|e| e.to_string())?;
-            if stopping.load(Ordering::Acquire) {
-                break;
+pub struct ActivationServer {
+    stopping: Arc<AtomicBool>,
+    shutdown: Option<toolbox_ipc::ShutdownHandle>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ActivationServer {
+    pub fn start(endpoint_id: &str) -> Self {
+        let stopping = Arc::new(AtomicBool::new(false));
+        let bind_result = toolbox_ipc::current_user_endpoint(endpoint_id)
+            .and_then(|endpoint| toolbox_ipc::PipeServer::bind(&endpoint));
+        let server = match bind_result {
+            Ok(server) => server,
+            Err(error) => {
+                crate::post(Event::ServerError(error.to_string()));
+                return Self {
+                    stopping,
+                    shutdown: None,
+                    thread: None,
+                };
             }
-            let request = match connection.receive::<UiRequest>() {
-                Ok(request) => request,
-                Err(error) => {
-                    let _ = connection.send(&Response::error(error.to_string()));
-                    continue;
-                }
-            };
-            let (reply, receive) = mpsc::channel();
-            if request.readiness_only {
-                crate::post(Event::Ready { reply });
-            } else {
-                crate::post(Event::Show {
-                    page: request.page,
-                    reply,
-                });
+        };
+        let shutdown = server.shutdown_handle();
+        let serve_stopping = stopping.clone();
+        let thread = match std::thread::Builder::new()
+            .name("toolbox-ui-activation".into())
+            .spawn(move || serve(server, serve_stopping))
+        {
+            Ok(thread) => Some(thread),
+            Err(error) => {
+                shutdown.trigger();
+                crate::post(Event::ServerError(error.to_string()));
+                None
             }
-            let response = activation_reply(&receive, &stopping);
-            let _ = connection.send(&response);
+        };
+        Self {
+            stopping,
+            shutdown: Some(shutdown),
+            thread,
         }
-        Ok(())
-    })();
-    if let Err(error) = result {
-        crate::post(Event::ServerError(error));
+    }
+
+    pub fn stop(mut self) {
+        self.stop_inner();
+    }
+
+    fn stop_inner(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+        if let Some(shutdown) = self.shutdown.take() {
+            shutdown.trigger();
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
-pub fn stop_server(endpoint_id: &str) {
-    // Wake accept after the UI loop stops, allowing PipeServer::drop to remove
-    // its own socket rather than leaving a new stale path for every UI launch.
-    if let Ok(endpoint) = toolbox_ipc::current_user_endpoint(endpoint_id) {
-        let _ = toolbox_ipc::connect_local(&endpoint, 200);
+impl Drop for ActivationServer {
+    fn drop(&mut self) {
+        self.stop_inner();
+    }
+}
+
+fn serve(server: toolbox_ipc::PipeServer, stopping: Arc<AtomicBool>) {
+    while !stopping.load(Ordering::Acquire) {
+        let connection = match server.accept() {
+            Ok(connection) => connection,
+            Err(error) if error.is_shutdown() => break,
+            Err(error) if error.is_transient_accept() => continue,
+            Err(error) => {
+                if !stopping.load(Ordering::Acquire) {
+                    crate::post(Event::ServerError(error.to_string()));
+                }
+                break;
+            }
+        };
+        if stopping.load(Ordering::Acquire) {
+            break;
+        }
+        let request = match connection.receive::<UiRequest>() {
+            Ok(request) => request,
+            Err(error) => {
+                let _ = connection.send(&Response::error(error.to_string()));
+                continue;
+            }
+        };
+        let (reply, receive) = mpsc::channel();
+        if request.readiness_only {
+            crate::post(Event::Ready { reply });
+        } else {
+            crate::post(Event::Show {
+                page: request.page,
+                reply,
+            });
+        }
+        let response = activation_reply(&receive, &stopping);
+        let _ = connection.send(&response);
     }
 }
 
@@ -581,5 +637,29 @@ mod tests {
     fn open_target_rejects_relative_and_missing_folders() {
         assert!(open_target("relative/path").is_err());
         assert!(open_target("/nonexistent/toolbox-ui-test-folder-12345").is_err());
+    }
+
+    #[test]
+    fn activation_server_shuts_down_promptly_after_connect_and_drop_probes() {
+        let endpoint_id = format!("sean-toolbox-ui-activation-test-{}", std::process::id());
+        let endpoint = toolbox_ipc::current_user_endpoint(&endpoint_id).unwrap();
+        let server = ActivationServer::start(&endpoint_id);
+        assert!(server.shutdown.is_some());
+        assert!(server.thread.is_some());
+
+        // Simulate transient connect-and-drop probes that used to race shutdown.
+        for _ in 0..3 {
+            let _ = toolbox_ipc::connect_local(&endpoint, 200);
+        }
+        let started = std::time::Instant::now();
+        server.stop();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "activation server shutdown stalled for {:?}",
+            started.elapsed()
+        );
+        // Socket/pipe is cleanly released on shutdown and can be rebound.
+        let rebound = toolbox_ipc::PipeServer::bind(&endpoint).unwrap();
+        drop(rebound);
     }
 }

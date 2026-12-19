@@ -198,7 +198,7 @@ pub fn shortcut_problem(
     active: bool,
     launcher: bool,
 ) -> Option<toolbox_i18n::Message> {
-    if value.trim().is_empty() && !launcher {
+    if value.trim().is_empty() && (!launcher || !active) {
         return None;
     }
     let Ok(key) = HotkeySpec::parse(value) else {
@@ -209,6 +209,7 @@ pub fn shortcut_problem(
     }
     let canonical = key.canonical();
     if !launcher
+        && config.projects.enabled
         && HotkeySpec::parse(&config.projects.hotkey)
             .is_ok_and(|other| other.canonical() == canonical)
     {
@@ -862,5 +863,36 @@ mod tests {
         assert!(zh.contains("• Code：未识别的配置项 unknown 已忽略。\n"));
         assert!(zh.contains("• Code：已将 ahk_exe 转换为精确进程名匹配。\n"));
         assert!(!zh.contains("Ignored unknown key"));
+    }
+
+    #[test]
+    fn disabled_projects_allows_empty_launcher_shortcut_and_releases_it_for_profiles() {
+        let mut config = Config::default();
+        config.projects.enabled = false;
+        let launcher_key = config.projects.hotkey.clone();
+
+        // Empty launcher shortcut is valid when Recent Projects is disabled.
+        assert_eq!(shortcut_problem("", &config, None, false, true), None);
+        // Non-empty invalid syntax is still rejected even when disabled.
+        assert_eq!(
+            shortcut_problem("not-a-key", &config, None, false, true),
+            Some(messages::shortcut_supported_keys())
+        );
+        // Empty launcher shortcut is rejected when Recent Projects is enabled.
+        assert_eq!(
+            shortcut_problem("", &config, None, true, true),
+            Some(messages::shortcut_supported_keys())
+        );
+        // An active app profile can reuse the launcher shortcut while projects is disabled.
+        assert_eq!(
+            shortcut_problem(&launcher_key, &config, None, true, false),
+            None
+        );
+        // Re-enabling projects restores conflict detection for app profiles.
+        config.projects.enabled = true;
+        assert_eq!(
+            shortcut_problem(&launcher_key, &config, None, true, false),
+            Some(messages::shortcut_conflict_launcher())
+        );
     }
 }

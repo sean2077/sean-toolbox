@@ -34,7 +34,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
         mpsc,
     },
 };
@@ -918,18 +918,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::thread::Builder::new()
         .name("toolbox-ui-worker".into())
         .spawn(move || worker::run(receive, query_generation))?;
-    let server_stopping = Arc::new(AtomicBool::new(false));
-    let serve_stopping = server_stopping.clone();
-    let serve_endpoint = endpoint.clone();
-    let activation = std::thread::Builder::new()
-        .name("toolbox-ui-activation".into())
-        .spawn(move || worker::serve(serve_endpoint, serve_stopping))?;
+    let activation = worker::ActivationServer::start(&endpoint);
     controller.send(Work::Load { force: false });
     slint::run_event_loop_until_quit()?;
     APP.with(|app| *app.borrow_mut() = None);
-    server_stopping.store(true, Ordering::Release);
-    worker::stop_server(&endpoint);
-    let _ = activation.join();
+    activation.stop();
     Ok(())
 }
 

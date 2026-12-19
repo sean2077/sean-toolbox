@@ -93,7 +93,7 @@ impl Drop for ClientSlotGuard {
 }
 
 fn handle_ipc_connection(
-    connection: toolbox_ipc::PipeConnection,
+    mut connection: toolbox_ipc::PipeConnection,
     sender: EventLoopProxy<Event>,
     stopping: Arc<AtomicBool>,
     shutdown_ipc: toolbox_ipc::ShutdownHandle,
@@ -116,14 +116,16 @@ fn handle_ipc_connection(
     }
     let quitting =
         matches!(request.command, HostCommand::Quit) && request.version == PROTOCOL_VERSION;
+    let reply_timeout = toolbox_ipc::command_timeout(&request.command);
     let (tx, rx) = mpsc::channel();
     if sender.send_event(Event::Command(request, tx)).is_err() {
         let _ = connection.send(&Response::error("Host is shutting down"));
         return;
     }
     let response = rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(reply_timeout)
         .unwrap_or_else(|_| Response::error("Host operation timed out"));
+    connection.set_timeout(toolbox_ipc::DEFAULT_RPC_TIMEOUT);
     let _ = connection.send(&response);
     if quitting && response.ok {
         stopping.store(true, Ordering::Release);
@@ -1085,5 +1087,21 @@ mod tests {
         drop(g2);
         drop(g3);
         assert_eq!(active.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn host_reply_timeout_covers_cold_launch_toggle_wait() {
+        use std::time::Duration;
+        use toolbox_core::HostCommand;
+
+        assert!(
+            toolbox_ipc::command_timeout(&HostCommand::Toggle {
+                id: "vscode".into()
+            }) >= Duration::from_secs(15)
+        );
+        assert_eq!(
+            toolbox_ipc::command_timeout(&HostCommand::Status),
+            Duration::from_secs(5)
+        );
     }
 }

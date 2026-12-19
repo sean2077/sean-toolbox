@@ -22,6 +22,7 @@ const LAUNCH_UNIT: &str = "sean-toolbox-launch@.service";
 const SHOW_UNIT: &str = "sean-toolbox-show@.service";
 const KWIN_COMPONENT: &str = "kwin";
 const LAUNCHER_ACTION: &str = "Sean Toolbox: launcher";
+const PROFILE_ACTION_PREFIX: &str = "Sean Toolbox: profile:";
 const LAUNCHER_RULE_GROUP: &str = "sean-toolbox-launcher-panel";
 const LAUNCHER_RULE_TITLE: &str = "Sean Toolbox · ";
 const DBUS_TIMEOUT: Duration = Duration::from_secs(3);
@@ -493,7 +494,7 @@ pub fn render(config: &Config) -> String {
 }
 
 fn action_title(profile_id: &str) -> String {
-    format!("Sean Toolbox: profile:{profile_id}")
+    format!("{PROFILE_ACTION_PREFIX}{profile_id}")
 }
 
 /// The bindings the generated script owns. Mirrors `render`: when projects are
@@ -596,30 +597,18 @@ fn shortcut_infos(connection: &Connection) -> Result<Vec<ShortcutInfo>, String> 
         .map_err(|error| format!("Cannot read KGlobalAccel shortcuts: {error}"))
 }
 
-fn update_bindings(bindings: &[ShortcutBinding]) -> Result<Vec<String>, String> {
-    if bindings.is_empty() {
-        return Ok(Vec::new());
-    }
-    let connection = session_bus()?;
-    let mut infos = shortcut_infos(&connection)?;
-    let missing = |infos: &[ShortcutInfo], binding: &ShortcutBinding| {
-        !binding.optional
-            && !infos
-                .iter()
-                .any(|info| info.2 == KWIN_COMPONENT && info.0 == binding.action)
-    };
-    if bindings.iter().any(|binding| missing(&infos, binding)) {
-        // KWin may still be executing the script; retry once before warning.
-        std::thread::sleep(Duration::from_millis(100));
-        infos = shortcut_infos(&connection)?;
-    }
-    let global = Proxy::new(
-        &connection,
-        "org.kde.kglobalaccel",
-        "/kglobalaccel",
-        "org.kde.KGlobalAccel",
-    )
-    .map_err(|error| format!("Cannot reach KGlobalAccel: {error}"))?;
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShortcutUpdate {
+    action: String,
+    action_id: Vec<String>,
+    keys: Vec<i32>,
+}
+
+fn plan_shortcut_updates(
+    bindings: &[ShortcutBinding],
+    infos: &[ShortcutInfo],
+) -> (Vec<ShortcutUpdate>, Vec<String>) {
+    let mut updates = Vec::new();
     let mut warnings = Vec::new();
     for binding in bindings {
         let Some(info) = infos
@@ -637,18 +626,73 @@ fn update_bindings(bindings: &[ShortcutBinding]) -> Result<Vec<String>, String> 
         if info.6 == binding.keys {
             continue;
         }
-        let action_id = vec![
-            info.2.clone(),
-            info.0.clone(),
-            info.3.clone(),
-            info.1.clone(),
-        ];
+        updates.push(ShortcutUpdate {
+            action: binding.action.clone(),
+            action_id: vec![
+                info.2.clone(),
+                info.0.clone(),
+                info.3.clone(),
+                info.1.clone(),
+            ],
+            keys: binding.keys.clone(),
+        });
+    }
+    // KGlobalAccel persists shortcuts registered by earlier script loads.
+    // Clear any stale Sean Toolbox profile shortcut that is no longer active
+    // (disabled, deleted, renamed, or when windows.enabled is false).
+    for info in infos {
+        if info.2 == KWIN_COMPONENT
+            && info.0.starts_with(PROFILE_ACTION_PREFIX)
+            && !info.6.is_empty()
+            && !bindings.iter().any(|binding| binding.action == info.0)
+        {
+            updates.push(ShortcutUpdate {
+                action: info.0.clone(),
+                action_id: vec![
+                    info.2.clone(),
+                    info.0.clone(),
+                    info.3.clone(),
+                    info.1.clone(),
+                ],
+                keys: Vec::new(),
+            });
+        }
+    }
+    (updates, warnings)
+}
+
+fn update_bindings(bindings: &[ShortcutBinding]) -> Result<Vec<String>, String> {
+    let connection = session_bus()?;
+    let mut infos = shortcut_infos(&connection)?;
+    let missing = |infos: &[ShortcutInfo], binding: &ShortcutBinding| {
+        !binding.optional
+            && !infos
+                .iter()
+                .any(|info| info.2 == KWIN_COMPONENT && info.0 == binding.action)
+    };
+    if bindings.iter().any(|binding| missing(&infos, binding)) {
+        // KWin may still be executing the script; retry once before warning.
+        std::thread::sleep(Duration::from_millis(100));
+        infos = shortcut_infos(&connection)?;
+    }
+    let (updates, mut warnings) = plan_shortcut_updates(bindings, &infos);
+    if updates.is_empty() {
+        return Ok(warnings);
+    }
+    let global = Proxy::new(
+        &connection,
+        "org.kde.kglobalaccel",
+        "/kglobalaccel",
+        "org.kde.KGlobalAccel",
+    )
+    .map_err(|error| format!("Cannot reach KGlobalAccel: {error}"))?;
+    for update in updates {
         if let Err(error) =
-            global.call::<_, _, ()>("setForeignShortcut", &(action_id, binding.keys.clone()))
+            global.call::<_, _, ()>("setForeignShortcut", &(update.action_id, update.keys))
         {
             warnings.push(format!(
                 "Wayland: cannot set shortcut {}: {error}",
-                binding.action
+                update.action
             ));
         }
     }
@@ -918,5 +962,103 @@ mod tests {
             "/opt/Sean 100%%/sean-toolbox"
         );
         assert!(systemd_escape(Path::new("/opt/bad\nExecStart=/bin/sh")).is_err());
+    }
+
+    #[test]
+    fn plan_shortcut_updates_clears_orphaned_profile_actions_and_keeps_unrelated_kwin_actions() {
+        let info =
+            |action: &str, friendly: &str, component: &str, keys: Vec<i32>| -> ShortcutInfo {
+                (
+                    action.into(),
+                    friendly.into(),
+                    component.into(),
+                    "KWin".into(),
+                    String::new(),
+                    String::new(),
+                    keys,
+                    Vec::new(),
+                )
+            };
+        let mut config = Config::default();
+        // Disable vscode, delete chrome, keep terminal unbound.
+        config.windows.profiles.retain(|p| p.id != "chrome");
+        config
+            .windows
+            .profiles
+            .iter_mut()
+            .find(|p| p.id == "vscode")
+            .unwrap()
+            .enabled = false;
+        let bindings = desired_bindings(&config);
+        let infos = vec![
+            info(
+                LAUNCHER_ACTION,
+                "Sean Toolbox: recent projects",
+                KWIN_COMPONENT,
+                vec![201_326_624],
+            ),
+            info(
+                &action_title("terminal"),
+                "Sean Toolbox: WezTerm",
+                KWIN_COMPONENT,
+                Vec::new(),
+            ),
+            info(
+                &action_title("vscode"),
+                "Sean Toolbox: VS Code",
+                KWIN_COMPONENT,
+                vec![16_777_267],
+            ),
+            info(
+                &action_title("chrome"),
+                "Sean Toolbox: Chrome",
+                KWIN_COMPONENT,
+                vec![16_777_268],
+            ),
+            info(
+                &action_title("already-cleared"),
+                "Sean Toolbox: Old",
+                KWIN_COMPONENT,
+                Vec::new(),
+            ),
+            info(
+                "Window Close",
+                "Close Window",
+                KWIN_COMPONENT,
+                vec![0x0800_0000 | 0x0100_0033],
+            ),
+        ];
+
+        let (updates, warnings) = plan_shortcut_updates(&bindings, &infos);
+        assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+        assert_eq!(updates.len(), 2);
+        assert_eq!(updates[0].action, action_title("vscode"));
+        assert!(updates[0].keys.is_empty());
+        assert_eq!(updates[1].action, action_title("chrome"));
+        assert!(updates[1].keys.is_empty());
+
+        // When windows.enabled = false and bindings is completely empty,
+        // stale profile bindings must still be cleared.
+        let (empty_updates, empty_warnings) = plan_shortcut_updates(&[], &infos);
+        assert!(empty_warnings.is_empty());
+        assert_eq!(empty_updates.len(), 2);
+        assert!(empty_updates.iter().all(|u| u.keys.is_empty()));
+    }
+
+    #[test]
+    fn script_maximizes_only_newly_launched_windows_not_existing_toggled_windows() {
+        let script = render(&Config::default());
+        let activate_block = script
+            .split("function activate(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("activate function");
+        assert!(
+            !activate_block.contains("setMaximize"),
+            "activate() must not maximize existing windows: {activate_block}"
+        );
+        assert!(script.contains("const pending_maximize = {};"));
+        assert!(script.contains("function apply_pending_maximize(window)"));
+        assert!(script.contains("workspace.windowAdded.connect(on_window_added);"));
     }
 }

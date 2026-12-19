@@ -1610,12 +1610,35 @@ pub fn request_with_connect_timeout<Req: Serialize, Resp: DeserializeOwned>(
     connection.receive()
 }
 
+/// Default RPC timeout for local host commands.
+pub const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Extended RPC timeout for `HostCommand::Toggle`, which may wait up to
+/// 10 seconds for a newly launched application window to appear.
+pub const TOGGLE_RPC_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Return the bounded RPC timeout appropriate for `command`.
+pub fn command_timeout(command: &toolbox_core::HostCommand) -> Duration {
+    match command {
+        toolbox_core::HostCommand::Toggle { .. } => TOGGLE_RPC_TIMEOUT,
+        _ => DEFAULT_RPC_TIMEOUT,
+    }
+}
+
 /// Make a bounded local request to the resident host, preserving typed IPC errors.
 /// Uses a short connect timeout so stopped-host probes and cold starts do not
-/// stall 5 seconds, while preserving the full 5-second RPC budget once connected.
+/// stall, while preserving the command-appropriate RPC budget once connected.
 pub fn call_result(command: toolbox_core::HostCommand) -> Result<toolbox_core::Response, IpcError> {
     let endpoint = current_user_endpoint(toolbox_core::HOST_ENDPOINT)?;
-    request_with_connect_timeout(&endpoint, &toolbox_core::Request::new(command), 150, 5_000)
+    let timeout_ms = command_timeout(&command)
+        .as_millis()
+        .min(u128::from(u32::MAX)) as u32;
+    request_with_connect_timeout(
+        &endpoint,
+        &toolbox_core::Request::new(command),
+        150,
+        timeout_ms,
+    )
 }
 
 /// Make a bounded local request to the resident host.
@@ -1960,6 +1983,54 @@ mod unix_tests {
         );
         assert!(!err.is_connect_retryable());
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn slow_rpc_succeeds_when_total_budget_exceeds_short_connect_timeout() {
+        let endpoint = test_endpoint("slow-rpc-budget");
+        let server = LocalServer::bind(&endpoint).unwrap();
+        let worker = thread::spawn(move || {
+            let conn = server.accept().unwrap();
+            assert_eq!(conn.receive::<HostCommand>().unwrap(), HostCommand::Ping);
+            thread::sleep(Duration::from_millis(220));
+            conn.send(&HostResponse::Pong).unwrap();
+        });
+        let response = request_with_connect_timeout::<_, HostResponse>(
+            &endpoint,
+            &HostCommand::Ping,
+            100,
+            1_500,
+        )
+        .unwrap();
+        assert_eq!(response, HostResponse::Pong);
+        worker.join().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod command_timeout_tests {
+    use super::*;
+
+    #[test]
+    fn toggle_gets_extended_rpc_timeout_while_other_commands_stay_at_default() {
+        assert_eq!(
+            command_timeout(&toolbox_core::HostCommand::Toggle {
+                id: "vscode".into()
+            }),
+            Duration::from_secs(15)
+        );
+        assert_eq!(
+            command_timeout(&toolbox_core::HostCommand::Ping),
+            Duration::from_secs(5)
+        );
+        assert_eq!(
+            command_timeout(&toolbox_core::HostCommand::Status),
+            Duration::from_secs(5)
+        );
+        assert_eq!(
+            command_timeout(&toolbox_core::HostCommand::Quit),
+            Duration::from_secs(5)
+        );
     }
 }
 

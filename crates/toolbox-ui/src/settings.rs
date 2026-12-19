@@ -98,8 +98,15 @@ impl Controller {
         let state = self.state.borrow();
         // A module toggle in this settings draft changes its own registration set.
         let mut config = state.config.clone();
+        config.projects.enabled = ui.get_setting_projects();
         config.windows.enabled = ui.get_setting_windows();
-        let shortcut = shortcut_problem(&ui.get_setting_hotkey(), &config, None, true, true);
+        let shortcut = shortcut_problem(
+            &ui.get_setting_hotkey(),
+            &config,
+            None,
+            config.projects.enabled,
+            true,
+        );
         let idle_valid = ui
             .get_setting_idle()
             .trim()
@@ -152,7 +159,7 @@ impl Controller {
         }
     }
 
-    pub(crate) fn settings_config(&self) -> Result<Config, UiText> {
+    fn settings_config_unchecked(&self) -> Result<Config, UiText> {
         let ui = self.ui();
         let mut config = self.state.borrow().config.clone();
         config.general.language = self.locale().tag().into();
@@ -191,6 +198,12 @@ impl Controller {
             config.clipboard.max_transfer_bytes = limit_mib.saturating_mul(1024 * 1024);
         }
         config.clipboard.suspend.auto = ui.get_setting_clipboard_auto_suspend();
+        Ok(config)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn settings_config(&self) -> Result<Config, UiText> {
+        let config = self.settings_config_unchecked()?;
         config.check()?;
         Ok(config)
     }
@@ -245,7 +258,7 @@ impl Controller {
             }
             return;
         }
-        match self.settings_config() {
+        match self.settings_config_unchecked() {
             Ok(config) => self.save(config, SaveKind::Settings),
             Err(error) => {
                 let text = error.render(self.locale());
@@ -618,6 +631,76 @@ mod tests {
             });
             assert_eq!(controller.state.borrow().revision, 5);
             assert_eq!(ui.get_setting_idle(), "90");
+        });
+    }
+
+    #[test]
+    fn disabling_projects_allows_saving_empty_launcher_shortcut_and_profile_reuse() {
+        crate::tests::with_test_ui(|ui, controller, receive| {
+            let launcher_key = controller.state.borrow().config.projects.hotkey.clone();
+            // Assign the launcher shortcut to an existing active profile once projects is disabled.
+            ui.set_setting_projects(false);
+            ui.set_setting_hotkey("".into());
+            controller.settings_changed();
+            assert_eq!(ui.get_setting_hotkey_error(), "");
+            controller.save_settings();
+            let Work::Save { config: saved, .. } = receive.try_recv().unwrap() else {
+                panic!("expected settings save");
+            };
+            assert!(!saved.projects.enabled);
+            assert_eq!(saved.projects.hotkey, "");
+
+            // Even if an active profile holds the old launcher shortcut, saving
+            // settings with projects disabled must not report a conflict.
+            ui.set_saving(false);
+            let mut config = saved;
+            config.projects.hotkey = launcher_key.clone();
+            config.windows.profiles[0].hotkey = launcher_key;
+            config.windows.profiles[0].enabled = true;
+            controller.state.borrow_mut().config = *config;
+            controller.sync_settings();
+            ui.set_setting_theme(2);
+            controller.settings_changed();
+            assert_eq!(ui.get_setting_hotkey_error(), "");
+            controller.save_settings();
+            assert!(matches!(receive.try_recv().unwrap(), Work::Save { .. }));
+        });
+    }
+
+    #[test]
+    fn invalid_clipboard_peer_and_core_clipboard_errors_populate_clipboard_error_on_settings_page()
+    {
+        crate::tests::with_test_ui(|ui, controller, receive| {
+            ui.set_page(page_index(UiPage::Settings));
+            ui.set_setting_clipboard_enabled(true);
+            ui.set_setting_clipboard_role(1);
+            ui.set_setting_clipboard_peer("host:0".into());
+            controller.settings_changed();
+            assert!(
+                !ui.get_clipboard_error().is_empty(),
+                "invalid peer port must be flagged inline during settings validation"
+            );
+            controller.save_settings();
+            assert!(receive.try_recv().is_err());
+            assert_eq!(ui.get_settings_error(), ui.get_clipboard_error());
+
+            // ConfigError::Clipboard from config.check() (e.g. invalid suspend process)
+            // must also populate clipboard_error even when saving from the Settings page.
+            ui.set_setting_clipboard_peer("192.168.1.10:24802".into());
+            controller
+                .state
+                .borrow_mut()
+                .config
+                .clipboard
+                .suspend
+                .processes
+                .push("".into());
+            controller.settings_changed();
+            assert_eq!(ui.get_clipboard_error(), "");
+            controller.save_settings();
+            assert!(receive.try_recv().is_err());
+            assert!(!ui.get_settings_error().is_empty());
+            assert_eq!(ui.get_clipboard_error(), ui.get_settings_error());
         });
     }
 }

@@ -2,7 +2,9 @@
 use crate::{Controller, format_bytes, model::page_index, with_controller, worker::Work};
 use slint::TimerMode;
 use std::{net::SocketAddr, time::Duration};
-use toolbox_core::{ClipboardRole, ClipboardStatus, UiPage};
+use toolbox_core::{
+    ClipboardRole, ClipboardStatus, UiPage, is_valid_clipboard_address_chars, is_valid_peer_address,
+};
 use toolbox_i18n::{Message, messages};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,15 +48,22 @@ pub(crate) fn validate_clipboard_inputs(
     if !limit_valid {
         return Err(ClipboardValidationError::LimitRange);
     }
+    let listen = listen.trim();
+    let peer = peer.trim();
+    if !is_valid_clipboard_address_chars(listen) {
+        return Err(ClipboardValidationError::ListenInvalid);
+    }
+    if !is_valid_clipboard_address_chars(peer) {
+        return Err(ClipboardValidationError::PeerInvalid);
+    }
     if !enabled {
         return Ok(());
     }
     if role_index == 1 {
-        let peer = peer.trim();
-        if peer.is_empty() || !peer.contains(':') {
+        if !is_valid_peer_address(peer) {
             return Err(ClipboardValidationError::PeerInvalid);
         }
-    } else if listen.trim().parse::<SocketAddr>().is_err() {
+    } else if listen.parse::<SocketAddr>().is_err() {
         return Err(ClipboardValidationError::ListenInvalid);
     }
     Ok(())
@@ -355,5 +364,52 @@ mod tests {
             };
             assert_eq!(saved.clipboard.max_transfer_bytes, 2 * 1024 * 1024);
         });
+    }
+
+    #[test]
+    fn clipboard_input_validation_matches_core_peer_and_disabled_address_rules() {
+        for bad_peer in [
+            "",
+            "host",
+            "host:",
+            "host:0",
+            "host:99999",
+            "host:abc",
+            ":24802",
+            "bad host:24802",
+            "[not-ipv6]:24802",
+            "[::1]:0",
+        ] {
+            assert_eq!(
+                validate_clipboard_inputs(true, 1, "0.0.0.0:24802", bad_peer, "64"),
+                Err(ClipboardValidationError::PeerInvalid),
+                "expected PeerInvalid for {bad_peer:?}"
+            );
+        }
+        for good_peer in ["192.168.1.10:24802", "peer.local:24802", "[::1]:24802"] {
+            assert_eq!(
+                validate_clipboard_inputs(true, 1, "0.0.0.0:24802", good_peer, "64"),
+                Ok(()),
+                "expected Ok for {good_peer:?}"
+            );
+        }
+        // Even when disabled, >512 bytes or embedded control characters fail just like Config::check.
+        let too_long = "a".repeat(513);
+        assert_eq!(
+            validate_clipboard_inputs(false, 0, &too_long, "", "64"),
+            Err(ClipboardValidationError::ListenInvalid)
+        );
+        assert_eq!(
+            validate_clipboard_inputs(false, 0, "0.0.0.0:24802", &too_long, "64"),
+            Err(ClipboardValidationError::PeerInvalid)
+        );
+        assert_eq!(
+            validate_clipboard_inputs(false, 0, "0.0.0.0:\x0724802", "", "64"),
+            Err(ClipboardValidationError::ListenInvalid)
+        );
+        assert_eq!(
+            validate_clipboard_inputs(false, 1, "0.0.0.0:24802", "host:\n24802", "64"),
+            Err(ClipboardValidationError::PeerInvalid)
+        );
     }
 }

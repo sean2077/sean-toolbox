@@ -8,9 +8,11 @@
  */
 
 const LAUNCH_COOLDOWN_MS = 5000;
+const LAUNCH_MAXIMIZE_WINDOW_MS = 10000;
 
 const cycles = {};
 const launched = {};
+const pending_maximize = {};
 
 function log(message) {
     print('sean-toolbox: ' + message);
@@ -45,35 +47,61 @@ function start_unit(unit) {
              'org.freedesktop.systemd1.Manager', 'StartUnit', unit, 'replace');
 }
 
-function launch(id) {
+function launch(profile) {
     const now = Date.now();
-    if (launched[id] && now - launched[id] < LAUNCH_COOLDOWN_MS) {
+    if (launched[profile.id] && now - launched[profile.id] < LAUNCH_COOLDOWN_MS) {
         return;
     }
-    launched[id] = now;
-    log('launch ' + id);
-    start_unit('sean-toolbox-launch@' + id + '.service');
+    launched[profile.id] = now;
+    if (profile.maximize) {
+        pending_maximize[profile.id] = now;
+    } else {
+        delete pending_maximize[profile.id];
+    }
+    log('launch ' + profile.id);
+    start_unit('sean-toolbox-launch@' + profile.id + '.service');
 }
 
 function show_projects() {
     start_unit('sean-toolbox-show@projects.service');
 }
 
-function activate(window, profile) {
+function activate(window) {
     window.minimized = false;
-    if (profile.maximize) {
-        window.setMaximize(true, true);
-    }
     workspace.activeWindow = window;
+}
+
+function apply_pending_maximize(window) {
+    if (!window.normalWindow) {
+        return;
+    }
+    const now = Date.now();
+    for (let i = 0; i < PROFILES.length; i += 1) {
+        const profile = PROFILES[i];
+        const started = pending_maximize[profile.id];
+        if (!started) {
+            continue;
+        }
+        if (now - started > LAUNCH_MAXIMIZE_WINDOW_MS) {
+            delete pending_maximize[profile.id];
+            continue;
+        }
+        if (matches(window, profile.matcher)) {
+            delete pending_maximize[profile.id];
+            window.setMaximize(true, true);
+            return;
+        }
+    }
 }
 
 function toggle(profile) {
     const windows = windows_for(profile.matcher);
     log('toggle ' + profile.id + ' windows=' + windows.length);
     if (windows.length === 0) {
-        launch(profile.id);
+        launch(profile);
         return;
     }
+    delete pending_maximize[profile.id];
     const active = workspace.activeWindow;
     const ids = windows.map(window_id);
     const previous = cycles[profile.id] || { order: [], last: null };
@@ -92,7 +120,7 @@ function toggle(profile) {
             cycles[profile.id] = { order: order, last: null };
             return;
         }
-        activate(window, profile);
+        activate(window);
         cycles[profile.id] = { order: order, last: ids[0] };
         return;
     }
@@ -122,7 +150,7 @@ function toggle(profile) {
     const target = order[next];
     windows.forEach(function (window) {
         if (window_id(window) === target) {
-            activate(window, profile);
+            activate(window);
         }
     });
     cycles[profile.id] = { order: order, last: target };
@@ -180,5 +208,10 @@ function watch_launcher_panel(window) {
     });
 }
 
+function on_window_added(window) {
+    watch_launcher_panel(window);
+    apply_pending_maximize(window);
+}
+
 workspace.windowList().forEach(watch_launcher_panel);
-workspace.windowAdded.connect(watch_launcher_panel);
+workspace.windowAdded.connect(on_window_added);
