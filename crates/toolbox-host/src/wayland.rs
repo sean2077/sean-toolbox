@@ -21,6 +21,7 @@ const SCRIPT: &str = include_str!("wayland/script.js");
 const LAUNCH_UNIT: &str = "sean-toolbox-launch@.service";
 const SHOW_UNIT: &str = "sean-toolbox-show@.service";
 const KWIN_COMPONENT: &str = "kwin";
+const ACTION_PREFIX: &str = "Sean Toolbox: ";
 const LAUNCHER_ACTION: &str = "Sean Toolbox: launcher";
 const SCREENSHOT_ACTION: &str = "Sean Toolbox: screenshot";
 const PROFILE_ACTION_PREFIX: &str = "Sean Toolbox: profile:";
@@ -641,6 +642,24 @@ struct ShortcutUpdate {
     keys: Vec<i32>,
 }
 
+fn has_bound_key(keys: &[i32]) -> bool {
+    keys.iter().any(|&key| key != 0)
+}
+
+fn is_orphaned_action(info: &ShortcutInfo, bindings: &[ShortcutBinding]) -> bool {
+    info.2 == KWIN_COMPONENT
+        && info.0.starts_with(ACTION_PREFIX)
+        && !bindings.iter().any(|binding| binding.action == info.0)
+}
+
+fn plan_orphaned_actions(bindings: &[ShortcutBinding], infos: &[ShortcutInfo]) -> Vec<String> {
+    infos
+        .iter()
+        .filter(|info| is_orphaned_action(info, bindings))
+        .map(|info| info.0.clone())
+        .collect()
+}
+
 fn plan_shortcut_updates(
     bindings: &[ShortcutBinding],
     infos: &[ShortcutInfo],
@@ -674,15 +693,12 @@ fn plan_shortcut_updates(
             keys: binding.keys.clone(),
         });
     }
-    // KGlobalAccel persists shortcuts registered by earlier script loads.
-    // Clear any stale Sean Toolbox profile shortcut that is no longer active
-    // (disabled, deleted, renamed, or when windows.enabled is false).
+    // KGlobalAccel persists shortcuts registered by earlier script loads,
+    // including legacy pre-`profile:` action names (e.g. `Sean Toolbox: vscode`,
+    // `Sean Toolbox: projects`). Clear any stale Sean Toolbox shortcut that is
+    // no longer active so it releases its keys before active actions claim them.
     for info in infos {
-        if info.2 == KWIN_COMPONENT
-            && info.0.starts_with(PROFILE_ACTION_PREFIX)
-            && !info.6.is_empty()
-            && !bindings.iter().any(|binding| binding.action == info.0)
-        {
+        if is_orphaned_action(info, bindings) && has_bound_key(&info.6) {
             updates.push(ShortcutUpdate {
                 action: info.0.clone(),
                 action_id: vec![
@@ -716,7 +732,8 @@ fn update_bindings(bindings: &[ShortcutBinding]) -> Result<Vec<String>, String> 
         infos = shortcut_infos(&connection)?;
     }
     let (updates, mut warnings) = plan_shortcut_updates(bindings, &infos);
-    if updates.is_empty() {
+    let orphaned = plan_orphaned_actions(bindings, &infos);
+    if updates.is_empty() && orphaned.is_empty() {
         return Ok(warnings);
     }
     let global = Proxy::new(
@@ -726,7 +743,25 @@ fn update_bindings(bindings: &[ShortcutBinding]) -> Result<Vec<String>, String> 
         "org.kde.KGlobalAccel",
     )
     .map_err(|error| format!("Cannot reach KGlobalAccel: {error}"))?;
-    for update in updates {
+    let (clears, assigns): (Vec<_>, Vec<_>) = updates
+        .into_iter()
+        .partition(|update| update.keys.is_empty());
+    for update in clears {
+        if let Err(error) =
+            global.call::<_, _, ()>("setForeignShortcut", &(update.action_id, update.keys))
+        {
+            warnings.push(format!(
+                "Wayland: cannot set shortcut {}: {error}",
+                update.action
+            ));
+        }
+    }
+    for action in &orphaned {
+        // Best-effort cleanup of inactive legacy/removed Sean Toolbox actions
+        // so they do not linger in kglobalshortcutsrc or KDE System Settings.
+        let _ = global.call::<_, _, bool>("unregister", &(KWIN_COMPONENT, action.as_str()));
+    }
+    for update in assigns {
         if let Err(error) =
             global.call::<_, _, ()>("setForeignShortcut", &(update.action_id, update.keys))
         {
@@ -1184,8 +1219,127 @@ mod tests {
         // stale profile bindings must still be cleared.
         let (empty_updates, empty_warnings) = plan_shortcut_updates(&[], &infos);
         assert!(empty_warnings.is_empty());
-        assert_eq!(empty_updates.len(), 2);
+        assert_eq!(empty_updates.len(), 3);
         assert!(empty_updates.iter().all(|u| u.keys.is_empty()));
+    }
+
+    #[test]
+    fn plan_shortcut_updates_clears_and_unregisters_legacy_renamed_actions() {
+        let info =
+            |action: &str, friendly: &str, component: &str, keys: Vec<i32>| -> ShortcutInfo {
+                (
+                    action.into(),
+                    friendly.into(),
+                    component.into(),
+                    "KWin".into(),
+                    String::new(),
+                    String::new(),
+                    keys,
+                    Vec::new(),
+                )
+            };
+        let mut config = Config::default();
+        config.projects.hotkey = "Alt+C".into();
+        config.windows.profiles.retain(|p| p.id != "terminal");
+        let bindings = desired_bindings(&config);
+        let infos = vec![
+            // Legacy pre-`profile:` / pre-`launcher` actions still holding keys.
+            info(
+                "Sean Toolbox: projects",
+                "Sean Toolbox: recent projects",
+                KWIN_COMPONENT,
+                vec![0x0800_0000 | 0x43],
+            ),
+            info(
+                "Sean Toolbox: vscode",
+                "Sean Toolbox: VS Code",
+                KWIN_COMPONENT,
+                vec![0x0100_0033],
+            ),
+            info(
+                "Sean Toolbox: chrome",
+                "Sean Toolbox: Chrome",
+                KWIN_COMPONENT,
+                vec![0x0100_0034],
+            ),
+            info(
+                "Sean Toolbox: terminal",
+                "Sean Toolbox: WezTerm",
+                KWIN_COMPONENT,
+                Vec::new(),
+            ),
+            // New actions left unbound ([0]) by KWin because the legacy actions held the keys.
+            info(
+                LAUNCHER_ACTION,
+                "Sean Toolbox: recent projects",
+                KWIN_COMPONENT,
+                vec![0],
+            ),
+            info(
+                &action_title("vscode"),
+                "Sean Toolbox: VS Code",
+                KWIN_COMPONENT,
+                vec![0],
+            ),
+            info(
+                &action_title("chrome"),
+                "Sean Toolbox: Chrome",
+                KWIN_COMPONENT,
+                vec![0],
+            ),
+            info(
+                SCREENSHOT_ACTION,
+                "Sean Toolbox: screenshot",
+                KWIN_COMPONENT,
+                qt_keys(&config.screenshot.hotkey).unwrap(),
+            ),
+            // Unrelated KWin action must never be touched.
+            info(
+                "WezTerm Quake",
+                "Toggle the WezTerm quake dropdown",
+                KWIN_COMPONENT,
+                vec![0x0100_0032],
+            ),
+        ];
+
+        let (updates, warnings) = plan_shortcut_updates(&bindings, &infos);
+        assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+        // First 3 updates clear the legacy actions holding keys; next 3 assign keys to new actions.
+        assert_eq!(updates.len(), 6);
+        assert!(updates[..3].iter().all(|u| u.keys.is_empty()));
+        let cleared: Vec<&str> = updates[..3].iter().map(|u| u.action.as_str()).collect();
+        assert_eq!(
+            cleared,
+            vec![
+                "Sean Toolbox: projects",
+                "Sean Toolbox: vscode",
+                "Sean Toolbox: chrome",
+            ]
+        );
+        let assigned: Vec<(&str, &[i32])> = updates[3..]
+            .iter()
+            .map(|u| (u.action.as_str(), u.keys.as_slice()))
+            .collect();
+        assert_eq!(
+            assigned,
+            vec![
+                (LAUNCHER_ACTION, &[0x0800_0000 | 0x43][..]),
+                ("Sean Toolbox: profile:vscode", &[0x0100_0033][..]),
+                ("Sean Toolbox: profile:chrome", &[0x0100_0034][..]),
+            ]
+        );
+
+        // Orphaned list includes both key-holding and empty legacy actions, not active or unrelated ones.
+        let orphaned = plan_orphaned_actions(&bindings, &infos);
+        assert_eq!(
+            orphaned,
+            vec![
+                "Sean Toolbox: projects",
+                "Sean Toolbox: vscode",
+                "Sean Toolbox: chrome",
+                "Sean Toolbox: terminal",
+            ]
+        );
     }
 
     #[test]
