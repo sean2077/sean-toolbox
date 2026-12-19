@@ -1,21 +1,47 @@
 //! Win32 backend. Requests ordinary foreground activation; it never injects
 //! keys, attaches input threads, or changes foreground-lock policy.
 use crate::backend::{Desktop, Window, WindowRect};
+use crate::geometry::{bounds_acceptable, windows_image_basename};
 use crate::launch::WEZTERM_QUAKE_CLASS_PREFIX;
 use std::collections::{HashMap, HashSet};
+use std::ffi::c_void;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use toolbox_core::{QuakeConfig, QuakeMonitor};
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, FILETIME, GetLastError, HWND,
+    LPARAM, POINT, RECT,
+};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
     MonitorFromPoint, MonitorFromWindow,
 };
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+#[repr(C)]
+struct UnicodeString {
+    length: u16,
+    maximum_length: u16,
+    buffer: *mut u16,
+}
+
+#[repr(C)]
+struct SystemProcessIdInformation {
+    process_id: usize,
+    image_name: UnicodeString,
+}
+
+#[derive(Clone)]
+enum ProcessLookup {
+    Found(String, u64),
+    Exited,
+    AccessDenied(Option<String>),
+}
 
 pub(crate) struct WindowsDesktop {
     restore_maximized: HashMap<String, bool>,
@@ -41,29 +67,196 @@ impl WindowsDesktop {
         }
         pid
     }
-    fn process(pid: u32) -> Option<(String, u64)> {
-        // SAFETY: read-only process-query access. The returned handle is closed
-        // in all paths before this function returns.
+    fn process_start_time(pid: u32) -> Option<u64> {
+        // SAFETY: read-only query; handle is always closed before return.
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if handle.is_null() {
                 return None;
             }
-            let mut path = vec![0u16; 32768];
-            let mut size = path.len() as u32;
             let mut created: FILETIME = std::mem::zeroed();
             let mut exited: FILETIME = std::mem::zeroed();
             let mut kernel: FILETIME = std::mem::zeroed();
             let mut user: FILETIME = std::mem::zeroed();
-            let readable = QueryFullProcessImageNameW(handle, 0, path.as_mut_ptr(), &mut size) != 0
-                && GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) != 0;
+            let ok =
+                GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) != 0;
             CloseHandle(handle);
-            readable.then(|| {
-                (
-                    String::from_utf16_lossy(&path[..(size as usize).min(path.len())]),
+            ok.then_some(
+                (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime),
+            )
+        }
+    }
+    fn query_image_name_nt(pid: u32) -> Option<String> {
+        const SYSTEM_PROCESS_ID_INFORMATION: u32 = 88;
+        const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004u32 as i32;
+        type NtQuerySystemInformationFn =
+            unsafe extern "system" fn(u32, *mut c_void, u32, *mut u32) -> i32;
+        // SAFETY: `ntdll.dll` is permanently loaded in every Win32 process and
+        // `NtQuerySystemInformation` matches the standard NT ABI.
+        unsafe {
+            let ntdll: [u16; 10] = [
+                b'n' as u16,
+                b't' as u16,
+                b'd' as u16,
+                b'l' as u16,
+                b'l' as u16,
+                b'.' as u16,
+                b'd' as u16,
+                b'l' as u16,
+                b'l' as u16,
+                0,
+            ];
+            let module = GetModuleHandleW(ntdll.as_ptr());
+            if module.is_null() {
+                return None;
+            }
+            let proc = GetProcAddress(module, c"NtQuerySystemInformation".as_ptr().cast())?;
+            let query: NtQuerySystemInformationFn = std::mem::transmute(proc);
+            let mut buffer = vec![0u16; 512];
+            for _ in 0..2 {
+                let mut info = SystemProcessIdInformation {
+                    process_id: pid as usize,
+                    image_name: UnicodeString {
+                        length: 0,
+                        maximum_length: (buffer.len() * 2).min(u16::MAX as usize) as u16,
+                        buffer: buffer.as_mut_ptr(),
+                    },
+                };
+                let status = query(
+                    SYSTEM_PROCESS_ID_INFORMATION,
+                    (&mut info as *mut SystemProcessIdInformation).cast(),
+                    std::mem::size_of::<SystemProcessIdInformation>() as u32,
+                    std::ptr::null_mut(),
+                );
+                if status >= 0 {
+                    let units = (usize::from(info.image_name.length) / 2).min(buffer.len());
+                    return (units > 0).then(|| String::from_utf16_lossy(&buffer[..units]));
+                }
+                if status == STATUS_INFO_LENGTH_MISMATCH && info.image_name.maximum_length > 0 {
+                    let needed = (usize::from(info.image_name.maximum_length) / 2)
+                        .saturating_add(1)
+                        .min(32768);
+                    buffer.resize(needed, 0);
+                    continue;
+                }
+                break;
+            }
+            None
+        }
+    }
+    fn process(pid: u32) -> ProcessLookup {
+        // SAFETY: read-only process-query access. The returned handle is closed
+        // in all paths before this function returns.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                let err = GetLastError();
+                if err == ERROR_INVALID_PARAMETER {
+                    return ProcessLookup::Exited;
+                }
+                return ProcessLookup::AccessDenied(Self::query_image_name_nt(pid));
+            }
+            // Use a small stack buffer for the common path and fall back to a
+            // heap buffer only if the path exceeds 512 UTF-16 code units.
+            let mut stack_path = [0u16; 512];
+            let mut size = stack_path.len() as u32;
+            let image = if QueryFullProcessImageNameW(handle, 0, stack_path.as_mut_ptr(), &mut size)
+                != 0
+            {
+                Some(String::from_utf16_lossy(
+                    &stack_path[..(size as usize).min(stack_path.len())],
+                ))
+            } else if GetLastError() == ERROR_INSUFFICIENT_BUFFER {
+                let mut heap_path = vec![0u16; 32768];
+                let mut heap_size = heap_path.len() as u32;
+                (QueryFullProcessImageNameW(handle, 0, heap_path.as_mut_ptr(), &mut heap_size) != 0)
+                    .then(|| {
+                        String::from_utf16_lossy(
+                            &heap_path[..(heap_size as usize).min(heap_path.len())],
+                        )
+                    })
+            } else {
+                None
+            };
+            let mut created: FILETIME = std::mem::zeroed();
+            let mut exited: FILETIME = std::mem::zeroed();
+            let mut kernel: FILETIME = std::mem::zeroed();
+            let mut user: FILETIME = std::mem::zeroed();
+            let times_ok =
+                GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) != 0;
+            CloseHandle(handle);
+            match (image, times_ok) {
+                (Some(path), true) => ProcessLookup::Found(
+                    path,
                     (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime),
-                )
-            })
+                ),
+                _ => ProcessLookup::AccessDenied(Self::query_image_name_nt(pid)),
+            }
+        }
+    }
+    fn uwp_child_pid(frame_hwnd: HWND, host_pid: u32) -> Option<u32> {
+        struct Search {
+            host_pid: u32,
+            found: Option<u32>,
+        }
+        unsafe extern "system" fn inspect_child(child: HWND, state: LPARAM) -> i32 {
+            // SAFETY: EnumChildWindows invokes this synchronously with a live pointer.
+            unsafe {
+                let search = &mut *(state as *mut Search);
+                let mut child_pid = 0u32;
+                GetWindowThreadProcessId(child, &mut child_pid);
+                if child_pid != 0 && child_pid != search.host_pid {
+                    let is_core = WindowsDesktop::class(child)
+                        .is_some_and(|c| c.eq_ignore_ascii_case("Windows.UI.Core.CoreWindow"));
+                    if is_core {
+                        search.found = Some(child_pid);
+                        return 0;
+                    }
+                    if search.found.is_none() {
+                        search.found = Some(child_pid);
+                    }
+                }
+            }
+            1
+        }
+        let mut search = Search {
+            host_pid,
+            found: None,
+        };
+        // SAFETY: synchronous child enumeration over a validated top-level HWND.
+        unsafe {
+            EnumChildWindows(
+                frame_hwnd,
+                Some(inspect_child),
+                (&mut search as *mut Search) as LPARAM,
+            );
+        }
+        search.found
+    }
+    fn window_dpi(hwnd: HWND) -> Option<u32> {
+        type GetDpiForWindowFn = unsafe extern "system" fn(HWND) -> u32;
+        unsafe {
+            let user32: [u16; 11] = [
+                b'u' as u16,
+                b's' as u16,
+                b'e' as u16,
+                b'r' as u16,
+                b'3' as u16,
+                b'2' as u16,
+                b'.' as u16,
+                b'd' as u16,
+                b'l' as u16,
+                b'l' as u16,
+                0,
+            ];
+            let module = GetModuleHandleW(user32.as_ptr());
+            if module.is_null() {
+                return None;
+            }
+            let proc = GetProcAddress(module, c"GetDpiForWindow".as_ptr().cast())?;
+            let get_dpi: GetDpiForWindowFn = std::mem::transmute(proc);
+            let dpi = get_dpi(hwnd);
+            (dpi != 0).then_some(dpi)
         }
     }
     fn identity(hwnd: HWND) -> Option<String> {
@@ -75,7 +268,7 @@ impl WindowsDesktop {
         if pid == 0 {
             return None;
         }
-        let start = Self::process(pid).map(|(_, t)| t).unwrap_or(0);
+        let start = Self::process_start_time(pid).unwrap_or(0);
         Some(format!("win:{}:{pid}:{start}", hwnd as usize))
     }
     fn handle(id: &str) -> HWND {
@@ -185,22 +378,114 @@ impl WindowsDesktop {
         }
         Ok(())
     }
-    fn at_bounds(hwnd: HWND, bounds: WindowRect, position_only: bool) -> bool {
+    fn window_rect(hwnd: HWND) -> Option<WindowRect> {
         let mut actual = RECT::default();
         if unsafe { GetWindowRect(hwnd, &mut actual) } == 0 {
-            return false;
+            return None;
         }
-        let close = |a: i64, b: i64| (a - b).abs() <= 4;
-        close(i64::from(actual.left), i64::from(bounds.x))
-            && close(i64::from(actual.top), i64::from(bounds.y))
-            && (position_only
-                || (close(
-                    i64::from(actual.right) - i64::from(actual.left),
-                    i64::from(bounds.width),
-                ) && close(
-                    i64::from(actual.bottom) - i64::from(actual.top),
-                    i64::from(bounds.height),
-                )))
+        let width = u32::try_from(i64::from(actual.right) - i64::from(actual.left)).ok()?;
+        let height = u32::try_from(i64::from(actual.bottom) - i64::from(actual.top)).ok()?;
+        Some(WindowRect {
+            x: actual.left,
+            y: actual.top,
+            width,
+            height,
+        })
+    }
+    fn monitor_work_area(handle: HMONITOR) -> Option<WindowRect> {
+        if handle.is_null() {
+            return None;
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if unsafe { GetMonitorInfoW(handle, &mut info) } == 0 {
+            return None;
+        }
+        let width =
+            u32::try_from(i64::from(info.rcWork.right) - i64::from(info.rcWork.left)).ok()?;
+        let height =
+            u32::try_from(i64::from(info.rcWork.bottom) - i64::from(info.rcWork.top)).ok()?;
+        Some(WindowRect {
+            x: info.rcWork.left,
+            y: info.rcWork.top,
+            width,
+            height,
+        })
+    }
+    fn wait_for_move(
+        &self,
+        id: &str,
+        bounds: WindowRect,
+        target_monitor: HMONITOR,
+    ) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_millis(750);
+        let mut last_rect: Option<WindowRect> = None;
+        let mut stable_polls = 0u8;
+        loop {
+            let hwnd = self.validate(id)?;
+            if let Some(actual) = Self::window_rect(hwnd) {
+                let close_pos = (i64::from(actual.x) - i64::from(bounds.x)).abs() <= 4
+                    && (i64::from(actual.y) - i64::from(bounds.y)).abs() <= 4;
+                if close_pos {
+                    return Ok(());
+                }
+                if last_rect == Some(actual) {
+                    stable_polls = stable_polls.saturating_add(1);
+                } else {
+                    last_rect = Some(actual);
+                    stable_polls = 0;
+                }
+                // Cross-monitor WM_DPICHANGED handlers may adjust top-left by
+                // more than 4px; once the window is on the target monitor and
+                // settled, proceed to the final size+position pass.
+                let on_target = !target_monitor.is_null()
+                    && unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }
+                        == target_monitor;
+                if on_target && stable_polls >= 2 {
+                    return Ok(());
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(
+                    "窗口未完成移动到显示器，应用可能无响应或权限不足 / Window did not acknowledge 移动到显示器"
+                        .into(),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    fn wait_for_bounds(
+        &self,
+        id: &str,
+        bounds: WindowRect,
+        work_area: Option<WindowRect>,
+    ) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_millis(750);
+        let mut last_rect: Option<WindowRect> = None;
+        let mut stable_polls = 0u8;
+        loop {
+            let hwnd = self.validate(id)?;
+            if let Some(actual) = Self::window_rect(hwnd) {
+                if last_rect == Some(actual) {
+                    stable_polls = stable_polls.saturating_add(1);
+                } else {
+                    last_rect = Some(actual);
+                    stable_polls = 0;
+                }
+                if bounds_acceptable(actual, bounds, stable_polls >= 2, work_area) {
+                    return Ok(());
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(
+                    "窗口未完成调整下拉尺寸，应用可能无响应或权限不足 / Window did not acknowledge 调整下拉尺寸"
+                        .into(),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     fn wait_for(
         &self,
@@ -336,28 +621,76 @@ impl Desktop for WindowsDesktop {
                 }
                 let process = process_cache
                     .entry(pid)
-                    .or_insert_with(|| Self::process(pid));
+                    .or_insert_with(|| Self::process(pid))
+                    .clone();
                 if IsWindow(hwnd) == 0 || Self::pid(hwnd) != pid {
                     continue;
                 }
-                let Some((executable, start)) = process else {
-                    unreadable.insert(pid);
-                    continue;
+                let (executable, start) = match process {
+                    ProcessLookup::Found(executable, start) => (executable, start),
+                    ProcessLookup::Exited => continue,
+                    ProcessLookup::AccessDenied(nt_image) => {
+                        // If NT process query revealed an unrelated image name
+                        // for an ordinary matcher, do not let it poison the
+                        // unreadable set and block launching unrelated apps.
+                        let clearly_unrelated = wanted_class.is_none()
+                            && nt_image.as_deref().is_some_and(|image| {
+                                !windows_image_basename(image).eq_ignore_ascii_case(wanted)
+                            });
+                        if !clearly_unrelated {
+                            unreadable.insert(pid);
+                        }
+                        continue;
+                    }
                 };
                 let id = format!("win:{}:{pid}:{start}", hwnd as usize);
                 if hidden && wanted_class.is_none() && !self.quake_hidden.contains(&id) {
                     continue;
                 }
-                if wanted_class.is_none()
-                    && !Path::new(executable)
+                if wanted_class.is_none() {
+                    let mut matched = Path::new(&executable)
                         .file_name()
                         .and_then(|s| s.to_str())
-                        .unwrap_or(executable)
-                        .eq_ignore_ascii_case(wanted)
-                {
-                    continue;
+                        .unwrap_or(&executable)
+                        .eq_ignore_ascii_case(wanted);
+                    // Classic UWP apps host their CoreWindow child inside
+                    // ApplicationFrameHost.exe; resolve the real UWP exe name.
+                    if !matched
+                        && class.eq_ignore_ascii_case("ApplicationFrameWindow")
+                        && windows_image_basename(&executable)
+                            .eq_ignore_ascii_case("ApplicationFrameHost.exe")
+                        && let Some(child_pid) = Self::uwp_child_pid(hwnd, pid)
+                    {
+                        let child_process = process_cache
+                            .entry(child_pid)
+                            .or_insert_with(|| Self::process(child_pid))
+                            .clone();
+                        match child_process {
+                            ProcessLookup::Found(child_exe, _) => {
+                                matched =
+                                    windows_image_basename(&child_exe).eq_ignore_ascii_case(wanted);
+                            }
+                            ProcessLookup::AccessDenied(Some(nt_image)) => {
+                                if windows_image_basename(&nt_image).eq_ignore_ascii_case(wanted) {
+                                    unreadable.insert(child_pid);
+                                }
+                            }
+                            ProcessLookup::AccessDenied(None) => {
+                                unreadable.insert(child_pid);
+                            }
+                            ProcessLookup::Exited => {}
+                        }
+                    }
+                    if !matched {
+                        continue;
+                    }
                 }
                 let minimized = IsIconic(hwnd) != 0;
+                if !minimized {
+                    // Clear stale maximize memory if the user restored and
+                    // un-maximized the window outside the toolbox.
+                    self.restore_maximized.remove(&id);
+                }
                 let maximized = IsZoomed(hwnd) != 0
                     || (minimized
                         && (self.restore_maximized.get(&id) == Some(&true)
@@ -387,6 +720,42 @@ impl Desktop for WindowsDesktop {
             ));
         }
         Ok(windows)
+    }
+    fn window_state(&mut self, id: &str, _matcher: &str) -> Result<Option<Window>, String> {
+        // Direct handle validation avoids full EnumWindows enumeration and
+        // ensures unrelated elevated processes never break blur auto-hide.
+        let Ok(hwnd) = self.validate(id) else {
+            return Ok(None);
+        };
+        // SAFETY: `hwnd` was validated immediately above.
+        unsafe {
+            let hidden = IsWindowVisible(hwnd) == 0;
+            let minimized = IsIconic(hwnd) != 0;
+            if !minimized {
+                self.restore_maximized.remove(id);
+            }
+            let maximized = IsZoomed(hwnd) != 0
+                || (minimized
+                    && (self.restore_maximized.get(id) == Some(&true)
+                        || Self::placement(hwnd)
+                            .is_some_and(|p| p.flags & WPF_RESTORETOMAXIMIZED != 0)));
+            let count = (GetWindowTextLengthW(hwnd).max(0) as usize + 1).min(32768);
+            let mut title = vec![0u16; count];
+            let copied = GetWindowTextW(hwnd, title.as_mut_ptr(), count as i32).max(0) as usize;
+            let title = String::from_utf16_lossy(&title[..copied.min(count)]);
+            let class = Self::class(hwnd).unwrap_or_default();
+            Ok(Some(Window {
+                id: id.to_owned(),
+                title: if title.trim().is_empty() {
+                    class
+                } else {
+                    title
+                },
+                hidden,
+                minimized,
+                maximized,
+            }))
+        }
     }
     fn foreground(&mut self) -> Result<Option<String>, String> {
         // Identity remains available (start-time 0) even for an elevated
@@ -540,36 +909,63 @@ impl Desktop for WindowsDesktop {
         always_on_top: bool,
     ) -> Result<(), String> {
         let hwnd = self.validate(id)?;
-        if unsafe { IsWindowVisible(hwnd) == 0 } {
+        let originally_hidden = unsafe { IsWindowVisible(hwnd) == 0 };
+        if originally_hidden {
             // A dedicated class can recover a terminal hidden by a previous
             // host. Keep it recoverable even if placement subsequently fails.
             self.quake_hidden.insert(id.to_owned());
         }
         // Restoration must remove maximization before applying the requested
-        // work-area fraction. Do not activate it until the engine's focus guard
-        // has run again; ordinary (non-Quake) restore behavior is separate.
+        // work-area fraction. When the window is still hidden, clear the saved
+        // maximized/minimized state via SetWindowPlacement(SW_HIDE) so it does
+        // not flash onscreen at its old monitor or dimensions before moving.
         if unsafe { IsIconic(hwnd) != 0 || IsZoomed(hwnd) != 0 } {
-            if unsafe { ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE) } == 0 {
-                return Err(format!(
-                    "ShowWindowAsync: {}",
-                    std::io::Error::last_os_error()
-                ));
+            let cleared_while_hidden =
+                if originally_hidden && let Some(mut placement) = Self::placement(hwnd) {
+                    placement.showCmd = SW_HIDE as u32;
+                    placement.flags &= !WPF_RESTORETOMAXIMIZED;
+                    unsafe {
+                        SetWindowPlacement(hwnd, &placement) != 0
+                            && IsIconic(hwnd) == 0
+                            && IsZoomed(hwnd) == 0
+                    }
+                } else {
+                    false
+                };
+            if !cleared_while_hidden {
+                if unsafe { ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE) } == 0 {
+                    return Err(format!(
+                        "ShowWindowAsync: {}",
+                        std::io::Error::last_os_error()
+                    ));
+                }
+                self.wait_for(id, "恢复下拉窗口", |h| unsafe {
+                    IsIconic(h) == 0 && IsZoomed(h) == 0
+                })?;
             }
-            self.wait_for(id, "恢复下拉窗口", |h| unsafe {
-                IsIconic(h) == 0 && IsZoomed(h) == 0
-            })?;
             self.restore_maximized.remove(id);
         }
+        let target_point = POINT {
+            x: bounds.x.saturating_add((bounds.width / 2) as i32),
+            y: bounds.y.saturating_add((bounds.height / 2) as i32),
+        };
+        let target_monitor = unsafe { MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST) };
+        let work_area = Self::monitor_work_area(target_monitor);
+
         // Move first and acknowledge the monitor transition. Windows delivers
         // WM_DPICHANGED on cross-monitor movement; only then set the final size.
         Self::position(self.validate(id)?, bounds, true)?;
-        self.wait_for(id, "移动到显示器", |h| {
-            Self::at_bounds(h, bounds, true)
-        })?;
+        self.wait_for_move(id, bounds, target_monitor)?;
+        let dpi_before_resize = Self::window_dpi(self.validate(id)?);
         Self::position(self.validate(id)?, bounds, false)?;
-        self.wait_for(id, "调整下拉尺寸", |h| {
-            Self::at_bounds(h, bounds, false)
-        })?;
+        self.wait_for_bounds(id, bounds, work_area)?;
+        // If majority monitor overlap crossed only during the resize pass and
+        // triggered a late WM_DPICHANGED rescale, reapply the final rect once.
+        let dpi_after_resize = Self::window_dpi(self.validate(id)?);
+        if dpi_before_resize.is_some() && dpi_after_resize != dpi_before_resize {
+            Self::position(self.validate(id)?, bounds, false)?;
+            self.wait_for_bounds(id, bounds, work_area)?;
+        }
         if always_on_top {
             let hwnd = self.validate(id)?;
             self.quake_topmost
@@ -596,7 +992,13 @@ impl Desktop for WindowsDesktop {
         }
         // A normally hidden terminal is positioned while still invisible,
         // avoiding a flash at its previous monitor or dimensions.
-        self.show_without_activation(id)
+        self.show_without_activation(id)?;
+        if originally_hidden {
+            // Even if un-maximizing above temporarily revealed the window
+            // before show_without_activation ran, it is now visibly shown.
+            self.quake_hidden.remove(id);
+        }
+        Ok(())
     }
     fn release_quake(&mut self, id: &str) -> Result<(), String> {
         let Some(original) = self.quake_topmost.get(id).copied() else {
@@ -654,8 +1056,12 @@ impl Desktop for WindowsDesktop {
         if foreground.is_null() {
             return Ok(true);
         }
-        Ok(hwnd == foreground
-            || unsafe { GetAncestor(hwnd, GA_ROOTOWNER) == GetAncestor(foreground, GA_ROOTOWNER) })
+        if hwnd == foreground {
+            return Ok(true);
+        }
+        let target_root = unsafe { GetAncestor(hwnd, GA_ROOTOWNER) };
+        let fg_root = unsafe { GetAncestor(foreground, GA_ROOTOWNER) };
+        Ok(!target_root.is_null() && target_root == fg_root)
     }
 }
 

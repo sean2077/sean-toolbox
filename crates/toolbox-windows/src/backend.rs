@@ -65,6 +65,11 @@ pub struct Window {
 pub trait Desktop {
     fn check_available(&mut self) -> Result<(), String>;
     fn windows(&mut self, matcher: &str) -> Result<Vec<Window>, String>;
+    /// Inspect one already-known window without enumerating unrelated desktop
+    /// processes when the backend supports direct handle validation.
+    fn window_state(&mut self, id: &str, matcher: &str) -> Result<Option<Window>, String> {
+        Ok(self.windows(matcher)?.into_iter().find(|w| w.id == id))
+    }
     fn foreground(&mut self) -> Result<Option<String>, String>;
     fn minimize(&mut self, id: &str) -> Result<(), String>;
     fn restore(&mut self, id: &str) -> Result<(), String>;
@@ -122,6 +127,9 @@ impl<T: Desktop + ?Sized> Desktop for Box<T> {
     }
     fn windows(&mut self, matcher: &str) -> Result<Vec<Window>, String> {
         (**self).windows(matcher)
+    }
+    fn window_state(&mut self, id: &str, matcher: &str) -> Result<Option<Window>, String> {
+        (**self).window_state(id, matcher)
     }
     fn foreground(&mut self) -> Result<Option<String>, String> {
         (**self).foreground()

@@ -2,6 +2,7 @@
 //! does not run a background polling loop when idle.
 mod backend;
 mod engine;
+mod geometry;
 mod launch;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -42,6 +43,7 @@ pub struct WindowCapabilities {
 
 pub struct WindowService {
     engine: Option<Engine<Box<dyn Desktop>>>,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Default for WindowService {
@@ -52,16 +54,40 @@ impl Default for WindowService {
 
 impl WindowService {
     pub fn new() -> Self {
-        Self { engine: None }
+        Self {
+            engine: None,
+            cancel: None,
+        }
+    }
+
+    pub fn with_cancel(cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+        Self {
+            engine: None,
+            cancel: Some(cancel),
+        }
     }
 
     fn connect(&mut self) -> Result<&mut Engine<Box<dyn Desktop>>, String> {
         if self.engine.is_none() {
             let backend = backend::connect()?;
-            self.engine = Some(Engine::new(backend));
+            let mut engine = Engine::new(backend);
+            if let Some(cancel) = &self.cancel {
+                engine = engine.with_cancel(cancel.clone());
+            }
+            self.engine = Some(engine);
         }
         let engine = self.engine.as_mut().expect("engine initialized above");
-        engine.backend_mut().check_available()?;
+        if let Err(first_error) = engine.backend_mut().check_available() {
+            // Reconnect once if a persistent desktop connection (such as X11)
+            // dropped, preserving pending launch cooldowns across reconnects.
+            match backend::connect() {
+                Ok(fresh) => {
+                    engine.replace_backend(fresh);
+                    engine.backend_mut().check_available()?;
+                }
+                Err(_) => return Err(first_error),
+            }
+        }
         Ok(engine)
     }
 

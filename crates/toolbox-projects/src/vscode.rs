@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::{Connection, OpenFlags, types::ValueRef};
+use rusqlite::{Connection, ErrorCode, OpenFlags, types::ValueRef};
 use serde_json::Value;
 use url::Url;
 
@@ -44,7 +44,7 @@ impl VsCodePlatformLayout {
 
         #[cfg(target_os = "windows")]
         {
-            let value = |name: &str| env::var_os(name).map(PathBuf::from).unwrap_or_default();
+            let value = |name: &str| non_empty_env_path(name).unwrap_or_default();
             let home = value("USERPROFILE");
             let roaming_data = value("APPDATA");
             let local_data = value("LOCALAPPDATA");
@@ -63,31 +63,35 @@ impl VsCodePlatformLayout {
 
         #[cfg(target_os = "linux")]
         {
-            let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-            let config_root = env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".config"));
-            let data_root = env::var_os("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".local/share"));
-            let application_roots = vec![
+            let home = non_empty_env_path("HOME").unwrap_or_default();
+            let config_root = resolve_xdg_root(env::var_os("XDG_CONFIG_HOME"), &home, ".config");
+            let data_root = resolve_xdg_root(env::var_os("XDG_DATA_HOME"), &home, ".local/share");
+            let mut application_roots = vec![
                 PathBuf::from("/usr/share/code"),
                 PathBuf::from("/usr/lib/code"),
                 PathBuf::from("/opt/visual-studio-code"),
-                data_root.join("code"),
-                home.join("snap/code/current/usr/share/code"),
             ];
+            if !data_root.as_os_str().is_empty() {
+                application_roots.push(data_root.join("code"));
+            }
+            if !home.as_os_str().is_empty() {
+                application_roots.push(home.join("snap/code/current/usr/share/code"));
+            }
             return Self::linux(home, config_root, data_root, application_roots, path);
         }
 
         #[cfg(target_os = "macos")]
         {
-            let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-            let application_support = home.join("Library/Application Support");
-            let application_roots = vec![
-                PathBuf::from("/Applications/Visual Studio Code.app"),
-                home.join("Applications/Visual Studio Code.app"),
-            ];
+            let home = non_empty_env_path("HOME").unwrap_or_default();
+            let application_support = if home.as_os_str().is_empty() {
+                PathBuf::new()
+            } else {
+                home.join("Library/Application Support")
+            };
+            let mut application_roots = vec![PathBuf::from("/Applications/Visual Studio Code.app")];
+            if !home.as_os_str().is_empty() {
+                application_roots.push(home.join("Applications/Visual Studio Code.app"));
+            }
             return Self::macos(home, application_support, application_roots, path);
         }
 
@@ -276,8 +280,11 @@ impl VsCodePlatformLayout {
     }
 
     fn legacy_storage_roots(&self, name_short: &str) -> Vec<PathBuf> {
-        let mut roots = vec![self.config_root.join(name_short)];
-        if self.platform == PlatformKind::Linux {
+        let mut roots = Vec::new();
+        if !self.config_root.as_os_str().is_empty() {
+            roots.push(self.config_root.join(name_short));
+        }
+        if self.platform == PlatformKind::Linux && !self.home.as_os_str().is_empty() {
             roots.push(self.home.join("snap/code/current/.config").join(name_short));
             roots.push(
                 self.home
@@ -287,6 +294,98 @@ impl VsCodePlatformLayout {
         }
         unique_paths(roots, self.target_identity_policy())
     }
+}
+
+fn non_empty_env_path(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Per the XDG Base Directory Specification, empty or relative `XDG_*` values
+/// must be ignored and fall back to `$HOME/<fallback>`.
+pub(crate) fn resolve_xdg_root(
+    xdg_value: Option<std::ffi::OsString>,
+    home: &Path,
+    fallback: &str,
+) -> PathBuf {
+    if let Some(value) = xdg_value
+        && !value.is_empty()
+    {
+        let path = PathBuf::from(value);
+        if path.is_absolute() {
+            return path;
+        }
+    }
+    if home.as_os_str().is_empty() {
+        PathBuf::new()
+    } else {
+        home.join(fallback)
+    }
+}
+
+/// Trim and expand leading `~`, `%NAME%`, and `${NAME}` in a user-supplied
+/// `vscode_path` override in a single pass.
+pub(crate) fn expand_override_path(value: &str) -> Option<PathBuf> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .filter(|v| !v.is_empty())
+        .map(|v| v.to_string_lossy().into_owned());
+    let expanded = expand_override_with(trimmed, home.as_deref(), |key| env::var(key).ok());
+    (!expanded.trim().is_empty()).then(|| PathBuf::from(expanded))
+}
+
+fn expand_override_with(
+    value: &str,
+    home: Option<&str>,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> String {
+    let mut out = String::with_capacity(value.len());
+    let rest = if (value == "~" || value.starts_with("~/") || value.starts_with("~\\"))
+        && let Some(home) = home
+    {
+        out.push_str(home);
+        &value[1..]
+    } else {
+        value
+    };
+    let bytes = rest.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let Some(rel_end) = rest[i + 1..].find('%')
+        {
+            let key = &rest[i + 1..i + 1 + rel_end];
+            if !key.is_empty()
+                && !key.contains(['/', '\\', '\0'])
+                && let Some(resolved) = lookup(key)
+            {
+                out.push_str(&resolved);
+                i += rel_end + 2;
+                continue;
+            }
+        } else if bytes[i] == b'$'
+            && bytes.get(i + 1) == Some(&b'{')
+            && let Some(rel_end) = rest[i + 2..].find('}')
+        {
+            let key = &rest[i + 2..i + 2 + rel_end];
+            if !key.is_empty()
+                && !key.contains(['{', '$', '/', '\\', '\0'])
+                && let Some(resolved) = lookup(key)
+            {
+                out.push_str(&resolved);
+                i += rel_end + 3;
+                continue;
+            }
+        }
+        let ch = rest[i..].chars().next().expect("valid UTF-8 boundary");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 fn versioned_product_candidates(directory: &Path) -> Vec<PathBuf> {
@@ -381,12 +480,16 @@ pub fn database_candidates(
     installation: &VsCodeInstallation,
     environment: &VsCodePlatformLayout,
 ) -> Vec<PathBuf> {
-    let mut candidates = vec![
-        environment
-            .home
-            .join(&installation.shared_data_folder_name)
-            .join("sharedStorage/state.vscdb"),
-    ];
+    let mut candidates = Vec::new();
+    if !environment.home.as_os_str().is_empty() && !installation.shared_data_folder_name.is_empty()
+    {
+        candidates.push(
+            environment
+                .home
+                .join(&installation.shared_data_folder_name)
+                .join("sharedStorage/state.vscdb"),
+        );
+    }
     candidates.extend(
         environment
             .legacy_storage_roots(&installation.name_short)
@@ -394,6 +497,36 @@ pub fn database_candidates(
             .map(|root| root.join("User/globalStorage/state.vscdb")),
     );
     unique_paths(candidates, environment.target_identity_policy())
+}
+
+/// Order `storage.json` candidates so the root matching `installation.code_exe`
+/// (Snap/Flatpak/native) comes first.
+pub(crate) fn prioritized_window_state_candidates(
+    installation: &VsCodeInstallation,
+    environment: &VsCodePlatformLayout,
+) -> Vec<PathBuf> {
+    let mut candidates = window_state_candidates(installation, environment);
+    if environment.platform == PlatformKind::Linux && candidates.len() > 1 {
+        let exe = fs::canonicalize(&installation.code_exe)
+            .unwrap_or_else(|_| installation.code_exe.clone());
+        let exe_str = exe.to_string_lossy();
+        let preferred_fragment = if exe_str.contains("/snap/code/") {
+            Some("/snap/code/")
+        } else if exe_str.contains("com.visualstudio.code") {
+            Some("com.visualstudio.code")
+        } else {
+            None
+        };
+        if let Some(fragment) = preferred_fragment
+            && let Some(pos) = candidates
+                .iter()
+                .position(|path| path.to_string_lossy().contains(fragment))
+        {
+            let preferred = candidates.remove(pos);
+            candidates.insert(0, preferred);
+        }
+    }
+    candidates
 }
 
 pub fn window_state_candidates(
@@ -457,17 +590,16 @@ impl RecentProjectProvider for VsCodeRecentProvider {
             }
         };
         let candidates = database_candidates(&installation, &self.environment);
+        let policy = self.environment.target_identity_policy();
         let mut diagnostics = Vec::new();
-        for (index, database) in candidates.iter().enumerate() {
+        let mut saw_empty_valid = false;
+        for database in &candidates {
             if !database.is_file() {
                 continue;
             }
             match read_recent_value(database) {
-                Ok(Some(value)) => match parse_recent_value_with_policy(
-                    &value,
-                    self.environment.target_identity_policy(),
-                ) {
-                    Ok(projects) => {
+                Ok(Some(value)) => match parse_recent_value_with_policy(&value, policy) {
+                    Ok(projects) if !projects.is_empty() => {
                         diagnostics.push(ProviderDiagnostic {
                             level: DiagnosticLevel::Info,
                             code: "vscode_recent_loaded",
@@ -482,18 +614,26 @@ impl RecentProjectProvider for VsCodeRecentProvider {
                             diagnostics,
                         };
                     }
+                    Ok(_) => {
+                        // Continue checking fallback databases (e.g. legacy
+                        // User/globalStorage/state.vscdb) when an earlier DB
+                        // has an empty entries list.
+                        saw_empty_valid = true;
+                        diagnostics.push(ProviderDiagnostic {
+                            level: DiagnosticLevel::Info,
+                            code: "vscode_recent_empty",
+                            message: format!(
+                                "db#{} has no recent entries",
+                                path_fingerprint(database)
+                            ),
+                        });
+                    }
                     Err(error) => {
                         diagnostics.push(ProviderDiagnostic {
                             level: DiagnosticLevel::Error,
                             code: "vscode_recent_format_changed",
                             message: format!("db#{}: {error}", path_fingerprint(database)),
                         });
-                        if index == 0 {
-                            return ProviderReport {
-                                value: Vec::new(),
-                                diagnostics,
-                            };
-                        }
                     }
                 },
                 Ok(None) => diagnostics.push(ProviderDiagnostic {
@@ -507,16 +647,34 @@ impl RecentProjectProvider for VsCodeRecentProvider {
                         code: "vscode_database_read_failed",
                         message: format!("db#{}: {error}", path_fingerprint(database)),
                     });
-                    if index == 0 {
-                        return ProviderReport {
-                            value: Vec::new(),
-                            diagnostics,
-                        };
-                    }
                 }
             }
         }
-        if diagnostics.is_empty() {
+        // Fallback to legacy `storage.json` (`openedPathsList`) if no SQLite DB
+        // produced projects.
+        for storage in prioritized_window_state_candidates(&installation, &self.environment) {
+            if !storage.is_file() {
+                continue;
+            }
+            if let Some(projects) = read_legacy_storage_recent(&storage, policy)
+                && !projects.is_empty()
+            {
+                diagnostics.push(ProviderDiagnostic {
+                    level: DiagnosticLevel::Info,
+                    code: "vscode_recent_loaded_storage_json",
+                    message: format!(
+                        "loaded {} projects from storage#{}",
+                        projects.len(),
+                        path_fingerprint(&storage)
+                    ),
+                });
+                return ProviderReport {
+                    value: projects,
+                    diagnostics,
+                };
+            }
+        }
+        if diagnostics.is_empty() && !saw_empty_valid {
             diagnostics.push(ProviderDiagnostic {
                 level: DiagnosticLevel::Warning,
                 code: "vscode_database_not_found",
@@ -571,7 +729,13 @@ fn installation_from_executable(
             product_json,
             version: required("version")?,
             name_short: required("nameShort")?,
-            shared_data_folder_name: required("sharedDataFolderName")?,
+            // Older VS Code Stable builds predate `sharedDataFolderName` and
+            // store history solely under `User/globalStorage/state.vscdb`.
+            shared_data_folder_name: value
+                .get("sharedDataFolderName")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
         });
     }
     Err(VsCodeError::InvalidProduct(
@@ -580,14 +744,35 @@ fn installation_from_executable(
 }
 
 fn read_recent_value(database: &Path) -> Result<Option<String>, String> {
+    let mut last_error = None;
+    for attempt in 0..3 {
+        match read_recent_value_once(database) {
+            Ok(value) => return Ok(value),
+            Err(error) if is_busy_error(&error) && attempt < 2 => {
+                last_error = Some(error.to_string());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| "database is locked".to_owned()))
+}
+
+fn is_busy_error(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+    )
+}
+
+fn read_recent_value_once(database: &Path) -> Result<Option<String>, rusqlite::Error> {
     let connection = Connection::open_with_flags(
         database,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|error| error.to_string())?;
-    connection
-        .busy_timeout(Duration::from_millis(100))
-        .map_err(|error| error.to_string())?;
+    )?;
+    // Live VS Code opens `state.vscdb` in WAL mode; checkpoints on large
+    // extension databases can hold locks longer than 100 ms.
+    connection.busy_timeout(Duration::from_millis(1000))?;
     match connection.query_row(
         "SELECT value FROM ItemTable WHERE key = ?1",
         [RECENT_KEY],
@@ -604,8 +789,49 @@ fn read_recent_value(database: &Path) -> Result<Option<String>, String> {
     ) {
         Ok(value) => Ok(Some(value)),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(error) => Err(error.to_string()),
+        Err(rusqlite::Error::SqliteFailure(_, Some(ref msg)))
+            if msg.to_ascii_lowercase().contains("no such table") =>
+        {
+            // A freshly created/empty SQLite file without ItemTable has no key.
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
+}
+
+fn read_legacy_storage_recent(
+    storage_json: &Path,
+    policy: TargetIdentityPolicy,
+) -> Option<Vec<RecentProject>> {
+    let bytes = fs::read(storage_json).ok()?;
+    let root: Value = serde_json::from_slice(&bytes).ok()?;
+    let opened = root.get("openedPathsList")?;
+    if let Some(entries) = opened.get("entries").and_then(Value::as_array) {
+        let projects = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| recent_project(entry, index as u32, policy))
+            .collect();
+        return Some(deduplicate_with_policy(projects, policy));
+    }
+    let mut projects = Vec::new();
+    if let Some(workspaces) = opened.get("workspaces3").and_then(Value::as_array) {
+        for (index, item) in workspaces.iter().enumerate() {
+            let entry = if let Some(s) = item.as_str() {
+                if is_workspace_target(s) {
+                    serde_json::json!({ "workspaceUri": s })
+                } else {
+                    serde_json::json!({ "folderUri": s })
+                }
+            } else {
+                item.clone()
+            };
+            if let Some(project) = recent_project(&entry, index as u32, policy) {
+                projects.push(project);
+            }
+        }
+    }
+    (!projects.is_empty()).then(|| deduplicate_with_policy(projects, policy))
 }
 
 fn recent_project(
@@ -635,7 +861,7 @@ fn recent_project(
         (ProjectKind::Workspace, target)
     };
 
-    let target = project_target(&raw_target)?;
+    let target = project_target_with_policy(&raw_target, identity_policy)?;
     let fallback_name = target_name(kind, &target)?;
     let name = label
         .filter(|label| !label.trim().is_empty())
@@ -643,7 +869,7 @@ fn recent_project(
         .to_owned();
     let detail = match &target {
         ProjectTarget::LocalPath(path) => path.to_string_lossy().into_owned(),
-        ProjectTarget::Uri(uri) => uri.clone(),
+        ProjectTarget::Uri(uri) => decode_uri_for_display(uri),
     };
     let key = target_key_with_policy(&target, identity_policy);
     Some(RecentProject {
@@ -691,10 +917,10 @@ fn uri_from_value(value: &Value) -> Option<String> {
             })
         })
         .unwrap_or_default();
-    // URI components contain a decoded path. Interpolating it into a URL would
-    // turn '#' and '?' in a project name into a fragment or query, and would
-    // reinterpret literal percent escapes as different path characters.
-    let mut uri = Url::parse(&format!("{scheme}://{authority}/")).ok()?;
+    // URI components contain decoded authority and path values. Percent-encode
+    // authority too so WSL/remote names with spaces or reserved chars parse.
+    let encoded_authority = encode_authority(authority);
+    let mut uri = Url::parse(&format!("{scheme}://{encoded_authority}/")).ok()?;
     uri.set_path(&path.replace('%', "%25").replace('\\', "%5C"));
     let component = |name| {
         object
@@ -708,24 +934,99 @@ fn uri_from_value(value: &Value) -> Option<String> {
     Some(uri.into())
 }
 
-fn project_target(value: &str) -> Option<ProjectTarget> {
+fn encode_authority(authority: &str) -> String {
+    let mut out = String::with_capacity(authority.len());
+    for byte in authority.bytes() {
+        let keep = byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'-' | b'.' | b'_' | b'~' | b'+' | b':' | b'@' | b'[' | b']'
+            );
+        if keep {
+            out.push(byte as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+fn project_target_with_policy(value: &str, policy: TargetIdentityPolicy) -> Option<ProjectTarget> {
     if let Ok(url) = Url::parse(value) {
         if url.scheme() == "file" {
-            if url
+            let has_remote_host = url
                 .host_str()
-                .is_some_and(|host| !host.eq_ignore_ascii_case("localhost"))
-            {
+                .is_some_and(|host| !host.eq_ignore_ascii_case("localhost"));
+            if has_remote_host {
+                // On Windows (and Windows-policy parsing), allow SMB/UNC and
+                // `file://wsl.localhost/...` paths. Unix file URLs reject remote hosts.
+                if matches!(policy, TargetIdentityPolicy::CaseInsensitiveAscii) {
+                    if let Ok(path) = url.to_file_path() {
+                        return Some(ProjectTarget::LocalPath(path));
+                    }
+                    return windows_unc_from_file_url(&url).map(ProjectTarget::LocalPath);
+                }
                 return None;
             }
             return url.to_file_path().ok().map(ProjectTarget::LocalPath);
         }
-        if matches!(url.scheme(), "vscode-remote" | "vscode") {
+        if matches!(url.scheme(), "vscode-remote" | "vscode" | "vscode-vfs") {
             return Some(ProjectTarget::Uri(url.into()));
         }
         return None;
     }
     let path = PathBuf::from(value);
     path.is_absolute().then_some(ProjectTarget::LocalPath(path))
+}
+
+fn windows_unc_from_file_url(url: &Url) -> Option<PathBuf> {
+    let host = url.host_str().filter(|h| !h.is_empty())?;
+    let mut unc = format!(r"\\{host}");
+    let mut has_segment = false;
+    for segment in url.path_segments()? {
+        if segment.is_empty() {
+            continue;
+        }
+        has_segment = true;
+        unc.push('\\');
+        unc.push_str(&decode_path_segment(segment));
+    }
+    has_segment.then(|| PathBuf::from(unc))
+}
+
+/// Produce a readable display string for a remote URI (decoding percent-encoded
+/// authority and path segments) so non-ASCII and space-containing paths match
+/// search queries cleanly without mutating the launch `ProjectTarget::Uri`.
+fn decode_uri_for_display(uri: &str) -> String {
+    let Ok(url) = Url::parse(uri) else {
+        return uri.to_owned();
+    };
+    let mut out = format!("{}://", url.scheme());
+    if !url.username().is_empty() {
+        out.push_str(&decode_path_segment(url.username()));
+        if let Some(password) = url.password() {
+            out.push(':');
+            out.push_str(&decode_path_segment(password));
+        }
+        out.push('@');
+    }
+    if let Some(host) = url.host_str() {
+        out.push_str(&decode_path_segment(host));
+    }
+    if let Some(port) = url.port() {
+        use std::fmt::Write;
+        let _ = write!(out, ":{port}");
+    }
+    if let Some(segments) = url.path_segments() {
+        for segment in segments {
+            out.push('/');
+            out.push_str(&decode_path_segment(segment));
+        }
+    } else {
+        out.push_str(&decode_path_segment(url.path()));
+    }
+    out
 }
 
 fn target_name(kind: ProjectKind, target: &ProjectTarget) -> Option<String> {
@@ -747,14 +1048,22 @@ fn target_name(kind: ProjectKind, target: &ProjectTarget) -> Option<String> {
                 .unwrap_or_else(|| url.host_str().unwrap_or("/").to_owned());
             match kind {
                 ProjectKind::Folder => segment,
-                ProjectKind::Workspace => segment
-                    .strip_suffix(".code-workspace")
-                    .unwrap_or(&segment)
-                    .to_owned(),
+                ProjectKind::Workspace => strip_workspace_suffix(&segment).to_owned(),
             }
         }
     };
     (!name.is_empty()).then_some(name)
+}
+
+fn strip_workspace_suffix(segment: &str) -> &str {
+    const SUFFIX: &str = ".code-workspace";
+    if segment.len() >= SUFFIX.len()
+        && segment[segment.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX)
+    {
+        &segment[..segment.len() - SUFFIX.len()]
+    } else {
+        segment
+    }
 }
 
 // Decode names for presentation only. Launch targets and their identity retain
@@ -786,4 +1095,62 @@ fn fnv1a(value: &[u8]) -> u64 {
     value.iter().fold(0xcbf29ce484222325u64, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use super::*;
+
+    #[test]
+    fn resolve_xdg_root_ignores_empty_and_relative_values() {
+        let home = Path::new("/home/sean");
+        assert_eq!(
+            resolve_xdg_root(Some(OsString::from("")), home, ".config"),
+            PathBuf::from("/home/sean/.config")
+        );
+        assert_eq!(
+            resolve_xdg_root(Some(OsString::from("relative/dir")), home, ".config"),
+            PathBuf::from("/home/sean/.config")
+        );
+        assert_eq!(
+            resolve_xdg_root(Some(OsString::from("/custom/config")), home, ".config"),
+            PathBuf::from("/custom/config")
+        );
+        assert_eq!(
+            resolve_xdg_root(None, Path::new(""), ".config"),
+            PathBuf::new()
+        );
+    }
+
+    #[test]
+    fn expand_override_supports_tilde_and_single_pass_env_vars() {
+        let lookup = |key: &str| match key.to_ascii_lowercase().as_str() {
+            "localappdata" => Some(r"C:\Users\me\AppData\Local".to_owned()),
+            "nested" => Some("%LOCALAPPDATA%".to_owned()),
+            _ => None,
+        };
+        assert_eq!(
+            expand_override_with(
+                r"%localappdata%\Programs\Microsoft VS Code\Code.exe",
+                None,
+                lookup
+            ),
+            r"C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe"
+        );
+        assert_eq!(
+            expand_override_with(
+                "~/Applications/Visual Studio Code.app",
+                Some("/Users/sean"),
+                lookup
+            ),
+            "/Users/sean/Applications/Visual Studio Code.app"
+        );
+        // Single-pass prevents cascading expansion.
+        assert_eq!(
+            expand_override_with("${NESTED}/Code.exe", None, lookup),
+            "%LOCALAPPDATA%/Code.exe"
+        );
+    }
 }

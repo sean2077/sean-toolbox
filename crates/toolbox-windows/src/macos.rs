@@ -1,6 +1,7 @@
 //! macOS Accessibility + AppKit FFI. No AppleScript/osascript helper process,
 //! JavaScript engine, or keyboard injection is used.
 use crate::backend::{Desktop, Window, WindowRect};
+use crate::geometry::{AxStatus, bounds_acceptable, classify_ax_status};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
@@ -10,8 +11,8 @@ use toolbox_core::{QuakeConfig, QuakeMonitor};
 type Ref = *const c_void;
 type Obj = *mut c_void;
 const UTF8: u32 = 0x0800_0100;
-const AX_NO_VALUE: i32 = -25212;
-const AX_UNSUPPORTED: i32 = -25205;
+const NS_APPLICATION_ACTIVATE_IGNORING_OTHER_APPS: usize = 1 << 1;
+const MAX_CACHED_ENTRIES: usize = 128;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -46,6 +47,15 @@ unsafe extern "C" {
     static kCFBooleanTrue: Ref;
     static kCFBooleanFalse: Ref;
 }
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGMainDisplayID() -> u32;
+    fn CGGetActiveDisplayList(max_displays: u32, active_displays: *mut u32, count: *mut u32)
+    -> i32;
+    fn CGDisplayBounds(display: u32) -> Rect;
+    fn CGEventCreate(source: Ref) -> Ref;
+    fn CGEventGetLocation(event: Ref) -> Point;
+}
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
 #[link(name = "objc")]
@@ -53,8 +63,6 @@ unsafe extern "C" {
     fn objc_getClass(name: *const c_char) -> Obj;
     fn sel_registerName(name: *const c_char) -> Obj;
     fn objc_msgSend();
-    #[cfg(target_arch = "x86_64")]
-    fn objc_msgSend_stret();
 }
 
 #[repr(C)]
@@ -122,43 +130,20 @@ unsafe fn activate_app(app: Obj) -> bool {
     unsafe {
         let f: unsafe extern "C" fn(Obj, Obj, usize) -> i8 =
             std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        f(app, sel_registerName(c"activateWithOptions:".as_ptr()), 0) != 0
-    }
-}
-unsafe fn screen_rect(screen: Obj, selector: &CStr) -> Rect {
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        // A 32-byte aggregate uses objc_msgSend_stret on Intel macOS.
-        let f: unsafe extern "C" fn(*mut Rect, Obj, Obj) =
-            std::mem::transmute(objc_msgSend_stret as unsafe extern "C" fn());
-        let mut rect = Rect::default();
-        f(&mut rect, screen, sel_registerName(selector.as_ptr()));
-        rect
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    unsafe {
-        let f: unsafe extern "C" fn(Obj, Obj) -> Rect =
-            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        f(screen, sel_registerName(selector.as_ptr()))
+        f(
+            app,
+            sel_registerName(c"activateWithOptions:".as_ptr()),
+            NS_APPLICATION_ACTIVATE_IGNORING_OTHER_APPS,
+        ) != 0
     }
 }
 
+/// Thread-safe cursor position in Quartz/Accessibility top-left coordinates.
+/// Avoids calling main-thread-only AppKit `NSEvent`/`NSScreen` on the worker.
 fn cursor_position() -> Option<Point> {
-    unsafe {
-        let array = send_ptr(objc_getClass(c"NSScreen".as_ptr()), c"screens");
-        if send_integer(array, c"count") == 0 {
-            return None;
-        }
-        let primary = screen_rect(send_index(array, c"objectAtIndex:", 0), c"frame");
-        let f: unsafe extern "C" fn(Obj, Obj) -> Point =
-            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        let mut point = f(
-            objc_getClass(c"NSEvent".as_ptr()),
-            sel_registerName(c"mouseLocation".as_ptr()),
-        );
-        point.y = primary.origin.y + primary.size.height - point.y;
-        (point.x.is_finite() && point.y.is_finite()).then_some(point)
-    }
+    let event = Cf::owned(unsafe { CGEventCreate(ptr::null()) }).ok()?;
+    let point = unsafe { CGEventGetLocation(event.0) };
+    (point.x.is_finite() && point.y.is_finite()).then_some(point)
 }
 
 struct Pool(Obj);
@@ -213,7 +198,12 @@ impl Drop for Cf {
     }
 }
 
-fn copy(element: Ref, name: &CStr, optional: bool) -> Result<Option<Cf>, String> {
+fn copy_with_transient(
+    element: Ref,
+    name: &CStr,
+    optional: bool,
+    allow_transient: bool,
+) -> Result<Option<Cf>, String> {
     let attribute = Cf::attribute(name)?;
     let mut value = ptr::null();
     let status = unsafe { AXUIElementCopyAttributeValue(element, attribute.0, &mut value) };
@@ -223,15 +213,26 @@ fn copy(element: Ref, name: &CStr, optional: bool) -> Result<Option<Cf>, String>
                 CFRelease(value);
             }
         }
-        if status == AX_NO_VALUE || (optional && status == AX_UNSUPPORTED) {
-            return Ok(None);
+        match classify_ax_status(status, optional) {
+            AxStatus::Empty => return Ok(None),
+            AxStatus::Transient if allow_transient => {
+                if unsafe { AXIsProcessTrusted() } == 0 {
+                    return Err("需要辅助功能权限：系统设置 → 隐私与安全性 → 辅助功能，授权 Sean Toolbox 的后台进程，然后重试 / Accessibility permission is required for the host executable".into());
+                }
+                return Ok(None);
+            }
+            _ => {
+                return Err(format!(
+                    "无法读取 {}（AX {status}）；请检查辅助功能权限和应用响应 / Accessibility query failed",
+                    name.to_string_lossy()
+                ));
+            }
         }
-        return Err(format!(
-            "无法读取 {}（AX {status}）；请检查辅助功能权限和应用响应 / Accessibility query failed",
-            name.to_string_lossy()
-        ));
     }
     Ok(Some(Cf::owned(value)?))
+}
+fn copy(element: Ref, name: &CStr, optional: bool) -> Result<Option<Cf>, String> {
+    copy_with_transient(element, name, optional, false)
 }
 fn app_element(pid: i32) -> Result<Cf, String> {
     let app = Cf::owned(unsafe { AXUIElementCreateApplication(pid) })?;
@@ -334,25 +335,40 @@ fn same_frame(a: Rect, b: Rect) -> bool {
         && (a.size.width - b.size.width).abs() <= 4.0
         && (a.size.height - b.size.height).abs() <= 4.0
 }
-fn screens() -> Vec<Rect> {
-    unsafe {
-        let array = send_ptr(objc_getClass(c"NSScreen".as_ptr()), c"screens");
-        let count = send_integer(array, c"count").clamp(0, 64) as usize;
-        if count == 0 {
-            return Vec::new();
-        }
-        let primary = screen_rect(send_index(array, c"objectAtIndex:", 0), c"frame");
-        let top = primary.origin.y + primary.size.height;
-        (0..count)
-            .filter_map(|i| {
-                let mut frame =
-                    screen_rect(send_index(array, c"objectAtIndex:", i), c"visibleFrame");
-                // Cocoa bottom-left -> Accessibility primary-display top-left.
-                frame.origin.y = top - frame.origin.y - frame.size.height;
-                valid_rect(frame).then_some(frame)
-            })
-            .collect()
+fn rect_to_window_rect(rect: Rect) -> Option<WindowRect> {
+    if !valid_rect(rect) {
+        return None;
     }
+    Some(WindowRect {
+        x: rect.origin.x.round() as i32,
+        y: rect.origin.y.round() as i32,
+        width: rect.size.width.round() as u32,
+        height: rect.size.height.round() as u32,
+    })
+}
+
+/// Thread-safe active display bounds in Quartz/Accessibility coordinates,
+/// ordered with the primary display first. Avoids calling main-thread-only
+/// AppKit `NSScreen` on the background worker thread.
+fn screens() -> Vec<Rect> {
+    let mut ids = [0u32; 64];
+    let mut count = 0u32;
+    let status = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+    if status != 0 || count == 0 {
+        return Vec::new();
+    }
+    let main = unsafe { CGMainDisplayID() };
+    let active = &mut ids[..(count as usize).min(ids.len())];
+    if let Some(pos) = active.iter().position(|id| *id == main) {
+        active.swap(0, pos);
+    }
+    active
+        .iter()
+        .filter_map(|&id| {
+            let rect = unsafe { CGDisplayBounds(id) };
+            valid_rect(rect).then_some(rect)
+        })
+        .collect()
 }
 fn target_screen(frame: Option<Rect>, screens: &[Rect]) -> Option<Rect> {
     let Some(frame) = frame else {
@@ -437,6 +453,12 @@ impl MacDesktop {
             }
             let bundle = ns_text(send_ptr(app, c"bundleIdentifier"));
             let name = ns_text(send_ptr(app, c"localizedName"));
+            let bundle_path = ns_text(send_ptr(send_ptr(app, c"bundleURL"), c"path"));
+            let bundle_name = std::path::Path::new(&bundle_path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_owned();
             let executable = ns_text(send_ptr(send_ptr(app, c"executableURL"), c"path"));
             let basename = std::path::Path::new(&executable)
                 .file_name()
@@ -448,7 +470,7 @@ impl MacDesktop {
             } else {
                 bundle.clone()
             };
-            let aliases = [bundle, name, executable, basename]
+            let aliases = [bundle, name, bundle_path, bundle_name, executable, basename]
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect();
@@ -470,7 +492,10 @@ impl MacDesktop {
     }
     fn copy_windows(pid: i32) -> Result<Vec<Cf>, String> {
         let app = app_element(pid)?;
-        let Some(array) = copy(app.0, c"AXWindows", false)? else {
+        // Newly launched processes and accessory helpers may temporarily return
+        // kAXErrorCannotComplete / kAXErrorAttributeUnsupported before their AX
+        // server initializes; treat those as empty rather than aborting launch.
+        let Some(array) = copy_with_transient(app.0, c"AXWindows", true, true)? else {
             return Ok(Vec::new());
         };
         if !array.is_type(unsafe { CFArrayGetTypeID() }) {
@@ -593,10 +618,18 @@ impl Desktop for MacDesktop {
             .retain(|_, entry| pids.contains(&entry.app.pid));
         let screens = screens();
         let mut result = Vec::new();
-        for app in apps
-            .into_iter()
-            .filter(|a| a.aliases.iter().any(|v| v.eq_ignore_ascii_case(matcher)))
-        {
+        let normalized_matcher = matcher.trim_end_matches('/');
+        let matcher_basename = std::path::Path::new(normalized_matcher)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(normalized_matcher);
+        for app in apps.into_iter().filter(|a| {
+            a.aliases.iter().any(|v| {
+                let trimmed = v.trim_end_matches('/');
+                trimmed.eq_ignore_ascii_case(normalized_matcher)
+                    || trimmed.eq_ignore_ascii_case(matcher_basename)
+            })
+        }) {
             let windows = Self::copy_windows(app.pid)?;
             self.entries.retain(|_, entry| {
                 entry.app.pid != app.pid
@@ -620,11 +653,28 @@ impl Desktop for MacDesktop {
             return Ok(None);
         };
         let element = app_element(app.pid)?;
-        let Some(window) = copy(element.0, c"AXFocusedWindow", true)? else {
+        // A hung, protected, or non-AX frontmost application (game, XQuartz,
+        // Wine, security overlay) must not break switching away to other apps.
+        let Some(window) = copy_with_transient(element.0, c"AXFocusedWindow", true, true)? else {
             return Ok(Some(format!("mac-app:{}", app.pid)));
         };
         if !window.is_type(unsafe { AXUIElementGetTypeID() }) {
-            return Err("Invalid AXFocusedWindow value".into());
+            return Ok(Some(format!("mac-app:{}", app.pid)));
+        }
+        unsafe {
+            AXUIElementSetMessagingTimeout(window.0, 0.2);
+        }
+        let is_window = copy_with_transient(window.0, c"AXRole", true, true)?
+            .is_some_and(|role| text(&role) == "AXWindow");
+        if !is_window {
+            return Ok(Some(format!("mac-app:{}", app.pid)));
+        }
+        if self.entries.len() >= MAX_CACHED_ENTRIES
+            && let Ok(running) = Self::apps()
+        {
+            let pids: HashSet<_> = running.iter().map(|a| a.pid).collect();
+            self.entries
+                .retain(|_, entry| pids.contains(&entry.app.pid));
         }
         Ok(Some(self.register(&window, &app)))
     }
@@ -661,16 +711,35 @@ impl Desktop for MacDesktop {
         set(window.0, c"AXPosition", position.0)?;
         set(window.0, c"AXSize", size.0)?;
         set(window.0, c"AXPosition", position.0)?;
-        // Some applications constrain their minimum/maximum dimensions. Report
-        // the real result rather than marking an unacknowledged resize as done.
+        // Some applications constrain their minimum/maximum dimensions or snap
+        // to terminal character cells. Accept stabilized constrained bounds.
+        let expected_bounds = rect_to_window_rect(target);
         let deadline = Instant::now() + Duration::from_millis(800);
+        let mut last_rect: Option<WindowRect> = None;
+        let mut stable_polls = 0u8;
         loop {
             let (window, _) = self.validate(id)?;
-            if frame(window.0)?.is_some_and(|r| same_frame(r, target)) {
-                if let Some(entry) = self.entries.get_mut(id) {
-                    entry.maximized = true;
+            if let Some(r) = frame(window.0)? {
+                let exact = same_frame(r, target);
+                let settled_ok = if let (Some(actual), Some(expected)) =
+                    (rect_to_window_rect(r), expected_bounds)
+                {
+                    if last_rect == Some(actual) {
+                        stable_polls = stable_polls.saturating_add(1);
+                    } else {
+                        last_rect = Some(actual);
+                        stable_polls = 0;
+                    }
+                    bounds_acceptable(actual, expected, stable_polls >= 2, expected_bounds)
+                } else {
+                    false
+                };
+                if exact || settled_ok {
+                    if let Some(entry) = self.entries.get_mut(id) {
+                        entry.maximized = true;
+                    }
+                    return Ok(());
                 }
-                return Ok(());
             }
             if Instant::now() >= deadline {
                 return Err(
@@ -692,8 +761,15 @@ impl Desktop for MacDesktop {
         if running.is_null() {
             return Err("macOS application has exited".into());
         }
+        let application = app_element(app.pid)?;
         if !unsafe { activate_app(running) } {
-            return Ok(false);
+            // On macOS 14+ cooperative activation may refuse AppKit activation
+            // from a background host; fall back to AXFrontmost before failing.
+            let ax_frontmost = require_settable(application.0, c"AXFrontmost").is_ok()
+                && set(application.0, c"AXFrontmost", unsafe { kCFBooleanTrue }).is_ok();
+            if !ax_frontmost {
+                return Ok(false);
+            }
         }
         let target_prefix = format!("ax:{}:", app.pid);
         let target_app = format!("mac-app:{}", app.pid);
@@ -706,7 +782,6 @@ impl Desktop for MacDesktop {
         if !unchanged(&self.foreground()?) {
             return Ok(false);
         }
-        let application = app_element(app.pid)?;
         if require_settable(application.0, c"AXFocusedWindow").is_ok() {
             set(application.0, c"AXFocusedWindow", window.0)?;
         }
@@ -808,14 +883,31 @@ impl Desktop for MacDesktop {
         set(window.0, c"AXPosition", position.0)?;
         set(window.0, c"AXSize", size.0)?;
         set(window.0, c"AXPosition", position.0)?;
+        let work_area = target_screen(Some(target), &screens()).and_then(rect_to_window_rect);
         let deadline = Instant::now() + Duration::from_millis(800);
+        let mut last_rect: Option<WindowRect> = None;
+        let mut stable_polls = 0u8;
         loop {
             let (window, _) = self.validate(id)?;
-            if frame(window.0)?.is_some_and(|r| same_frame(r, target)) {
-                if let Some(entry) = self.entries.get_mut(id) {
-                    entry.maximized = false;
+            if let Some(r) = frame(window.0)? {
+                let exact = same_frame(r, target);
+                let settled_ok = if let Some(actual) = rect_to_window_rect(r) {
+                    if last_rect == Some(actual) {
+                        stable_polls = stable_polls.saturating_add(1);
+                    } else {
+                        last_rect = Some(actual);
+                        stable_polls = 0;
+                    }
+                    bounds_acceptable(actual, bounds, stable_polls >= 2, work_area)
+                } else {
+                    false
+                };
+                if exact || settled_ok {
+                    if let Some(entry) = self.entries.get_mut(id) {
+                        entry.maximized = false;
+                    }
+                    return Ok(());
                 }
-                return Ok(());
             }
             if Instant::now() >= deadline {
                 return Err(
