@@ -18,6 +18,7 @@ pub(crate) struct PinInstance {
     pub id: i32,
     pub window: PinWindow,
     pub image: image::RgbaImage,
+    pub base_scale: f32,
     pub zoom: f32,
     pub opacity: f32,
 }
@@ -40,6 +41,7 @@ impl Controller {
         &self,
         image: image::RgbaImage,
         screen_pos: Option<(i32, i32)>,
+        scale_factor: f32,
     ) -> Result<(), String> {
         self.idle_timer.stop();
         let pin_id = {
@@ -48,17 +50,21 @@ impl Controller {
             state.pins.next_id
         };
 
+        let base_scale = scale_factor.max(0.5);
+        let lw = ((image.width() as f32) / base_scale).round().max(48.0);
+        let lh = ((image.height() as f32) / base_scale).round().max(48.0);
+
         let pin = PinWindow::new().map_err(|e| e.to_string())?;
         #[cfg(windows)]
         pin.set_platform_font_family("Microsoft YaHei UI".into());
         pin.set_pin_id(pin_id);
+        pin.set_target_width(lw);
+        pin.set_target_height(lh);
         pin.set_pin_image(rgba_to_slint_image(&image));
         pin.set_pin_opacity(1.0);
         connect_pin_callbacks(&pin);
 
-        let w = image.width().max(48);
-        let h = image.height().max(48);
-        pin.window().set_size(slint::PhysicalSize::new(w, h));
+        pin.window().set_size(slint::LogicalSize::new(lw, lh));
         pin.show().map_err(|e| e.to_string())?;
         pin.window().with_winit_window(|win| {
             win.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
@@ -78,6 +84,7 @@ impl Controller {
             id: pin_id,
             window: pin,
             image,
+            base_scale,
             zoom: 1.0,
             opacity: 1.0,
         });
@@ -113,11 +120,15 @@ impl Controller {
             } else {
                 let factor = if delta_y > 0.0 { 1.1 } else { 0.91 };
                 pin.zoom = (pin.zoom * factor).clamp(0.25, 4.0);
-                let new_w = ((pin.image.width() as f32) * pin.zoom).round().max(48.0) as u32;
-                let new_h = ((pin.image.height() as f32) * pin.zoom).round().max(48.0) as u32;
+                let new_w = ((pin.image.width() as f32 / pin.base_scale) * pin.zoom)
+                    .round()
+                    .max(48.0);
+                let new_h = ((pin.image.height() as f32 / pin.base_scale) * pin.zoom)
+                    .round()
+                    .max(48.0);
                 pin.window
                     .window()
-                    .set_size(slint::PhysicalSize::new(new_w, new_h));
+                    .set_size(slint::LogicalSize::new(new_w, new_h));
                 format!("{}%", (pin.zoom * 100.0).round() as i32)
             }
         };
@@ -131,10 +142,15 @@ impl Controller {
                 pin.zoom = 1.0;
                 pin.opacity = 1.0;
                 pin.window.set_pin_opacity(1.0);
-                pin.window.window().set_size(slint::PhysicalSize::new(
-                    pin.image.width().max(48),
-                    pin.image.height().max(48),
-                ));
+                let lw = (pin.image.width() as f32 / pin.base_scale)
+                    .round()
+                    .max(48.0);
+                let lh = (pin.image.height() as f32 / pin.base_scale)
+                    .round()
+                    .max(48.0);
+                pin.window
+                    .window()
+                    .set_size(slint::LogicalSize::new(lw, lh));
             }
         }
         self.show_pin_hud(pin_id, "100%".into());

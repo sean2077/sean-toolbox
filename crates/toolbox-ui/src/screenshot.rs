@@ -67,6 +67,8 @@ enum DragMode {
 pub(crate) struct OverlaySurface {
     pub window: ScreenshotOverlayWindow,
     pub screen: CapturedScreen,
+    pub monitor_name: Option<String>,
+    pub monitor_index: Option<usize>,
     pub logical_size: (f32, f32),
 }
 
@@ -309,19 +311,31 @@ impl Controller {
         let screen = toolbox_screenshot::capture_desktop()?;
         let wayland = is_wayland_session();
 
-        let slices: Vec<(CapturedScreen, Option<usize>)> = if wayland && screen.monitors.len() > 1 {
-            screen
-                .monitors
-                .iter()
-                .enumerate()
-                .map(|(idx, monitor)| (screen.crop_to_rect(monitor.rect), Some(idx)))
-                .collect()
-        } else {
-            vec![(screen, None)]
-        };
+        let slices: Vec<(CapturedScreen, Option<String>, Option<usize>)> =
+            if wayland && screen.monitors.len() > 1 {
+                screen
+                    .monitors
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, monitor)| {
+                        (
+                            screen.crop_to_rect(monitor.rect),
+                            (!monitor.name.is_empty()).then(|| monitor.name.clone()),
+                            Some(idx),
+                        )
+                    })
+                    .collect()
+            } else {
+                let first_name = screen
+                    .monitors
+                    .first()
+                    .filter(|m| !m.name.is_empty())
+                    .map(|m| m.name.clone());
+                vec![(screen, first_name, None)]
+            };
 
         let mut surfaces = Vec::with_capacity(slices.len());
-        for (idx, (slice_screen, monitor_idx)) in slices.into_iter().enumerate() {
+        for (idx, (slice_screen, monitor_name, monitor_idx)) in slices.into_iter().enumerate() {
             let overlay = ScreenshotOverlayWindow::new().map_err(|e| e.to_string())?;
             #[cfg(windows)]
             overlay.set_platform_font_family("Microsoft YaHei UI".into());
@@ -330,6 +344,18 @@ impl Controller {
 
             let img_w = slice_screen.image.width();
             let img_h = slice_screen.image.height();
+            let mon_scale = slice_screen
+                .monitors
+                .first()
+                .map_or(1.0_f32, |m| m.scale_factor.max(0.5));
+            let target_lw = (img_w as f32 / mon_scale).round().max(100.0);
+            let target_lh = (img_h as f32 / mon_scale).round().max(100.0);
+            // Set explicit logical window bounds BEFORE setting the HiDPI canvas image,
+            // otherwise Slint uses the raw physical pixel count as the logical window size
+            // and fractional-scaled displays zoom in by `mon_scale`.
+            overlay.set_target_width(target_lw);
+            overlay.set_target_height(target_lh);
+
             let init_frame = render_overlay_frame(
                 &slice_screen,
                 &OverlayRenderState {
@@ -343,10 +369,13 @@ impl Controller {
                 },
             );
             overlay.set_canvas_image(rgba_to_slint_image(&init_frame));
+            overlay
+                .window()
+                .set_size(slint::LogicalSize::new(target_lw, target_lh));
 
             overlay.show().map_err(|e| e.to_string())?;
 
-            let mut logical_size = (img_w as f32, img_h as f32);
+            let mut logical_size = (target_lw, target_lh);
             overlay.window().with_winit_window(|win| {
                 win.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
                 #[cfg(windows)]
@@ -355,10 +384,7 @@ impl Controller {
                     win.set_skip_taskbar(true);
                 }
                 if wayland {
-                    let target_mon = monitor_idx
-                        .and_then(|i| win.available_monitors().nth(i))
-                        .or_else(|| win.current_monitor())
-                        .or_else(|| win.primary_monitor());
+                    let target_mon = find_winit_monitor(win, monitor_name.as_deref(), monitor_idx);
                     win.set_fullscreen(Some(winit::window::Fullscreen::Borderless(target_mon)));
                 } else {
                     win.set_resizable(true);
@@ -377,7 +403,10 @@ impl Controller {
                     );
                 }
                 let scale = win.scale_factor().max(0.5) as f32;
-                logical_size = (img_w as f32 / scale, img_h as f32 / scale);
+                let inner = win.inner_size();
+                if inner.width > 10 && inner.height > 10 {
+                    logical_size = (inner.width as f32 / scale, inner.height as f32 / scale);
+                }
                 win.focus_window();
             });
             if !wayland {
@@ -391,16 +420,30 @@ impl Controller {
             surfaces.push(OverlaySurface {
                 window: overlay,
                 screen: slice_screen,
+                monitor_name,
+                monitor_index: monitor_idx,
                 logical_size,
             });
         }
 
-        // Refresh logical dimensions after winit maps the fullscreen windows.
-        Timer::single_shot(Duration::from_millis(30), || {
+        // Re-apply Wayland fullscreen and refresh logical dimensions after winit maps the surfaces.
+        Timer::single_shot(Duration::from_millis(30), move || {
             with_controller(|controller| {
                 let mut state = controller.state.borrow_mut();
                 if let Some(session) = state.screenshot.session.as_mut() {
                     for surface in &mut session.surfaces {
+                        if wayland {
+                            let mon_name = surface.monitor_name.as_deref();
+                            let mon_idx = surface.monitor_index;
+                            surface.window.window().with_winit_window(|win| {
+                                let target_mon = find_winit_monitor(win, mon_name, mon_idx);
+                                if win.fullscreen().is_none() {
+                                    win.set_fullscreen(Some(
+                                        winit::window::Fullscreen::Borderless(target_mon),
+                                    ));
+                                }
+                            });
+                        }
                         let scale = surface.window.window().scale_factor().max(0.5);
                         let sz = surface.window.window().size().to_logical(scale);
                         if sz.width > 10.0 && sz.height > 10.0 {
@@ -1190,7 +1233,7 @@ impl Controller {
         }
     }
 
-    fn export_current_selection(&self) -> Option<(image::RgbaImage, RectI, (i32, i32))> {
+    fn export_current_selection(&self) -> Option<(image::RgbaImage, RectI, (i32, i32), f32)> {
         let state = self.state.borrow();
         let session = state.screenshot.session.as_ref()?;
         let surface = session.surfaces.get(session.active_surface)?;
@@ -1203,11 +1246,16 @@ impl Controller {
             surface.screen.origin_x + sel.x,
             surface.screen.origin_y + sel.y,
         );
-        Some((img, sel, screen_pos))
+        let scale = surface
+            .screen
+            .monitors
+            .first()
+            .map_or(1.0_f32, |m| m.scale_factor.max(0.5));
+        Some((img, sel, screen_pos, scale))
     }
 
     pub(crate) fn overlay_copy_and_finish(&self, _surface_idx: usize) {
-        let Some((img, _, _)) = self.export_current_selection() else {
+        let Some((img, _, _, _)) = self.export_current_selection() else {
             return;
         };
         match toolbox_screenshot::copy_image_to_clipboard(&img) {
@@ -1220,7 +1268,7 @@ impl Controller {
     }
 
     pub(crate) fn overlay_quick_save(&self, _surface_idx: usize) {
-        let Some((img, _, _)) = self.export_current_selection() else {
+        let Some((img, _, _, _)) = self.export_current_selection() else {
             return;
         };
         let (custom_dir, format) = {
@@ -1242,7 +1290,7 @@ impl Controller {
     }
 
     pub(crate) fn overlay_save_as(&self, _surface_idx: usize) {
-        let Some((img, _, _)) = self.export_current_selection() else {
+        let Some((img, _, _, _)) = self.export_current_selection() else {
             return;
         };
         let default_name = format!(
@@ -1282,18 +1330,18 @@ impl Controller {
 
     /// V3: Pin the selected annotated image to an always-on-top floating window.
     pub(crate) fn overlay_pin_selection(&self, _surface_idx: usize) {
-        let Some((img, _sel, screen_pos)) = self.export_current_selection() else {
+        let Some((img, _sel, screen_pos, scale)) = self.export_current_selection() else {
             return;
         };
         self.close_screenshot_overlay(false);
-        if let Err(err) = self.open_pin_window(img, Some(screen_pos)) {
+        if let Err(err) = self.open_pin_window(img, Some(screen_pos), scale) {
             self.error(err);
         }
     }
 
     /// V2: Run QR detection immediately and offline PP-OCRv6 in background.
     pub(crate) fn overlay_run_ocr(&self, surface_idx: usize) {
-        let Some((img, sel, _)) = self.export_current_selection() else {
+        let Some((img, sel, _, _)) = self.export_current_selection() else {
             return;
         };
         let qr_results = toolbox_screenshot::decode_qr_codes(&img);
@@ -1628,6 +1676,31 @@ impl Controller {
             }
         }
     }
+}
+
+fn find_winit_monitor(
+    win: &winit::window::Window,
+    name: Option<&str>,
+    index: Option<usize>,
+) -> Option<winit::monitor::MonitorHandle> {
+    if let Some(target_name) = name {
+        if let Some(matched) = win
+            .available_monitors()
+            .find(|m| m.name().as_deref() == Some(target_name))
+        {
+            return Some(matched);
+        }
+        if let Some(matched) = win
+            .available_monitors()
+            .find(|m| m.name().is_some_and(|n| n.contains(target_name)))
+        {
+            return Some(matched);
+        }
+    }
+    index
+        .and_then(|i| win.available_monitors().nth(i))
+        .or_else(|| win.current_monitor())
+        .or_else(|| win.primary_monitor())
 }
 
 fn commit_text_into_session(session: &mut ScreenshotSession, value: String) {

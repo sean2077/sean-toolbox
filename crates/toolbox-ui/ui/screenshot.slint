@@ -75,6 +75,12 @@ export component ScreenshotOverlayWindow inherits Window {
     no-frame: true;
     always-on-top: true;
     background: #000000;
+    in property <length> target-width: 100px;
+    in property <length> target-height: 100px;
+    preferred-width: root.target-width;
+    preferred-height: root.target-height;
+    min-width: 100px;
+    min-height: 100px;
 
     in property <string> platform-font-family;
     default-font-family: root.platform-font-family;

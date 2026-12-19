@@ -31,6 +31,12 @@ export component PinWindow inherits Window {
     no-frame: true;
     always-on-top: true;
     background: #0F172A;
+    in property <length> target-width: 100px;
+    in property <length> target-height: 100px;
+    preferred-width: root.target-width;
+    preferred-height: root.target-height;
+    min-width: 48px;
+    min-height: 48px;
 
     in property <string> platform-font-family;
     default-font-family: root.platform-font-family;
