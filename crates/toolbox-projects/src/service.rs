@@ -1,9 +1,8 @@
-use std::path::Path;
-
 use crate::{
     DiagnosticLevel, ProjectOpener, RecentProject, RecentProjectProvider, VsCodeOpener,
-    VsCodePlatformLayout, VsCodeRecentProvider, discover_vscode, search_projects,
-    window_state_candidates,
+    VsCodePlatformLayout, VsCodeRecentProvider, discover_vscode,
+    ranking::search_project_indices,
+    vscode::{expand_override_path, prioritized_window_state_candidates},
 };
 
 /// A display item retaining the provider's exact typed target for subsequent opening.
@@ -32,9 +31,7 @@ impl From<RecentProject> for ProjectItem {
 pub fn discover(override_path: Option<&str>) -> Result<Vec<ProjectItem>, String> {
     let provider = VsCodeRecentProvider {
         environment: VsCodePlatformLayout::current(),
-        override_path: override_path
-            .filter(|path| !path.trim().is_empty())
-            .map(Into::into),
+        override_path: override_path.and_then(expand_override_path),
     };
     let report = provider.discover();
     if report.value.is_empty() {
@@ -58,28 +55,20 @@ pub fn discover(override_path: Option<&str>) -> Result<Vec<ProjectItem>, String>
 
 /// Rank cached items without disk access. An empty query preserves recency order.
 pub fn search(items: &[ProjectItem], query: &str) -> Vec<ProjectItem> {
-    let projects = items
-        .iter()
-        .map(|item| item.project.clone())
-        .collect::<Vec<_>>();
-    search_projects(&projects, query)
+    search_project_indices(items.iter().map(|item| &item.project), query)
         .into_iter()
-        .map(Into::into)
+        .map(|index| items[index].clone())
         .collect()
 }
 
 /// Ask VS Code to open/focus a typed target, using separate argv entries throughout.
 pub fn open(item: &ProjectItem, override_path: Option<&str>) -> Result<(), String> {
     let layout = VsCodePlatformLayout::current();
-    let installation = discover_vscode(
-        &layout,
-        override_path
-            .filter(|path| !path.trim().is_empty())
-            .map(Path::new),
-    )
-    .map_err(|error| error.to_string())?;
+    let expanded_override = override_path.and_then(expand_override_path);
+    let installation = discover_vscode(&layout, expanded_override.as_deref())
+        .map_err(|error| error.to_string())?;
     let opener = VsCodeOpener {
-        window_state_files: window_state_candidates(&installation, &layout),
+        window_state_files: prioritized_window_state_candidates(&installation, &layout),
         executable: installation.code_exe,
     };
     opener
@@ -90,6 +79,8 @@ pub fn open(item: &ProjectItem, override_path: Option<&str>) -> Result<(), Strin
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use crate::{ProjectKind, ProjectTarget, parse_recent_value};
     use url::Url;
 

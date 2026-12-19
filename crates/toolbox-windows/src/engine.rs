@@ -1,5 +1,7 @@
 use crate::backend::{Desktop, Window, WindowRect, quake_bounds};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use toolbox_core::AppProfile;
 
@@ -40,6 +42,7 @@ pub struct Engine<D> {
     quakes: HashMap<String, QuakeSession>,
     launches: HashMap<String, Instant>,
     options: EngineOptions,
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl<D: Desktop> Engine<D> {
@@ -53,10 +56,25 @@ impl<D: Desktop> Engine<D> {
             quakes: HashMap::new(),
             launches: HashMap::new(),
             options,
+            cancel: None,
         }
+    }
+    pub fn with_cancel(mut self, cancel: Arc<AtomicBool>) -> Self {
+        self.cancel = Some(cancel);
+        self
     }
     pub fn backend_mut(&mut self) -> &mut D {
         &mut self.backend
+    }
+    pub(crate) fn replace_backend(&mut self, backend: D) {
+        self.backend = backend;
+        self.cycles.clear();
+        self.quakes.clear();
+    }
+    fn is_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
     }
     pub fn reset(&mut self) -> Result<(), String> {
         // A hidden terminal must become reachable before forgetting its owner.
@@ -80,8 +98,10 @@ impl<D: Desktop> Engine<D> {
         let mut errors = Vec::new();
         for (id, session) in armed {
             let result = (|| {
-                let windows = self.backend.windows(&session.matcher)?;
-                let Some(window) = windows.iter().find(|w| w.id == session.target) else {
+                let Some(window) = self
+                    .backend
+                    .window_state(&session.target, &session.matcher)?
+                else {
                     self.backend.release_quake(&session.target)?;
                     self.quakes.remove(&id);
                     return Ok(());
@@ -477,14 +497,20 @@ impl<D: Desktop> Engine<D> {
                     }
                 ));
             }
+            if self.is_cancelled() {
+                return Err(format!(
+                    "{}：已取消等待启动窗口 / Launch wait cancelled",
+                    profile.name
+                ));
+            }
             if start.elapsed() >= self.options.launch_timeout {
                 break;
             }
-            std::thread::sleep(
-                self.options
-                    .poll_interval
-                    .min(self.options.launch_timeout.saturating_sub(start.elapsed())),
-            );
+            let remaining = self.options.launch_timeout.saturating_sub(start.elapsed());
+            let sleep_for = self.options.poll_interval.min(remaining);
+            if !sleep_for.is_zero() {
+                std::thread::sleep(sleep_for);
+            }
         }
         Err(format!(
             "{}：启动命令已执行，但未在 {} 秒内找到窗口；请检查应用标识。为避免重复启动，暂不重试 / Launch timed out",

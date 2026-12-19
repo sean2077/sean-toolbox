@@ -1,4 +1,9 @@
-use std::{ffi::OsString, fs, path::PathBuf, process::Command};
+use std::{
+    ffi::OsString,
+    fs,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
 
 use serde_json::Value;
 use url::Url;
@@ -101,22 +106,51 @@ impl crate::ProjectOpener for VsCodeOpener {
                 self.executable.to_string_lossy().into_owned(),
             ));
         }
+        // Read only the first existing storage.json (ordered with the active
+        // install layout first) so stale state from another install root
+        // (e.g. Snap vs native vs Flatpak) cannot contaminate open detection.
         let open_targets = self
             .window_state_files
             .iter()
-            .filter_map(|path| fs::read(path).ok())
-            .filter_map(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .flat_map(|value| window_state_targets(&value))
-            .collect::<Vec<_>>();
+            .find(|path| path.is_file())
+            .and_then(|path| fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .map(|value| window_state_targets(&value))
+            .unwrap_or_default();
         let request = build_launch_request(self.executable.clone(), project, &open_targets)?;
-        let mut child = Command::new(&request.executable)
+        let mut command = Command::new(&request.executable);
+        command
             .args(&request.args)
-            .spawn()?;
-        // Reap the CLI process after it forwards the request to an existing VS
-        // Code instance. Dropping Child alone leaves zombies on Unix.
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0000_0008); // DETACHED_PROCESS
+        }
+        #[cfg(unix)]
+        let reaper = {
+            // Reserve a small-stack reaper thread before spawning so a thread
+            // creation failure returns an error instead of panicking or leaving
+            // a zombie child process on Unix.
+            let (sender, receiver) = std::sync::mpsc::channel::<std::process::Child>();
+            std::thread::Builder::new()
+                .name("toolbox-vscode-reap".into())
+                .stack_size(64 * 1024)
+                .spawn(move || {
+                    if let Ok(mut child) = receiver.recv() {
+                        let _ = child.wait();
+                    }
+                })
+                .map_err(OpenError::Spawn)?;
+            sender
+        };
+        let child = command.spawn()?;
+        #[cfg(unix)]
+        let _ = reaper.send(child);
+        #[cfg(not(unix))]
+        drop(child);
         Ok(request.outcome)
     }
 }
@@ -134,7 +168,7 @@ fn target_uri(project: &RecentProject) -> Result<String, OpenError> {
         ProjectTarget::Uri(value) => {
             let url =
                 Url::parse(value).map_err(|_| OpenError::UnsupportedTarget(value.to_owned()))?;
-            if !matches!(url.scheme(), "vscode-remote" | "vscode") {
+            if !matches!(url.scheme(), "vscode-remote" | "vscode" | "vscode-vfs") {
                 return Err(OpenError::UnsupportedTarget(value.to_owned()));
             }
             Ok(url.into())
@@ -147,7 +181,7 @@ fn comparable_target(value: &str) -> Option<ProjectTarget> {
         if url.scheme() == "file" {
             return url.to_file_path().ok().map(ProjectTarget::LocalPath);
         }
-        if matches!(url.scheme(), "vscode-remote" | "vscode") {
+        if matches!(url.scheme(), "vscode-remote" | "vscode" | "vscode-vfs") {
             return Some(ProjectTarget::Uri(url.into()));
         }
     }

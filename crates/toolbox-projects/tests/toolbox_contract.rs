@@ -1,8 +1,10 @@
 use std::{fs, path::PathBuf};
 
 use toolbox_projects::{
-    DiagnosticLevel, ProjectKind, ProjectTarget, RecentProjectProvider, VsCodePlatformLayout,
-    VsCodeRecentProvider, build_launch_request, discover_vscode, parse_recent_value,
+    DiagnosticLevel, OpenOutcome, ProjectKind, ProjectTarget, RecentProjectProvider,
+    TargetIdentityPolicy, VsCodePlatformLayout, VsCodeRecentProvider, build_launch_request,
+    deduplicate_with_policy, discover_vscode, parse_recent_value, parse_recent_value_with_policy,
+    search_projects, target_key_with_policy,
 };
 use url::Url;
 
@@ -209,5 +211,235 @@ fn root_and_remote_trailing_slash_folders_remain_searchable() {
     assert_eq!(
         toolbox_projects::search_projects(&projects, "team project").len(),
         1
+    );
+}
+
+#[test]
+fn provider_reads_wal_mode_database_and_falls_back_from_corrupt_or_empty_primary() {
+    let directory = tempfile::tempdir().unwrap();
+    let home = directory.path().join("home");
+    let config = home.join(".config");
+    let app = directory.path().join("code");
+    fs::create_dir_all(app.join("resources/app")).unwrap();
+    fs::write(app.join("code"), b"").unwrap();
+    fs::write(
+        app.join("resources/app/product.json"),
+        r#"{"applicationName":"code","nameShort":"Code","version":"1.99.0","sharedDataFolderName":".vscode-shared"}"#,
+    )
+    .unwrap();
+
+    // Candidate 0 is corrupt; candidate 1 is a live WAL-mode database.
+    let shared_db = home.join(".vscode-shared/sharedStorage/state.vscdb");
+    fs::create_dir_all(shared_db.parent().unwrap()).unwrap();
+    fs::write(&shared_db, b"corrupted primary").unwrap();
+
+    let legacy_db = config.join("Code/User/globalStorage/state.vscdb");
+    fs::create_dir_all(legacy_db.parent().unwrap()).unwrap();
+    let folder_uri = Url::from_directory_path(directory.path().join("wal-project")).unwrap();
+    let recent_value =
+        serde_json::json!({"entries": [{"folderUri": folder_uri.as_str()}]}).to_string();
+    let writer = rusqlite::Connection::open(&legacy_db).unwrap();
+    writer
+        .execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT);",
+        )
+        .unwrap();
+    writer
+        .execute(
+            "INSERT INTO ItemTable (key, value) VALUES (?1, ?2)",
+            [toolbox_projects::RECENT_KEY, recent_value.as_str()],
+        )
+        .unwrap();
+
+    let provider = VsCodeRecentProvider {
+        environment: VsCodePlatformLayout::linux(
+            home.clone(),
+            config.clone(),
+            home.join(".local/share"),
+            vec![app.clone()],
+            vec![],
+        ),
+        override_path: None,
+    };
+    let report = provider.discover();
+    assert_eq!(report.value.len(), 1);
+    assert_eq!(report.value[0].name, "wal-project");
+
+    // Candidate 0 with empty entries (`[]`) also falls back to candidate 1.
+    fs::remove_file(&shared_db).unwrap();
+    {
+        let conn = rusqlite::Connection::open(&shared_db).unwrap();
+        conn.execute_batch("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT);")
+            .unwrap();
+        conn.execute(
+            "INSERT INTO ItemTable (key, value) VALUES (?1, ?2)",
+            [toolbox_projects::RECENT_KEY, r#"{"entries":[]}"#],
+        )
+        .unwrap();
+    }
+    let report = provider.discover();
+    assert_eq!(report.value.len(), 1);
+    assert_eq!(report.value[0].name, "wal-project");
+
+    // Candidate 0 without ItemTable (freshly initialized empty SQLite) also falls back cleanly.
+    fs::remove_file(&shared_db).unwrap();
+    {
+        let _conn = rusqlite::Connection::open(&shared_db).unwrap();
+    }
+    let report = provider.discover();
+    assert_eq!(report.value.len(), 1);
+    assert_eq!(report.value[0].name, "wal-project");
+    drop(writer);
+}
+
+#[test]
+fn discovers_older_vscode_product_json_without_shared_data_folder_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let home = directory.path().join("home");
+    let config = home.join(".config");
+    let app = directory.path().join("code");
+    fs::create_dir_all(app.join("resources/app")).unwrap();
+    fs::write(app.join("code"), b"").unwrap();
+    // Pre-sharedStorage VS Code product.json had no `sharedDataFolderName`.
+    fs::write(
+        app.join("resources/app/product.json"),
+        r#"{"applicationName":"code","nameShort":"Code","version":"1.95.0","dataFolderName":".vscode"}"#,
+    )
+    .unwrap();
+    let storage = config.join("Code/User/globalStorage/storage.json");
+    fs::create_dir_all(storage.parent().unwrap()).unwrap();
+    let folder_uri = Url::from_directory_path(directory.path().join("legacy-proj")).unwrap();
+    fs::write(
+        &storage,
+        serde_json::json!({"openedPathsList": {"entries": [{"folderUri": folder_uri.as_str()}]}})
+            .to_string(),
+    )
+    .unwrap();
+
+    let layout = VsCodePlatformLayout::linux(
+        home.clone(),
+        config,
+        home.join(".local/share"),
+        vec![app],
+        vec![],
+    );
+    let installation = discover_vscode(&layout, None).unwrap();
+    assert!(installation.shared_data_folder_name.is_empty());
+
+    let provider = VsCodeRecentProvider {
+        environment: layout,
+        override_path: None,
+    };
+    let report = provider.discover();
+    assert_eq!(report.value.len(), 1);
+    assert_eq!(report.value[0].name, "legacy-proj");
+}
+
+#[test]
+fn windows_unc_and_wsl_file_urls_and_remote_authority_spaces_are_preserved() {
+    let json = serde_json::json!({
+        "entries": [
+            {"folderUri": "file://fileserver/team/repo"},
+            {"folderUri": "file://wsl.localhost/Ubuntu-24.04/home/sean/app"},
+            {"folderUri": {
+                "scheme": "vscode-remote",
+                "authority": "wsl+Ubuntu 22.04",
+                "path": "/home/sean/my project"
+            }},
+            {"folderUri": {
+                "scheme": "vscode-remote",
+                "authority": "wsl+My:Distro",
+                "path": "/home/sean/colon-distro"
+            }},
+            {"folderUri": {
+                "scheme": "vscode-remote",
+                "authority": "dev-container+[foo]@host",
+                "path": "/workspaces/bracket-app"
+            }},
+            {"folderUri": "vscode-vfs://github/sean2077/sean-toolbox"}
+        ]
+    })
+    .to_string();
+    let projects =
+        parse_recent_value_with_policy(&json, TargetIdentityPolicy::CaseInsensitiveAscii).unwrap();
+    assert_eq!(projects.len(), 6);
+    assert_eq!(
+        projects[0].target,
+        ProjectTarget::LocalPath(PathBuf::from(r"\\fileserver\team\repo"))
+    );
+    assert_eq!(
+        projects[1].target,
+        ProjectTarget::LocalPath(PathBuf::from(r"\\wsl.localhost\Ubuntu-24.04\home\sean\app"))
+    );
+    assert_eq!(projects[2].name, "my project");
+    assert!(matches!(&projects[2].target, ProjectTarget::Uri(u) if u.contains("Ubuntu%2022.04")));
+    assert_eq!(projects[3].name, "colon-distro");
+    assert!(matches!(&projects[3].target, ProjectTarget::Uri(u) if u.contains("My%3ADistro")));
+    assert_eq!(projects[4].name, "bracket-app");
+    assert!(matches!(&projects[4].target, ProjectTarget::Uri(u) if u.contains("%5Bfoo%5D%40host")));
+    assert_eq!(projects[5].name, "sean-toolbox");
+    let vfs_request = build_launch_request(PathBuf::from("code"), &projects[5], &[]).unwrap();
+    assert_eq!(
+        vfs_request.args[2],
+        "vscode-vfs://github/sean2077/sean-toolbox"
+    );
+}
+
+#[test]
+fn remote_uri_percent_encoding_deduplicates_and_matches_open_windows() {
+    let json = serde_json::json!({
+        "entries": [
+            {"folderUri": "vscode-remote://ssh-remote%2Bdev/work/%E5%89%8D%E7%AB%AF/api/"},
+            {"folderUri": {
+                "scheme": "vscode-remote",
+                "authority": "ssh-remote+dev",
+                "path": "/work/前端/api"
+            }}
+        ]
+    })
+    .to_string();
+    let projects = parse_recent_value(&json).unwrap();
+    assert_eq!(
+        projects.len(),
+        1,
+        "%2B and + remote authorities must deduplicate"
+    );
+    // Decoded detail allows searching non-ASCII parent segments while keeping raw launch URI.
+    assert!(projects[0].detail.contains("前端"));
+    assert_eq!(search_projects(&projects, "前端").len(), 1);
+    assert_eq!(search_projects(&projects, "ssh api").len(), 1);
+
+    let open_targets = vec!["vscode-remote://ssh-remote+dev/work/%e5%89%8d%e7%ab%af/api".into()];
+    let request = build_launch_request(PathBuf::from("code"), &projects[0], &open_targets).unwrap();
+    assert_eq!(request.outcome, OpenOutcome::Focused);
+}
+
+#[test]
+fn unix_backslash_paths_remain_distinct_from_nested_directories() {
+    let slash_path = ProjectTarget::LocalPath(PathBuf::from("/work/a/b"));
+    let backslash_path = ProjectTarget::LocalPath(PathBuf::from(r"/work/a\b"));
+    assert_ne!(
+        target_key_with_policy(&slash_path, TargetIdentityPolicy::CaseSensitive),
+        target_key_with_policy(&backslash_path, TargetIdentityPolicy::CaseSensitive),
+    );
+    assert_eq!(
+        target_key_with_policy(&slash_path, TargetIdentityPolicy::CaseInsensitiveAscii),
+        target_key_with_policy(&backslash_path, TargetIdentityPolicy::CaseInsensitiveAscii),
+    );
+    let projects = parse_recent_value_with_policy(
+        &serde_json::json!({
+            "entries": [
+                {"folderUri": {"scheme": "file", "path": "/work/a/b"}},
+                {"folderUri": {"scheme": "file", "path": r"/work/a\b"}}
+            ]
+        })
+        .to_string(),
+        TargetIdentityPolicy::CaseSensitive,
+    )
+    .unwrap();
+    assert_eq!(
+        deduplicate_with_policy(projects, TargetIdentityPolicy::CaseSensitive).len(),
+        2
     );
 }
