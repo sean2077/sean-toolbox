@@ -112,13 +112,15 @@ impl WindowsDesktop {
             }
             let proc = GetProcAddress(module, c"NtQuerySystemInformation".as_ptr().cast())?;
             let query: NtQuerySystemInformationFn = std::mem::transmute(proc);
+            const MAX_UNICODE_STRING_UNITS: usize = (u16::MAX as usize) / 2;
+            const MAX_UNICODE_STRING_BYTES: usize = MAX_UNICODE_STRING_UNITS * 2;
             let mut buffer = vec![0u16; 512];
             for _ in 0..2 {
                 let mut info = SystemProcessIdInformation {
                     process_id: pid as usize,
                     image_name: UnicodeString {
                         length: 0,
-                        maximum_length: (buffer.len() * 2).min(u16::MAX as usize) as u16,
+                        maximum_length: (buffer.len() * 2).min(MAX_UNICODE_STRING_BYTES) as u16,
                         buffer: buffer.as_mut_ptr(),
                     },
                 };
@@ -135,7 +137,7 @@ impl WindowsDesktop {
                 if status == STATUS_INFO_LENGTH_MISMATCH && info.image_name.maximum_length > 0 {
                     let needed = (usize::from(info.image_name.maximum_length) / 2)
                         .saturating_add(1)
-                        .min(32768);
+                        .min(MAX_UNICODE_STRING_UNITS);
                     buffer.resize(needed, 0);
                     continue;
                 }

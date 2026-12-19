@@ -138,6 +138,79 @@ pub(crate) fn windows_image_basename(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn apply_macos_visible_insets(
+    display: WindowRect,
+    menu_bars: &[WindowRect],
+    docks: &[WindowRect],
+) -> WindowRect {
+    let disp_l = i64::from(display.x);
+    let disp_t = i64::from(display.y);
+    let disp_w = i64::from(display.width);
+    let disp_h = i64::from(display.height);
+    let disp_r = disp_l + disp_w;
+    let disp_b = disp_t + disp_h;
+    let mut left = disp_l;
+    let mut top = disp_t;
+    let mut right = disp_r;
+    let mut bottom = disp_b;
+
+    let overlaps_display = |rect: WindowRect| -> bool {
+        let rl = i64::from(rect.x);
+        let rt = i64::from(rect.y);
+        let rr = rl + i64::from(rect.width);
+        let rb = rt + i64::from(rect.height);
+        rr > disp_l && rl < disp_r && rb > disp_t && rt < disp_b
+    };
+
+    // Trim top menu bar windows (typically 22–44 pt high, spanning display width).
+    for &bar in menu_bars {
+        if !overlaps_display(bar) || bar.height == 0 || bar.height > 80 {
+            continue;
+        }
+        let bar_top = i64::from(bar.y);
+        let bar_bottom = bar_top + i64::from(bar.height);
+        let bar_left = i64::from(bar.x).max(left);
+        let bar_right = (i64::from(bar.x) + i64::from(bar.width)).min(right);
+        let covers_width = (bar_right - bar_left) * 2 >= disp_w;
+        if covers_width && (bar_top - disp_t).abs() <= 4 && bar_bottom < bottom {
+            top = top.max(bar_bottom);
+        }
+    }
+
+    // Trim visible Dock anchored to bottom, left, or right edge of this display.
+    // Ignore auto-hidden Docks parked outside the display or oversized overlays.
+    for &dock in docks {
+        if !overlaps_display(dock) || dock.width == 0 || dock.height == 0 {
+            continue;
+        }
+        let dl = i64::from(dock.x);
+        let dt = i64::from(dock.y);
+        let dr = dl + i64::from(dock.width);
+        let db = dt + i64::from(dock.height);
+        let dw = i64::from(dock.width);
+        let dh = i64::from(dock.height);
+
+        if dh < disp_h / 2 && (db - disp_b).abs() <= 8 && dt > top {
+            bottom = bottom.min(dt);
+        } else if dw < disp_w / 2 && (dl - disp_l).abs() <= 8 && dr < right {
+            left = left.max(dr);
+        } else if dw < disp_w / 2 && (dr - disp_r).abs() <= 8 && dl > left {
+            right = right.min(dl);
+        }
+    }
+
+    if right <= left || bottom <= top {
+        return display;
+    }
+    WindowRect {
+        x: left as i32,
+        y: top as i32,
+        width: (right - left) as u32,
+        height: (bottom - top) as u32,
+    }
+}
+
 /// Classification of macOS Accessibility (`AXError`) status codes.
 #[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,6 +396,110 @@ mod tests {
         assert_eq!(
             classify_ax_status(-25211, false),
             AxStatus::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn macos_visible_insets_trim_menu_bar_and_dock_per_display() {
+        let primary = WindowRect {
+            x: 0,
+            y: 0,
+            width: 1728,
+            height: 1117,
+        };
+        let secondary = WindowRect {
+            x: 1728,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        // Notched MacBook menu bar (38pt) + secondary menu bar (25pt).
+        let bars = [
+            WindowRect {
+                x: 0,
+                y: 0,
+                width: 1728,
+                height: 38,
+            },
+            WindowRect {
+                x: 1728,
+                y: 0,
+                width: 1920,
+                height: 25,
+            },
+        ];
+        // Bottom Dock (72pt) on primary display only.
+        let bottom_dock = [WindowRect {
+            x: 200,
+            y: 1045,
+            width: 1328,
+            height: 72,
+        }];
+        assert_eq!(
+            apply_macos_visible_insets(primary, &bars, &bottom_dock),
+            WindowRect {
+                x: 0,
+                y: 38,
+                width: 1728,
+                height: 1007,
+            }
+        );
+        assert_eq!(
+            apply_macos_visible_insets(secondary, &bars, &bottom_dock),
+            WindowRect {
+                x: 1728,
+                y: 25,
+                width: 1920,
+                height: 1055,
+            }
+        );
+        // Left Dock (64pt) trims left edge.
+        let left_dock = [WindowRect {
+            x: 0,
+            y: 120,
+            width: 64,
+            height: 800,
+        }];
+        assert_eq!(
+            apply_macos_visible_insets(primary, &bars, &left_dock),
+            WindowRect {
+                x: 64,
+                y: 38,
+                width: 1664,
+                height: 1079,
+            }
+        );
+        // Right Dock (60pt) trims right edge.
+        let right_dock = [WindowRect {
+            x: 1668,
+            y: 120,
+            width: 60,
+            height: 800,
+        }];
+        assert_eq!(
+            apply_macos_visible_insets(primary, &bars, &right_dock),
+            WindowRect {
+                x: 0,
+                y: 38,
+                width: 1668,
+                height: 1079,
+            }
+        );
+        // Off-screen auto-hidden Dock leaves full area below menu bar.
+        let hidden_dock = [WindowRect {
+            x: 200,
+            y: 1117,
+            width: 1328,
+            height: 72,
+        }];
+        assert_eq!(
+            apply_macos_visible_insets(primary, &bars, &hidden_dock),
+            WindowRect {
+                x: 0,
+                y: 38,
+                width: 1728,
+                height: 1079,
+            }
         );
     }
 }

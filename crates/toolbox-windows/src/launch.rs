@@ -234,8 +234,8 @@ fn is_blocked_script_extension(executable: &str) -> bool {
 #[cfg(any(target_os = "macos", test))]
 fn macos_app_bundle(executable: &str) -> Option<&str> {
     let trimmed = executable.trim_end_matches('/');
-    (trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".app"))
-        .then_some(trimmed)
+    let bytes = trimmed.as_bytes();
+    (bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".app")).then_some(trimmed)
 }
 
 #[cfg(any(windows, test))]
@@ -723,6 +723,14 @@ mod tests {
             macos_app_bundle("/Applications/Visual Studio Code.APP"),
             Some("/Applications/Visual Studio Code.APP")
         );
+        assert_eq!(
+            macos_app_bundle("/Applications/工具.app/"),
+            Some("/Applications/工具.app")
+        );
+        // Non-ASCII paths whose byte length minus 4 lands inside a multi-byte
+        // UTF-8 character must not panic.
+        assert_eq!(macos_app_bundle("中文"), None);
+        assert_eq!(macos_app_bundle("a中"), None);
         assert_eq!(macos_app_bundle("/usr/local/bin/wezterm"), None);
     }
 }

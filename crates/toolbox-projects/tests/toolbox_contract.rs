@@ -347,13 +347,23 @@ fn windows_unc_and_wsl_file_urls_and_remote_authority_spaces_are_preserved() {
                 "authority": "wsl+Ubuntu 22.04",
                 "path": "/home/sean/my project"
             }},
+            {"folderUri": {
+                "scheme": "vscode-remote",
+                "authority": "wsl+My:Distro",
+                "path": "/home/sean/colon-distro"
+            }},
+            {"folderUri": {
+                "scheme": "vscode-remote",
+                "authority": "dev-container+[foo]@host",
+                "path": "/workspaces/bracket-app"
+            }},
             {"folderUri": "vscode-vfs://github/sean2077/sean-toolbox"}
         ]
     })
     .to_string();
     let projects =
         parse_recent_value_with_policy(&json, TargetIdentityPolicy::CaseInsensitiveAscii).unwrap();
-    assert_eq!(projects.len(), 4);
+    assert_eq!(projects.len(), 6);
     assert_eq!(
         projects[0].target,
         ProjectTarget::LocalPath(PathBuf::from(r"\\fileserver\team\repo"))
@@ -364,8 +374,12 @@ fn windows_unc_and_wsl_file_urls_and_remote_authority_spaces_are_preserved() {
     );
     assert_eq!(projects[2].name, "my project");
     assert!(matches!(&projects[2].target, ProjectTarget::Uri(u) if u.contains("Ubuntu%2022.04")));
-    assert_eq!(projects[3].name, "sean-toolbox");
-    let vfs_request = build_launch_request(PathBuf::from("code"), &projects[3], &[]).unwrap();
+    assert_eq!(projects[3].name, "colon-distro");
+    assert!(matches!(&projects[3].target, ProjectTarget::Uri(u) if u.contains("My%3ADistro")));
+    assert_eq!(projects[4].name, "bracket-app");
+    assert!(matches!(&projects[4].target, ProjectTarget::Uri(u) if u.contains("%5Bfoo%5D%40host")));
+    assert_eq!(projects[5].name, "sean-toolbox");
+    let vfs_request = build_launch_request(PathBuf::from("code"), &projects[5], &[]).unwrap();
     assert_eq!(
         vfs_request.args[2],
         "vscode-vfs://github/sean2077/sean-toolbox"

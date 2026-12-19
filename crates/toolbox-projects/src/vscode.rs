@@ -918,8 +918,9 @@ fn uri_from_value(value: &Value) -> Option<String> {
         })
         .unwrap_or_default();
     // URI components contain decoded authority and path values. Percent-encode
-    // authority too so WSL/remote names with spaces or reserved chars parse.
-    let encoded_authority = encode_authority(authority);
+    // authority too so WSL/remote names with spaces, colons, brackets, or
+    // reserved chars parse safely.
+    let encoded_authority = encode_authority(scheme, authority);
     let mut uri = Url::parse(&format!("{scheme}://{encoded_authority}/")).ok()?;
     uri.set_path(&path.replace('%', "%25").replace('\\', "%5C"));
     let component = |name| {
@@ -934,14 +935,13 @@ fn uri_from_value(value: &Value) -> Option<String> {
     Some(uri.into())
 }
 
-fn encode_authority(authority: &str) -> String {
+fn encode_authority(scheme: &str, authority: &str) -> String {
+    let is_file = scheme.eq_ignore_ascii_case("file");
     let mut out = String::with_capacity(authority.len());
     for byte in authority.bytes() {
         let keep = byte.is_ascii_alphanumeric()
-            || matches!(
-                byte,
-                b'-' | b'.' | b'_' | b'~' | b'+' | b':' | b'@' | b'[' | b']'
-            );
+            || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'+')
+            || (is_file && matches!(byte, b':' | b'[' | b']'));
         if keep {
             out.push(byte as char);
         } else {
@@ -1057,8 +1057,9 @@ fn target_name(kind: ProjectKind, target: &ProjectTarget) -> Option<String> {
 
 fn strip_workspace_suffix(segment: &str) -> &str {
     const SUFFIX: &str = ".code-workspace";
-    if segment.len() >= SUFFIX.len()
-        && segment[segment.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX)
+    let bytes = segment.as_bytes();
+    if bytes.len() >= SUFFIX.len()
+        && bytes[bytes.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX.as_bytes())
     {
         &segment[..segment.len() - SUFFIX.len()]
     } else {
@@ -1152,5 +1153,19 @@ mod tests {
             expand_override_with("${NESTED}/Code.exe", None, lookup),
             "%LOCALAPPDATA%/Code.exe"
         );
+    }
+
+    #[test]
+    fn strip_workspace_suffix_handles_non_ascii_without_panicking() {
+        // Byte length 25: `25 - 15 = 10` falls mid-char in UTF-8.
+        assert_eq!(
+            strip_workspace_suffix("a我的前端工作空间"),
+            "a我的前端工作空间"
+        );
+        assert_eq!(
+            strip_workspace_suffix("前端项目.CODE-WORKSPACE"),
+            "前端项目"
+        );
+        assert_eq!(strip_workspace_suffix("team.code-workspace"), "team");
     }
 }

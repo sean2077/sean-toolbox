@@ -1,7 +1,9 @@
 //! macOS Accessibility + AppKit FFI. No AppleScript/osascript helper process,
 //! JavaScript engine, or keyboard injection is used.
 use crate::backend::{Desktop, Window, WindowRect};
-use crate::geometry::{AxStatus, bounds_acceptable, classify_ax_status};
+use crate::geometry::{
+    AxStatus, apply_macos_visible_insets, bounds_acceptable, classify_ax_status,
+};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
@@ -38,12 +40,16 @@ unsafe extern "C" {
     fn CFStringGetTypeID() -> usize;
     fn CFBooleanGetTypeID() -> usize;
     fn CFArrayGetTypeID() -> usize;
+    fn CFDictionaryGetTypeID() -> usize;
+    fn CFNumberGetTypeID() -> usize;
     fn CFStringCreateWithCString(allocator: Ref, value: *const c_char, encoding: u32) -> Ref;
     fn CFStringGetLength(value: Ref) -> isize;
     fn CFStringGetCString(value: Ref, buffer: *mut c_char, size: isize, encoding: u32) -> u8;
     fn CFBooleanGetValue(value: Ref) -> u8;
     fn CFArrayGetCount(value: Ref) -> isize;
     fn CFArrayGetValueAtIndex(value: Ref, index: isize) -> Ref;
+    fn CFDictionaryGetValue(dict: Ref, key: Ref) -> Ref;
+    fn CFNumberGetValue(number: Ref, kind: isize, value_ptr: *mut c_void) -> u8;
     static kCFBooleanTrue: Ref;
     static kCFBooleanFalse: Ref;
 }
@@ -55,6 +61,8 @@ unsafe extern "C" {
     fn CGDisplayBounds(display: u32) -> Rect;
     fn CGEventCreate(source: Ref) -> Ref;
     fn CGEventGetLocation(event: Ref) -> Point;
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> Ref;
+    fn CGRectMakeWithDictionaryRepresentation(dict: Ref, rect: *mut Rect) -> u8;
 }
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
@@ -241,18 +249,20 @@ fn app_element(pid: i32) -> Result<Cf, String> {
     }
     Ok(app)
 }
-fn text(value: &Cf) -> String {
-    if !value.is_type(unsafe { CFStringGetTypeID() }) {
+fn cf_text_raw(raw: Ref) -> String {
+    if raw.is_null() || unsafe { CFGetTypeID(raw) != CFStringGetTypeID() } {
         return String::new();
     }
-    let count = (unsafe { CFStringGetLength(value.0) }.max(0) as usize * 4 + 1).clamp(4, 1_048_576);
+    let count = (unsafe { CFStringGetLength(raw) }.max(0) as usize * 4 + 1).clamp(4, 1_048_576);
     let mut buffer = vec![0u8; count];
-    if unsafe { CFStringGetCString(value.0, buffer.as_mut_ptr().cast(), count as isize, UTF8) } == 0
-    {
+    if unsafe { CFStringGetCString(raw, buffer.as_mut_ptr().cast(), count as isize, UTF8) } == 0 {
         return String::new();
     }
     let length = buffer.iter().position(|b| *b == 0).unwrap_or(count);
     String::from_utf8_lossy(&buffer[..length]).into_owned()
+}
+fn text(value: &Cf) -> String {
+    cf_text_raw(value.0)
 }
 unsafe fn ns_text(value: Obj) -> String {
     if value.is_null() {
@@ -347,9 +357,85 @@ fn rect_to_window_rect(rect: Rect) -> Option<WindowRect> {
     })
 }
 
-/// Thread-safe active display bounds in Quartz/Accessibility coordinates,
-/// ordered with the primary display first. Avoids calling main-thread-only
-/// AppKit `NSScreen` on the background worker thread.
+/// Collect on-screen menu bar and Dock window bounds via thread-safe
+/// CoreGraphics `CGWindowListCopyWindowInfo` (never touching AppKit on the
+/// background worker thread).
+fn system_chrome_rects() -> (Vec<WindowRect>, Vec<WindowRect>) {
+    const CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY: u32 = 1;
+    const CF_NUMBER_SINT64_TYPE: isize = 4;
+    const MENU_BAR_LAYER: i64 = 24;
+    const DOCK_LAYER: i64 = 20;
+
+    let mut menu_bars = Vec::new();
+    let mut docks = Vec::new();
+    let Ok(list) =
+        Cf::owned(unsafe { CGWindowListCopyWindowInfo(CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY, 0) })
+    else {
+        return (menu_bars, docks);
+    };
+    if !list.is_type(unsafe { CFArrayGetTypeID() }) {
+        return (menu_bars, docks);
+    }
+    let (Ok(owner_key), Ok(layer_key), Ok(bounds_key)) = (
+        Cf::attribute(c"kCGWindowOwnerName"),
+        Cf::attribute(c"kCGWindowLayer"),
+        Cf::attribute(c"kCGWindowBounds"),
+    ) else {
+        return (menu_bars, docks);
+    };
+    let count = unsafe { CFArrayGetCount(list.0) }.clamp(0, 4096);
+    let dict_type = unsafe { CFDictionaryGetTypeID() };
+    let num_type = unsafe { CFNumberGetTypeID() };
+    for i in 0..count {
+        let dict = unsafe { CFArrayGetValueAtIndex(list.0, i) };
+        if dict.is_null() || unsafe { CFGetTypeID(dict) != dict_type } {
+            continue;
+        }
+        let layer_ref = unsafe { CFDictionaryGetValue(dict, layer_key.0) };
+        if layer_ref.is_null() || unsafe { CFGetTypeID(layer_ref) != num_type } {
+            continue;
+        }
+        let mut layer = 0i64;
+        if unsafe {
+            CFNumberGetValue(
+                layer_ref,
+                CF_NUMBER_SINT64_TYPE,
+                (&mut layer as *mut i64).cast(),
+            )
+        } == 0
+        {
+            continue;
+        }
+        if layer != MENU_BAR_LAYER && layer != DOCK_LAYER {
+            continue;
+        }
+        let owner = cf_text_raw(unsafe { CFDictionaryGetValue(dict, owner_key.0) });
+        let is_menu_bar = layer == MENU_BAR_LAYER && owner == "Window Server";
+        let is_dock = layer == DOCK_LAYER && owner == "Dock";
+        if !is_menu_bar && !is_dock {
+            continue;
+        }
+        let bounds_ref = unsafe { CFDictionaryGetValue(dict, bounds_key.0) };
+        if bounds_ref.is_null() || unsafe { CFGetTypeID(bounds_ref) != dict_type } {
+            continue;
+        }
+        let mut rect = Rect::default();
+        if unsafe { CGRectMakeWithDictionaryRepresentation(bounds_ref, &mut rect) } != 0
+            && let Some(window_rect) = rect_to_window_rect(rect)
+        {
+            if is_menu_bar {
+                menu_bars.push(window_rect);
+            } else {
+                docks.push(window_rect);
+            }
+        }
+    }
+    (menu_bars, docks)
+}
+
+/// Thread-safe active display visible work areas in Quartz/Accessibility
+/// coordinates, ordered with the primary display first. Insets menu bars and
+/// visible Dock via CoreGraphics without calling main-thread-only AppKit APIs.
 fn screens() -> Vec<Rect> {
     let mut ids = [0u32; 64];
     let mut count = 0u32;
@@ -362,11 +448,23 @@ fn screens() -> Vec<Rect> {
     if let Some(pos) = active.iter().position(|id| *id == main) {
         active.swap(0, pos);
     }
+    let (menu_bars, docks) = system_chrome_rects();
     active
         .iter()
         .filter_map(|&id| {
-            let rect = unsafe { CGDisplayBounds(id) };
-            valid_rect(rect).then_some(rect)
+            let full = unsafe { CGDisplayBounds(id) };
+            let full_rect = rect_to_window_rect(full)?;
+            let visible = apply_macos_visible_insets(full_rect, &menu_bars, &docks);
+            Some(Rect {
+                origin: Point {
+                    x: f64::from(visible.x),
+                    y: f64::from(visible.y),
+                },
+                size: Size {
+                    width: f64::from(visible.width),
+                    height: f64::from(visible.height),
+                },
+            })
         })
         .collect()
 }
@@ -415,6 +513,7 @@ struct Entry {
     window: Cf,
     app: App,
     maximized: bool,
+    last_seen: u64,
 }
 pub(crate) struct MacDesktop {
     entries: HashMap<String, Entry>,
@@ -516,24 +615,52 @@ impl MacDesktop {
         Ok(windows)
     }
     fn register(&mut self, window: &Cf, app: &App) -> String {
-        if let Some((id, _)) = self.entries.iter().find(|(_, e)| {
+        self.sequence = self.sequence.saturating_add(1);
+        let stamp = self.sequence;
+        if let Some((id, entry)) = self.entries.iter_mut().find(|(_, e)| {
             e.app.pid == app.pid
                 && e.app.identity == app.identity
                 && unsafe { CFEqual(e.window.0, window.0) != 0 }
         }) {
+            entry.last_seen = stamp;
             return id.clone();
         }
-        self.sequence += 1;
-        let id = format!("ax:{}:{}", app.pid, self.sequence);
+        let id = format!("ax:{}:{stamp}", app.pid);
         self.entries.insert(
             id.clone(),
             Entry {
                 window: window.clone(),
                 app: app.clone(),
                 maximized: false,
+                last_seen: stamp,
             },
         );
         id
+    }
+    fn prune_entries(&mut self) {
+        if self.entries.len() < MAX_CACHED_ENTRIES {
+            return;
+        }
+        if let Ok(running) = Self::apps() {
+            let pids: HashSet<_> = running.iter().map(|a| a.pid).collect();
+            self.entries
+                .retain(|_, entry| pids.contains(&entry.app.pid));
+        }
+        // Even if all PIDs remain alive (browsers, terminals, Finder), evict
+        // the stalest closed/unseen tokens so `self.entries` stays bounded.
+        let target_len = MAX_CACHED_ENTRIES / 2;
+        if self.entries.len() > target_len {
+            let mut by_age: Vec<(u64, String)> = self
+                .entries
+                .iter()
+                .map(|(id, entry)| (entry.last_seen, id.clone()))
+                .collect();
+            by_age.sort_unstable_by_key(|(seen, _)| *seen);
+            let remove_count = self.entries.len() - target_len;
+            for (_, id) in by_age.into_iter().take(remove_count) {
+                self.entries.remove(&id);
+            }
+        }
     }
     fn info(&mut self, window: &Cf, app: &App, screens: &[Rect]) -> Result<Option<Window>, String> {
         let mut pid = 0;
@@ -619,15 +746,10 @@ impl Desktop for MacDesktop {
         let screens = screens();
         let mut result = Vec::new();
         let normalized_matcher = matcher.trim_end_matches('/');
-        let matcher_basename = std::path::Path::new(normalized_matcher)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(normalized_matcher);
         for app in apps.into_iter().filter(|a| {
             a.aliases.iter().any(|v| {
-                let trimmed = v.trim_end_matches('/');
-                trimmed.eq_ignore_ascii_case(normalized_matcher)
-                    || trimmed.eq_ignore_ascii_case(matcher_basename)
+                v.trim_end_matches('/')
+                    .eq_ignore_ascii_case(normalized_matcher)
             })
         }) {
             let windows = Self::copy_windows(app.pid)?;
@@ -669,13 +791,7 @@ impl Desktop for MacDesktop {
         if !is_window {
             return Ok(Some(format!("mac-app:{}", app.pid)));
         }
-        if self.entries.len() >= MAX_CACHED_ENTRIES
-            && let Ok(running) = Self::apps()
-        {
-            let pids: HashSet<_> = running.iter().map(|a| a.pid).collect();
-            self.entries
-                .retain(|_, entry| pids.contains(&entry.app.pid));
-        }
+        self.prune_entries();
         Ok(Some(self.register(&window, &app)))
     }
     fn minimize(&mut self, id: &str) -> Result<(), String> {
