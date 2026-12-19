@@ -550,7 +550,7 @@ pub fn page_index(page: UiPage) -> i32 {
         UiPage::Diagnostics => 3,
         UiPage::Skills => 4,
         UiPage::Clipboard => 5,
-        UiPage::Screenshot => 2,
+        UiPage::Screenshot => 6,
     }
 }
 pub fn page_from_index(index: i32) -> UiPage {
@@ -560,6 +560,7 @@ pub fn page_from_index(index: i32) -> UiPage {
         3 => UiPage::Diagnostics,
         4 => UiPage::Skills,
         5 => UiPage::Clipboard,
+        6 => UiPage::Screenshot,
         _ => UiPage::Projects,
     }
 }
