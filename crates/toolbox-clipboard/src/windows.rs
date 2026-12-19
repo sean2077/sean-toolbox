@@ -94,7 +94,10 @@ struct Inner {
 
 impl Inner {
     fn wake(&self) {
-        let hwnd = self.hwnd.load(Ordering::Acquire);
+        // SeqCst pairs with `hwnd.store(..., SeqCst)` + `stop.load(SeqCst)` in
+        // `run()` (Dekker pattern) so `Drop` can never miss `hwnd` while `run()`
+        // misses `stop` and sleeps forever in `MsgWaitForMultipleObjects`.
+        let hwnd = self.hwnd.load(Ordering::SeqCst);
         if hwnd != 0 {
             unsafe { PostMessageW(hwnd as HWND, WM_WAKE, 0, 0) };
         }
@@ -125,7 +128,7 @@ impl Default for WindowsBackend {
 
 impl Drop for WindowsBackend {
     fn drop(&mut self) {
-        self.inner.stop.store(true, Ordering::Release);
+        self.inner.stop.store(true, Ordering::SeqCst);
         self.inner.wake();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -234,20 +237,20 @@ fn run(inner: Arc<Inner>) -> Result<(), String> {
         return Err("CreateWindowExW failed".into());
     }
     WINDOW_INNER.with(|slot| *slot.borrow_mut() = Some(inner.clone()));
-    inner.hwnd.store(hwnd as isize, Ordering::Release);
-    if inner.stop.load(Ordering::Acquire) {
-        inner.hwnd.store(0, Ordering::Release);
+    inner.hwnd.store(hwnd as isize, Ordering::SeqCst);
+    if inner.stop.load(Ordering::SeqCst) {
+        inner.hwnd.store(0, Ordering::SeqCst);
         WINDOW_INNER.with(|slot| *slot.borrow_mut() = None);
         unsafe { DestroyWindow(hwnd) };
         return Ok(());
     }
     if unsafe { AddClipboardFormatListener(hwnd) } == 0 {
-        inner.hwnd.store(0, Ordering::Release);
+        inner.hwnd.store(0, Ordering::SeqCst);
         WINDOW_INNER.with(|slot| *slot.borrow_mut() = None);
         unsafe { DestroyWindow(hwnd) };
         return Err("AddClipboardFormatListener failed".into());
     }
-    while !inner.stop.load(Ordering::Acquire) {
+    while !inner.stop.load(Ordering::SeqCst) {
         while let Some(action) = inner.pending.lock().unwrap().take() {
             match action {
                 PendingAction::OfferFiles(id, fetcher) => {
@@ -277,7 +280,7 @@ fn run(inner: Arc<Inner>) -> Result<(), String> {
         }
         // Re-check stop and pending AFTER draining PeekMessageW so a WM_WAKE
         // consumed during PeekMessageW can never leave a write or stop stranded.
-        if inner.stop.load(Ordering::Acquire) || inner.pending.lock().unwrap().is_some() {
+        if inner.stop.load(Ordering::SeqCst) || inner.pending.lock().unwrap().is_some() {
             continue;
         }
         // Sleep until a message arrives: clipboard updates, WM_RENDERFORMAT
@@ -286,7 +289,7 @@ fn run(inner: Arc<Inner>) -> Result<(), String> {
             MsgWaitForMultipleObjects(0, std::ptr::null(), 0, INFINITE, QS_ALLINPUT);
         }
     }
-    inner.hwnd.store(0, Ordering::Release);
+    inner.hwnd.store(0, Ordering::SeqCst);
     WINDOW_INNER.with(|slot| *slot.borrow_mut() = None);
     cleanup(hwnd);
     Ok(())
