@@ -155,6 +155,121 @@ component ClipboardSettingsCard inherits Card {
     }
 }
 
+component ScreenshotSettingsCard inherits Card {
+    in-out property <bool> capture-enabled: true;
+    in-out property <string> hotkey;
+    in property <string> hotkey-error;
+    in property <bool> recording: false;
+    in property <bool> starting: false;
+    in-out property <string> save-dir;
+    in-out property <int> format: 0;
+    in property <bool> editable: true;
+    callback changed();
+    callback record-shortcut();
+    callback browse-save-dir();
+
+    public function focus-shortcut() {
+        shortcut-field.focus();
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+        SettingRow {
+            title: @tr("ui.settings.screenshot_enable" => "Enable screenshot");
+            description: @tr("ui.settings.screenshot_enable_hint" => "Turning this off releases the global screenshot shortcut.");
+            Switch { checked <=> root.capture-enabled; accessible-label: @tr("ui.settings.screenshot_enable" => "Enable screenshot"); enabled: root.editable; toggled => { root.changed(); } }
+        }
+        Divider {}
+        VerticalLayout {
+            padding: 14px; spacing: 8px;
+            FieldLabel { text: @tr("ui.settings.screenshot_shortcut" => "Screenshot shortcut"); }
+            shortcut-field := ShortcutEditor {
+                text <=> root.hotkey;
+                label: @tr("ui.settings.screenshot_shortcut" => "Screenshot shortcut");
+                recording: root.recording;
+                starting: root.starting;
+                enabled: root.editable;
+                edited => { root.changed(); }
+                record => { root.record-shortcut(); }
+            }
+            if root.starting: Caption { text: @tr("ui.shortcut.preparing" => "Preparing recorder…"); color: Theme.secondary; }
+            if root.recording: Caption { text: @tr("ui.shortcut.record_hint" => "Press a shortcut. Esc cancels; Backspace clears."); color: Theme.accent; }
+            if root.hotkey-error != "": Caption { text: root.hotkey-error; color: Theme.danger; }
+        }
+        Divider {}
+        VerticalLayout {
+            padding: 14px; spacing: 8px;
+            FieldLabel { text: @tr("ui.settings.screenshot_save_dir" => "Quick-save folder"); }
+            Caption { text: @tr("ui.settings.screenshot_save_dir_hint" => "Leave empty to save into your Pictures/Screenshots folder."); }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit { height: 34px; text <=> root.save-dir; accessible-label: @tr("ui.settings.screenshot_save_dir" => "Quick-save folder"); placeholder-text: @tr("ui.settings.screenshot_default_dir" => "Default Screenshots folder"); enabled: root.editable; edited => { root.changed(); } }
+                ActionButton { text: @tr("ui.action.browse" => "Browse"); enabled: root.editable; clicked => { root.browse-save-dir(); } }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.settings.screenshot_format" => "Quick-save format");
+            description: @tr("ui.settings.screenshot_format_hint" => "PNG keeps sharp text and UI edges; JPEG produces smaller files.");
+            control-width: 140px;
+            ComboBox {
+                model: ["PNG", "JPEG"];
+                current-index <=> root.format;
+                accessible-label: @tr("ui.settings.screenshot_format" => "Quick-save format");
+                enabled: root.editable;
+                selected => { root.changed(); }
+            }
+        }
+    }
+}
+
+component OcrModelCard inherits Card {
+    in property <bool> installed: false;
+    in property <bool> downloading: false;
+    in property <int> percent: 0;
+    in property <string> status;
+    in-out property <string> mirror;
+    in property <string> mirror-error;
+    in property <bool> editable: true;
+    callback download();
+    callback cancel-download();
+    callback delete-model();
+    callback changed();
+
+    public function focus-mirror() {
+        mirror-field.focus();
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+        SettingRow {
+            title: @tr("ui.settings.ocr_model_title" => "Offline OCR model (PP-OCRv6)");
+            description: root.status;
+            HorizontalLayout {
+                spacing: 8px;
+                if !root.downloading && !root.installed: ActionButton { text: @tr("ui.settings.ocr_download" => "Download (~30 MB)"); primary: true; clicked => { root.download(); } }
+                if root.downloading: ActionButton { text: @tr("ui.action.cancel" => "Cancel"); danger: true; clicked => { root.cancel-download(); } }
+                if !root.downloading && root.installed: ActionButton { text: @tr("ui.action.delete" => "Delete"); danger: true; subtle: true; clicked => { root.delete-model(); } }
+            }
+        }
+        if root.downloading: VerticalLayout {
+            padding-left: 14px; padding-right: 14px; padding-bottom: 12px;
+            Rectangle {
+                height: 6px; border-radius: 3px; background: Theme.hover;
+                Rectangle { x: 0px; y: 0px; height: 6px; border-radius: 3px; width: parent.width * clamp(root.percent, 0, 100) / 100; background: Theme.accent; }
+            }
+        }
+        Divider {}
+        VerticalLayout {
+            padding: 14px; spacing: 8px;
+            FieldLabel { text: @tr("ui.settings.ocr_mirror" => "Model download mirror (optional)"); }
+            Caption { text: @tr("ui.settings.ocr_mirror_hint" => "Leave empty to use Hugging Face with automatic hf-mirror fallback."); }
+            mirror-field := LineEdit { height: 34px; text <=> root.mirror; accessible-label: @tr("ui.settings.ocr_mirror" => "Model download mirror (optional)"); placeholder-text: "https://hf-mirror.com"; enabled: root.editable; edited => { root.changed(); } }
+            if root.mirror-error != "": Caption { text: root.mirror-error; color: Theme.danger; }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Sean Toolbox";
     icon: @image-url("../../../packaging/sean-toolbox.svg");
@@ -312,6 +427,7 @@ export component AppWindow inherits Window {
     callback clear-clipboard-cache;
     callback set-clipboard-suspended(bool);
     callback take-screenshot;
+    callback open-screenshot-save-dir;
     callback download-ocr-model;
     callback cancel-ocr-download;
     callback delete-ocr-model;
@@ -358,8 +474,8 @@ export component AppWindow inherits Window {
     private property <bool> show-screenshot-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.screenshot" => "Screenshot capture annotate pin OCR QR code quick save PNG JPEG mirror")) : root.settings-category == 6;
     callback reset-settings;
     private property <bool> blocked: root.confirm-visible || root.import-visible || root.dialog-busy;
-    private property <string> page-title: root.page == 0 ? (SharedMessages.recent-projects) : root.page == 1 ? (@tr("ui.navigation.windows" => "Window switcher")) : root.page == 2 ? (SharedMessages.settings) : root.page == 4 ? (SharedMessages.skills) : root.page == 5 ? (@tr("ui.navigation.clipboard" => "Cross-machine clipboard")) : (@tr("ui.navigation.status" => "Status & about"));
-    private property <string> page-description: root.page == 0 ? (@tr("ui.page.projects_description" => "Pick up where you left off in VS Code.")) : root.page == 1 ? (@tr("ui.page.windows_description" => "Your everyday apps, one shortcut away.")) : root.page == 2 ? (@tr("ui.page.settings_description" => "Make the toolbox work your way.")) : root.page == 4 ? (@tr("ui.page.skills_description" => "Manage skills across your agents and keep them up to date.")) : root.page == 5 ? (@tr("ui.page.clipboard_description" => "Copy on one PC, paste on the other. Choose whether payloads travel immediately or only when you paste.")) : (@tr("ui.page.status_description" => "Check what is available on this device."));
+    private property <string> page-title: root.page == 0 ? (SharedMessages.recent-projects) : root.page == 1 ? (@tr("ui.navigation.windows" => "Window switcher")) : root.page == 2 ? (SharedMessages.settings) : root.page == 4 ? (SharedMessages.skills) : root.page == 5 ? (@tr("ui.navigation.clipboard" => "Cross-machine clipboard")) : root.page == 6 ? (SharedMessages.screenshot) : (@tr("ui.navigation.status" => "Status & about"));
+    private property <string> page-description: root.page == 0 ? (@tr("ui.page.projects_description" => "Pick up where you left off in VS Code.")) : root.page == 1 ? (@tr("ui.page.windows_description" => "Your everyday apps, one shortcut away.")) : root.page == 2 ? (@tr("ui.page.settings_description" => "Make the toolbox work your way.")) : root.page == 4 ? (@tr("ui.page.skills_description" => "Manage skills across your agents and keep them up to date.")) : root.page == 5 ? (@tr("ui.page.clipboard_description" => "Copy on one PC, paste on the other. Choose whether payloads travel immediately or only when you paste.")) : root.page == 6 ? (@tr("ui.page.screenshot_description" => "Live-desktop capture, vector annotations, offline OCR & QR, and always-on-top pins.")) : (@tr("ui.page.status_description" => "Check what is available on this device."));
 
     public function focus-page() {
         if root.confirm-visible { confirm-cancel.focus(); }
@@ -376,6 +492,11 @@ export component AppWindow inherits Window {
     public function focus-shortcut-recorder() { keys.focus(); }
     public function focus-settings-problem(field: int) {
         if field == 6 || field == 7 {
+            if root.page == 6 {
+                if field == 6 { screenshot-page-card.focus-shortcut(); }
+                else { screenshot-page-ocr-card.focus-mirror(); }
+                return;
+            }
             root.settings-query = "";
             root.settings-category = 6;
             root.settings-focus-request = field;
@@ -473,6 +594,7 @@ export component AppWindow inherits Window {
                     else if root.page == 3 { root.diagnostics-expanded = true; diagnostics-details.focus(); }
                     else if root.page == 4 { skills-page.focus-search(); }
                     else if root.page == 5 { clipboard-page-card.focus-field(0); }
+                    else if root.page == 6 { screenshot-page-card.focus-shortcut(); }
                     return accept;
                 }
                 if event.text == "k" || event.text == "K" { root.navigate(0); search.focus(); return accept; }
@@ -480,7 +602,7 @@ export component AppWindow inherits Window {
                 if event.text == "s" || event.text == "S" {
                     if root.loaded && !root.saving {
                         if root.page == 1 && root.editing && root.profile-dirty { root.save-profile(); }
-                        else if (root.page == 2 || root.page == 5) && root.settings-dirty { root.save-settings(); }
+                        else if (root.page == 2 || root.page == 5 || root.page == 6) && root.settings-dirty { root.save-settings(); }
                     }
                     return accept;
                 }
@@ -490,6 +612,7 @@ export component AppWindow inherits Window {
                 if event.text == "4" { root.navigate(3); return accept; }
                 if event.text == "5" { root.navigate(4); return accept; }
                 if event.text == "6" { root.navigate(5); return accept; }
+                if event.text == "7" { root.navigate(6); return accept; }
             }
             if root.page == 0 && (search.has-focus || project-keys.has-focus) && !root.blocked {
                 if event.text == Key.DownArrow { root.move-project(1); return accept; }
@@ -528,6 +651,7 @@ export component AppWindow inherits Window {
                     NavButton { text: @tr("ui.navigation.windows" => "Window switcher"); shortcut: "2"; compact: root.compact-navigation; icon: @image-url("icons/windows.svg"); selected: root.page == 1; dirty: root.profile-dirty; clicked => { root.navigate(1); } }
                     NavButton { text: SharedMessages.skills; shortcut: "5"; compact: root.compact-navigation; icon: @image-url("icons/code.svg"); selected: root.page == 4; clicked => { root.navigate(4); } }
                     NavButton { text: @tr("ui.navigation.clipboard" => "Cross-machine clipboard"); shortcut: "6"; compact: root.compact-navigation; icon: @image-url("icons/clipboard.svg"); selected: root.page == 5; clicked => { root.navigate(5); } }
+                    NavButton { text: SharedMessages.screenshot; shortcut: "7"; compact: root.compact-navigation; icon: @image-url("icons/screenshot.svg"); selected: root.page == 6; clicked => { root.navigate(6); } }
                     Rectangle { vertical-stretch: 1; }
                     SectionLabel { visible: !root.compact-navigation; text: @tr("ui.main.preferences" => "PREFERENCES"); height: 22px; }
                     NavButton { text: SharedMessages.settings; shortcut: "3"; compact: root.compact-navigation; icon: @image-url("icons/settings.svg"); selected: root.page == 2; dirty: root.settings-dirty; clicked => { root.navigate(2); } }
@@ -955,7 +1079,7 @@ export component AppWindow inherits Window {
                                     NavButton { text: SharedMessages.skills; icon: @image-url("icons/code.svg"); selected: !root.settings-searching && root.settings-category == 3; clicked => { root.show-settings-category(3); } }
                                     NavButton { text: @tr("ui.navigation.clipboard" => "Cross-machine clipboard"); icon: @image-url("icons/clipboard.svg"); selected: !root.settings-searching && root.settings-category == 5; clicked => { root.show-settings-category(5); } }
                                     NavButton { text: @tr("ui.settings.category.configuration" => "Configuration file"); icon: @image-url("icons/download.svg"); selected: !root.settings-searching && root.settings-category == 4; clicked => { root.show-settings-category(4); } }
-                                    NavButton { text: SharedMessages.screenshot; icon: @image-url("icons/box.svg"); selected: !root.settings-searching && root.settings-category == 6; clicked => { root.show-settings-category(6); } }
+                                    NavButton { text: SharedMessages.screenshot; icon: @image-url("icons/screenshot.svg"); selected: !root.settings-searching && root.settings-category == 6; clicked => { root.show-settings-category(6); } }
                                     Rectangle { vertical-stretch: 1; }
                                 }
                                 settings-scroll := ScrollView {
@@ -1145,101 +1269,46 @@ export component AppWindow inherits Window {
                                             function focus-problem() {
                                                 if self.requested-focus == 6 || self.requested-focus == 7 {
                                                     settings-scroll.content-y = max(min(0px, settings-scroll.visible-height - settings-scroll.content-height), -self.y);
-                                                    if self.requested-focus == 6 { screenshot-shortcut.focus(); }
-                                                    else { ocr-mirror-input.focus(); }
+                                                    if self.requested-focus == 6 { settings-screenshot-card.focus-shortcut(); }
+                                                    else { settings-ocr-card.focus-mirror(); }
                                                     root.settings-focus-request = 0;
                                                 }
                                             }
                                             changed requested-focus => { self.focus-problem(); }
                                             init => { self.focus-problem(); }
                                             spacing: 10px;
-                                            SettingsHeading { title: SharedMessages.screenshot; description: @tr("ui.settings.screenshot_hint" => "Freeze screens, smart-snap regions, annotate, recognize text & QR codes, or pin captures on top."); }
-                                            Card {
-                                                VerticalLayout {
-                                                    spacing: 0px;
-                                                    SettingRow {
-                                                        title: @tr("ui.settings.screenshot_enable" => "Enable screenshot");
-                                                        description: @tr("ui.settings.screenshot_enable_hint" => "Turning this off releases the global screenshot shortcut.");
-                                                        Switch { checked <=> root.setting-screenshot-enabled; accessible-label: @tr("ui.settings.screenshot_enable" => "Enable screenshot"); enabled: root.loaded && !root.saving; toggled => { root.settings-changed(); } }
-                                                    }
-                                                    Divider {}
-                                                    VerticalLayout {
-                                                        padding: 14px; spacing: 8px;
-                                                        FieldLabel { text: @tr("ui.settings.screenshot_shortcut" => "Screenshot shortcut"); }
-                                                        screenshot-shortcut := ShortcutEditor {
-                                                            text <=> root.setting-screenshot-hotkey;
-                                                            label: @tr("ui.settings.screenshot_shortcut" => "Screenshot shortcut");
-                                                            recording: root.shortcut-recording == 3;
-                                                            starting: root.shortcut-pending == 3;
-                                                            enabled: root.loaded && !root.saving;
-                                                            edited => { root.settings-changed(); }
-                                                            record => { root.start-shortcut(root.shortcut-recording == 3 || root.shortcut-pending == 3 ? 0 : 3); }
-                                                        }
-                                                        if root.shortcut-pending == 3: Caption { text: @tr("ui.shortcut.preparing" => "Preparing recorder…"); color: Theme.secondary; }
-                                                        if root.shortcut-recording == 3: Caption { text: @tr("ui.shortcut.record_hint" => "Press a shortcut. Esc cancels; Backspace clears."); color: Theme.accent; }
-                                                        if root.setting-screenshot-hotkey-error != "": Caption { text: root.setting-screenshot-hotkey-error; color: Theme.danger; }
-                                                    }
-                                                    Divider {}
-                                                    VerticalLayout {
-                                                        padding: 14px; spacing: 8px;
-                                                        FieldLabel { text: @tr("ui.settings.screenshot_save_dir" => "Quick-save folder"); }
-                                                        Caption { text: @tr("ui.settings.screenshot_save_dir_hint" => "Leave empty to save into your Pictures/Screenshots folder."); }
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            LineEdit { height: 34px; text <=> root.setting-screenshot-save-dir; accessible-label: @tr("ui.settings.screenshot_save_dir" => "Quick-save folder"); placeholder-text: @tr("ui.settings.screenshot_default_dir" => "Default Screenshots folder"); enabled: root.loaded && !root.saving; edited => { root.settings-changed(); } }
-                                                            ActionButton { text: @tr("ui.action.browse" => "Browse"); enabled: root.loaded && !root.saving; clicked => { root.browse-path(3); } }
-                                                        }
-                                                    }
-                                                    Divider {}
-                                                    SettingRow {
-                                                        title: @tr("ui.settings.screenshot_format" => "Quick-save format");
-                                                        description: @tr("ui.settings.screenshot_format_hint" => "PNG keeps sharp text and UI edges; JPEG produces smaller files.");
-                                                        control-width: 140px;
-                                                        ComboBox {
-                                                            model: ["PNG", "JPEG"];
-                                                            current-index <=> root.setting-screenshot-format;
-                                                            accessible-label: @tr("ui.settings.screenshot_format" => "Quick-save format");
-                                                            enabled: root.loaded && !root.saving;
-                                                            selected => { root.settings-changed(); }
-                                                        }
-                                                    }
-                                                    Divider {}
-                                                    SettingRow {
-                                                        title: @tr("ui.settings.screenshot_try_title" => "Capture now");
-                                                        description: @tr("ui.settings.screenshot_try_hint" => "Start an interactive capture immediately.");
-                                                        ActionButton { text: SharedMessages.screenshot; primary: true; enabled: root.loaded && !root.saving; clicked => { root.take-screenshot(); } }
-                                                    }
-                                                }
+                                            SettingsHeading { title: SharedMessages.screenshot; description: @tr("ui.settings.screenshot_hint" => "Capture live regions without freezing the screen, annotate, recognize text & QR codes, or pin captures on top."); }
+                                            settings-screenshot-card := ScreenshotSettingsCard {
+                                                capture-enabled <=> root.setting-screenshot-enabled;
+                                                hotkey <=> root.setting-screenshot-hotkey;
+                                                hotkey-error: root.setting-screenshot-hotkey-error;
+                                                recording: root.shortcut-recording == 3;
+                                                starting: root.shortcut-pending == 3;
+                                                save-dir <=> root.setting-screenshot-save-dir;
+                                                format <=> root.setting-screenshot-format;
+                                                editable: root.loaded && !root.saving;
+                                                changed => { root.settings-changed(); }
+                                                record-shortcut => { root.start-shortcut(root.shortcut-recording == 3 || root.shortcut-pending == 3 ? 0 : 3); }
+                                                browse-save-dir => { root.browse-path(3); }
                                             }
-                                            Card {
-                                                VerticalLayout {
-                                                    spacing: 0px;
-                                                    SettingRow {
-                                                        title: @tr("ui.settings.ocr_model_title" => "Offline OCR model (PP-OCRv6)");
-                                                        description: root.ocr-model-status;
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            if !root.ocr-model-downloading && !root.ocr-model-installed: ActionButton { text: @tr("ui.settings.ocr_download" => "Download (~30 MB)"); primary: true; clicked => { root.download-ocr-model(); } }
-                                                            if root.ocr-model-downloading: ActionButton { text: @tr("ui.action.cancel" => "Cancel"); danger: true; clicked => { root.cancel-ocr-download(); } }
-                                                            if !root.ocr-model-downloading && root.ocr-model-installed: ActionButton { text: @tr("ui.action.delete" => "Delete"); danger: true; subtle: true; clicked => { root.delete-ocr-model(); } }
-                                                        }
-                                                    }
-                                                    if root.ocr-model-downloading: VerticalLayout {
-                                                        padding-left: 14px; padding-right: 14px; padding-bottom: 12px;
-                                                        Rectangle {
-                                                            height: 6px; border-radius: 3px; background: Theme.hover;
-                                                            Rectangle { x: 0px; y: 0px; height: 6px; border-radius: 3px; width: parent.width * clamp(root.ocr-model-percent, 0, 100) / 100; background: Theme.accent; }
-                                                        }
-                                                    }
-                                                    Divider {}
-                                                    VerticalLayout {
-                                                        padding: 14px; spacing: 8px;
-                                                        FieldLabel { text: @tr("ui.settings.ocr_mirror" => "Model download mirror (optional)"); }
-                                                        Caption { text: @tr("ui.settings.ocr_mirror_hint" => "Leave empty to use Hugging Face with automatic hf-mirror fallback."); }
-                                                        ocr-mirror-input := LineEdit { height: 34px; text <=> root.setting-screenshot-ocr-mirror; accessible-label: @tr("ui.settings.ocr_mirror" => "Model download mirror (optional)"); placeholder-text: "https://hf-mirror.com"; enabled: root.loaded && !root.saving; edited => { root.settings-changed(); } }
-                                                        if root.setting-screenshot-ocr-mirror-error != "": Caption { text: root.setting-screenshot-ocr-mirror-error; color: Theme.danger; }
-                                                    }
-                                                }
+                                            settings-ocr-card := OcrModelCard {
+                                                installed: root.ocr-model-installed;
+                                                downloading: root.ocr-model-downloading;
+                                                percent: root.ocr-model-percent;
+                                                status: root.ocr-model-status;
+                                                mirror <=> root.setting-screenshot-ocr-mirror;
+                                                mirror-error: root.setting-screenshot-ocr-mirror-error;
+                                                editable: root.loaded && !root.saving;
+                                                download => { root.download-ocr-model(); }
+                                                cancel-download => { root.cancel-ocr-download(); }
+                                                delete-model => { root.delete-ocr-model(); }
+                                                changed => { root.settings-changed(); }
+                                            }
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                ActionButton { text: @tr("ui.settings.open_screenshot_page" => "Open screenshot page"); subtle: true; enabled: !root.saving; clicked => { root.navigate(6); } }
+                                                ActionButton { text: @tr("ui.screenshot.start_capture" => "Capture now"); primary: true; enabled: root.loaded && !root.saving; clicked => { root.take-screenshot(); } }
+                                                Rectangle { horizontal-stretch: 1; }
                                             }
                                         }
                                         if !root.show-general && !root.show-projects && !root.show-windows && !root.show-skills-settings && !root.show-clipboard-settings && !root.show-configuration && !root.show-screenshot-settings: Caption { text: @tr("ui.settings.no_matches" => "No matching settings. Try a shorter search."); }
@@ -1365,6 +1434,92 @@ export component AppWindow inherits Window {
                                             padding: 18px; spacing: 10px;
                                             FieldLabel { text: @tr("ui.clipboard.last_error" => "Last clipboard error"); color: Theme.danger; }
                                             Caption { text: root.clipboard-status-error; color: Theme.danger; }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        height: 40px; spacing: 10px;
+                                        VerticalLayout { width: 6px; alignment: center; Rectangle { height: 6px; border-radius: 3px; background: root.settings-dirty ? Theme.warning : Theme.success; } }
+                                        Caption { text: root.settings-dirty ? (@tr("ui.main.you_have_unsaved_changes" => "You have unsaved changes")) : (@tr("ui.main.all_changes_saved" => "All changes saved")); horizontal-stretch: 1; }
+                                        ActionButton { text: @tr("ui.action.discard" => "Discard"); subtle: true; enabled: root.settings-dirty && !root.saving; clicked => { root.reset-settings(); } }
+                                        ActionButton { text: root.saving ? (@tr("ui.status.saving" => "Saving…")) : (@tr("ui.main.save_settings" => "Save settings")); enabled: root.loaded && root.settings-dirty && !root.saving; primary: true; clicked => { root.save-settings(); } }
+                                    }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            visible: root.page == 6;
+                            spacing: 14px;
+                            HorizontalLayout {
+                                height: 34px; spacing: 10px;
+                                SectionLabel { text: @tr("ui.screenshot.quick_actions" => "QUICK CAPTURE"); }
+                                Caption {
+                                    text: root.setting-screenshot-enabled
+                                        ? (root.setting-screenshot-hotkey == "" ? SharedMessages.enabled : root.setting-screenshot-hotkey)
+                                        : SharedMessages.disabled;
+                                    color: root.setting-screenshot-enabled ? Theme.secondary : Theme.muted;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                ActionButton { text: @tr("ui.screenshot.open_save_dir" => "Open save folder"); subtle: true; with-icon: true; icon: @image-url("icons/folder.svg"); enabled: root.loaded; clicked => { root.open-screenshot-save-dir(); } }
+                                ActionButton { text: @tr("ui.screenshot.start_capture" => "Capture now"); primary: true; with-icon: true; icon: @image-url("icons/screenshot.svg"); enabled: root.loaded && !root.saving; clicked => { root.take-screenshot(); } }
+                            }
+                            ScrollView {
+                                vertical-stretch: 1;
+                                horizontal-scrollbar-policy: always-off;
+                                VerticalLayout {
+                                    padding-right: 8px; spacing: 12px;
+                                    screenshot-page-card := ScreenshotSettingsCard {
+                                        capture-enabled <=> root.setting-screenshot-enabled;
+                                        hotkey <=> root.setting-screenshot-hotkey;
+                                        hotkey-error: root.setting-screenshot-hotkey-error;
+                                        recording: root.shortcut-recording == 3;
+                                        starting: root.shortcut-pending == 3;
+                                        save-dir <=> root.setting-screenshot-save-dir;
+                                        format <=> root.setting-screenshot-format;
+                                        editable: root.loaded && !root.saving;
+                                        changed => { root.settings-changed(); }
+                                        record-shortcut => { root.start-shortcut(root.shortcut-recording == 3 || root.shortcut-pending == 3 ? 0 : 3); }
+                                        browse-save-dir => { root.browse-path(3); }
+                                    }
+                                    screenshot-page-ocr-card := OcrModelCard {
+                                        installed: root.ocr-model-installed;
+                                        downloading: root.ocr-model-downloading;
+                                        percent: root.ocr-model-percent;
+                                        status: root.ocr-model-status;
+                                        mirror <=> root.setting-screenshot-ocr-mirror;
+                                        mirror-error: root.setting-screenshot-ocr-mirror-error;
+                                        editable: root.loaded && !root.saving;
+                                        download => { root.download-ocr-model(); }
+                                        cancel-download => { root.cancel-ocr-download(); }
+                                        delete-model => { root.delete-ocr-model(); }
+                                        changed => { root.settings-changed(); }
+                                    }
+                                    Card {
+                                        VerticalLayout {
+                                            spacing: 0px;
+                                            VerticalLayout {
+                                                padding-left: 14px; padding-right: 14px; padding-top: 12px; padding-bottom: 8px;
+                                                SectionLabel { text: @tr("ui.screenshot.shortcuts_section" => "SHORTCUTS & WORKFLOW"); }
+                                            }
+                                            Divider {}
+                                            SettingRow {
+                                                title: @tr("ui.screenshot.guide_select_title" => "Selection & fine-tuning");
+                                                description: @tr("ui.screenshot.guide_select_desc" => "Click to snap a window, drag to draw a custom region, Arrow keys nudge 1 px, Shift+Arrow resizes.");
+                                            }
+                                            Divider {}
+                                            SettingRow {
+                                                title: @tr("ui.screenshot.guide_annotate_title" => "Annotations & color picker");
+                                                description: @tr("ui.screenshot.guide_annotate_desc" => "Keys 1–9 switch tools · Ctrl+Z / Ctrl+Y undo/redo · Delete removes selected · C copies pixel HEX.");
+                                            }
+                                            Divider {}
+                                            SettingRow {
+                                                title: @tr("ui.screenshot.guide_finish_title" => "Finish & save");
+                                                description: @tr("ui.screenshot.guide_finish_desc" => "Double-click / Enter / Ctrl+C copies to clipboard · Ctrl+Shift+S quick-saves · Ctrl+S saves as · Right-click or Esc cancels.");
+                                            }
+                                            Divider {}
+                                            SettingRow {
+                                                title: @tr("ui.screenshot.guide_ocr_pin_title" => "Offline OCR, QR & pin");
+                                                description: @tr("ui.screenshot.guide_ocr_pin_desc" => "O opens the movable text & QR popup · P pins on top (wheel zooms, Ctrl+wheel sets opacity, double-click closes).");
+                                            }
                                         }
                                     }
                                     HorizontalLayout {

@@ -1852,6 +1852,24 @@ impl Controller {
             }
         }
     }
+
+    pub(crate) fn open_screenshot_save_dir(&self) {
+        let configured = self.ui().get_setting_screenshot_save_dir().to_string();
+        let trimmed = configured.trim();
+        let dir = if trimmed.is_empty() {
+            toolbox_screenshot::default_quick_save_dir()
+        } else {
+            std::path::PathBuf::from(trimmed)
+        };
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            self.error(format!(
+                "Cannot create save directory {}: {err}",
+                dir.display()
+            ));
+            return;
+        }
+        self.send(Work::OpenTarget(dir.to_string_lossy().into_owned()));
+    }
 }
 
 fn find_winit_monitor(

@@ -889,6 +889,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     });
+    ui.on_open_screenshot_save_dir(|| with_controller(Controller::open_screenshot_save_dir));
     ui.on_download_ocr_model(|| {
         with_controller(|c| c.start_ocr_model_download(false));
     });
