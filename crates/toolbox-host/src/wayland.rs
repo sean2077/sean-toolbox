@@ -658,6 +658,9 @@ fn plan_shortcut_updates(
             });
         }
     }
+    // Clear released/orphaned shortcuts before assigning new keys so reassigning
+    // a freed key in the same save never collides with the old KGlobalAccel holder.
+    updates.sort_by_key(|update| !update.keys.is_empty());
     (updates, warnings)
 }
 
@@ -980,7 +983,7 @@ mod tests {
                 )
             };
         let mut config = Config::default();
-        // Disable vscode, delete chrome, keep terminal unbound.
+        // Disable vscode (was F4), delete chrome (was F5), and reassign F4 to terminal.
         config.windows.profiles.retain(|p| p.id != "chrome");
         config
             .windows
@@ -989,6 +992,13 @@ mod tests {
             .find(|p| p.id == "vscode")
             .unwrap()
             .enabled = false;
+        config
+            .windows
+            .profiles
+            .iter_mut()
+            .find(|p| p.id == "terminal")
+            .unwrap()
+            .hotkey = "F4".into();
         let bindings = desired_bindings(&config);
         let infos = vec![
             info(
@@ -1031,11 +1041,14 @@ mod tests {
 
         let (updates, warnings) = plan_shortcut_updates(&bindings, &infos);
         assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
-        assert_eq!(updates.len(), 2);
+        assert_eq!(updates.len(), 3);
+        // All clearing updates must precede non-empty assignments (e.g. F4 moving from vscode to terminal).
         assert_eq!(updates[0].action, action_title("vscode"));
         assert!(updates[0].keys.is_empty());
         assert_eq!(updates[1].action, action_title("chrome"));
         assert!(updates[1].keys.is_empty());
+        assert_eq!(updates[2].action, action_title("terminal"));
+        assert_eq!(updates[2].keys, vec![16_777_267]);
 
         // When windows.enabled = false and bindings is completely empty,
         // stale profile bindings must still be cleared.
