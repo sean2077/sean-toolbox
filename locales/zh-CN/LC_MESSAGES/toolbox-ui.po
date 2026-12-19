@@ -133,11 +133,6 @@ msgctxt "ui.launcher.selected_result_and_match_count"
 msgid "Selected result and match count"
 msgstr "当前选择与匹配数量"
 
-#: crates/toolbox-ui/ui/launcher.slint:197
-msgctxt "ui.launcher.settings_ctrl"
-msgid "Settings · Ctrl+,"
-msgstr "设置 · Ctrl+,"
-
 #: crates/toolbox-ui/ui/launcher.slint:208
 msgctxt "ui.launcher.recent_heading"
 msgid "Recent projects"
@@ -248,11 +243,6 @@ msgstr "收起"
 msgctxt "ui.launcher.details"
 msgid "Project details · Alt+Enter"
 msgstr "项目详情 · Alt+Enter"
-
-#: crates/toolbox-ui/ui/launcher.slint:383
-msgctxt "ui.launcher.refresh_projects_ctrl_r"
-msgid "Refresh projects · Ctrl+R"
-msgstr "刷新项目 · Ctrl+R"
 
 #: crates/toolbox-ui/ui/main.slint:69
 msgctxt "ui.shortcut.cancel_recording"
@@ -1027,11 +1017,6 @@ msgctxt "ui.clipboard.refresh"
 msgid "Refresh"
 msgstr "刷新"
 
-#: crates/toolbox-ui/ui/main.slint:1095
-msgctxt "ui.clipboard.save"
-msgid "Save clipboard settings"
-msgstr "保存剪贴板设置"
-
 #: crates/toolbox-ui/ui/main.slint:1102
 msgctxt "ui.clipboard.checking_status"
 msgid "Checking clipboard status…"
@@ -1801,18 +1786,6 @@ msgstr ""
 "修订：{revision}\n"
 "更新：{updated}"
 
-msgctxt "rust.skills_linked_detail"
-msgid ""
-"Directory: {directory}\n"
-"Revision: {revision}\n"
-"Updated: {updated}\n"
-"Link: {target}"
-msgstr ""
-"目录：{directory}\n"
-"修订：{revision}\n"
-"更新：{updated}\n"
-"链接：{target}"
-
 msgctxt "rust.confirm_discard_app_changes"
 msgid "Discard app changes?"
 msgstr "放弃应用的修改？"
@@ -1964,14 +1937,6 @@ msgstr "将移除工具箱管理的副本或链接；链接的源目录会保留
 msgctxt "rust.confirm_restore_saved_settings_application_profile_edits_will_be_kept"
 msgid "Restore saved settings. Application profile edits will be kept."
 msgstr "将恢复已保存的设置，应用配置的修改会保留。"
-
-msgctxt "rust.status_save_or_cancel_your_changes_before_opening_a_project"
-msgid "Save or cancel your changes before opening a project."
-msgstr "请先保存或取消修改，再打开项目。"
-
-msgctxt "rust.status_save_or_cancel_your_changes_before_toggling_a_window"
-msgid "Save or cancel your changes before toggling a window."
-msgstr "请先保存或取消修改，再切换窗口。"
 
 msgctxt "rust.config_invalid_encoding"
 msgid "Save the configuration as UTF-8."
@@ -2393,6 +2358,106 @@ msgstr "点击为所选技能全部启用。"
 msgctxt "rust.skills_batch_click_disable"
 msgid "Click to disable for all selected skills."
 msgstr "点击为所选技能全部停用。"
+
+msgctxt "rust.config_error_clipboard_max_transfer"
+msgid "Clipboard: maximum transfer size must be between 1 byte and 1 GiB."
+msgstr "跨机剪贴板：最大传输大小必须在 1 字节到 1 GiB 之间。"
+
+msgctxt "rust.config_error_clipboard_listen_empty"
+msgid "Clipboard: enter a valid IP:port listen address (for example 0.0.0.0:24802)."
+msgstr "跨机剪贴板：请输入有效的监听地址（IP:端口，例如 0.0.0.0:24802）。"
+
+msgctxt "rust.config_error_clipboard_listen"
+msgid "Clipboard: invalid listen address: {address}. Enter a valid IP:port (for example 0.0.0.0:24802)."
+msgstr "跨机剪贴板：监听地址「{address}」无效。请输入有效的监听地址（IP:端口，例如 0.0.0.0:24802）。"
+
+msgctxt "rust.config_error_clipboard_peer_empty"
+msgid "Clipboard: enter a host:port peer address when connecting (for example 192.168.1.10:24802)."
+msgstr "跨机剪贴板：连接模式下请输入有效的对端地址（主机名或 IP:端口，例如 192.168.1.10:24802）。"
+
+msgctxt "rust.config_error_clipboard_peer"
+msgid "Clipboard: invalid peer address: {peer}. Enter host:port when connecting (for example 192.168.1.10:24802)."
+msgstr "跨机剪贴板：对端地址「{peer}」无效。连接模式下请输入主机名或 IP:端口（例如 192.168.1.10:24802）。"
+
+msgctxt "rust.config_error_clipboard_suspend"
+msgid "Clipboard: invalid auto-suspend settings: {reason}"
+msgstr "跨机剪贴板：自动暂停配置无效：{reason}"
+
+msgctxt "rust.import_warning_duplicate_key"
+msgid "{section}: Duplicate key {key}; using the last value."
+msgstr "{section}：重复配置项 {key}，采用最后一个值。"
+
+msgctxt "rust.import_warning_unknown_key"
+msgid "{name}: Ignored unknown key {key}."
+msgstr "{name}：未识别的配置项 {key} 已忽略。"
+
+msgctxt "rust.import_warning_launch_cmd_priority"
+msgid "{name}: Added launchCmd as the first candidate; verify command and path priority."
+msgstr "{name}：已将 launchCmd 纳入候选；请确认命令与路径的优先级。"
+
+msgctxt "rust.import_warning_launch_candidates_truncated"
+msgid "{name}: {total} launch candidates exceeded the limit of 8; kept the first 8."
+msgstr "{name}：启动候选共 {total} 项，超过 8 项上限，已保留前 8 项。"
+
+msgctxt "rust.import_warning_unsupported_shortcut"
+msgid "{name}: Could not convert shortcut {hotkey}; left blank for manual setup."
+msgstr "{name}：无法转换原快捷键 {hotkey}，已留空，请手动设置。"
+
+msgctxt "rust.import_warning_duplicate_shortcut"
+msgid "{name}: Shortcut {hotkey} conflicts with another imported item; change it before saving."
+msgstr "{name}：快捷键 {hotkey} 与其他导入项重复，保存前请修改。"
+
+msgctxt "rust.import_warning_ahk_exe_converted"
+msgid "{name}: Converted ahk_exe to an exact process name match."
+msgstr "{name}：已将 ahk_exe 转换为精确进程名匹配。"
+
+msgctxt "rust.import_warning_unsupported_matcher"
+msgid "{name}: Window matcher {matcher} cannot be converted to an exact process name; disabled. Replace it with an executable name (for example Code.exe)."
+msgstr "{name}：窗口规则 {matcher} 无法转换为精确进程名；此项已禁用，请改为实际进程名（例如 Code.exe）。"
+
+msgctxt "rust.import_warning_shell_syntax"
+msgid "{name}: Review this command containing shell syntax; importing only saves configuration and never runs commands."
+msgstr "{name}：请核对包含 shell 语法的命令；导入只保存配置，不执行命令。"
+
+msgctxt "rust.import_warning_script_launcher"
+msgid "{name}: Replace this script launcher with an actual executable (for example Code.exe); the launcher does not invoke a script shell implicitly."
+msgstr "{name}：请将脚本启动项改成实际 EXE（例如 Code.exe）；启动器不会隐式调用脚本 shell。"
+
+msgctxt "rust.import_warning_ahk_variable"
+msgid "{name}: Replace legacy A_ variables and expressions with actual paths or supported environment variables."
+msgstr "{name}：请将旧配置中的 A_ 变量和表达式替换成实际路径或受支持的环境变量。"
+
+msgctxt "rust.clipboard_limit_range"
+msgid "Maximum transfer must be between 1 and 1024 MiB."
+msgstr "最大传输大小必须在 1 到 1024 MiB 之间。"
+
+msgctxt "rust.clipboard_limit_integer"
+msgid "Maximum transfer must be a whole number of MiB."
+msgstr "最大传输大小必须为整数 MiB。"
+
+msgctxt "rust.clipboard_listen_invalid"
+msgid "Enter a valid IP:port listen address (for example 0.0.0.0:24802)."
+msgstr "请输入有效的监听地址（IP:端口，例如 0.0.0.0:24802）。"
+
+msgctxt "rust.clipboard_peer_invalid"
+msgid "Enter a host:port peer address (for example 192.168.1.10:24802)."
+msgstr "请输入有效的对端地址（主机名或 IP:端口，例如 192.168.1.10:24802）。"
+
+msgctxt "rust.clipboard_role_listen"
+msgid "Listen (server)"
+msgstr "监听（服务端）"
+
+msgctxt "rust.clipboard_role_connect"
+msgid "Connect (client)"
+msgstr "连接（客户端）"
+
+msgctxt "rust.clipboard_no_peer"
+msgid "No peer address"
+msgstr "未配置对端地址"
+
+msgctxt "rust.clipboard_disabled_hint"
+msgid "Cross-machine clipboard is turned off."
+msgstr "跨机剪贴板已关闭。"
 
 #~ msgctxt "ui.clipboard.mode_field"
 #~ msgid "Transfer timing"

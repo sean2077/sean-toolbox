@@ -36,26 +36,30 @@ component SkillTab inherits Rectangle {
 component SkillChip inherits Rectangle {
     in property <string> text;
     in property <bool> accent: false;
+    in property <bool> keep-full-width: false;
     in property <string> link;
     in property <string> link-hint;
     callback clicked;
     private property <bool> hovered: root.link != "" && touch.has-hover;
     height: 20px;
     max-width: 220px;
-    min-width: 0px;
+    min-width: root.keep-full-width ? label.preferred-width + 14px : 0px;
     preferred-width: label.preferred-width + 14px;
     horizontal-stretch: 0;
     border-radius: 5px;
     border-width: 1px;
     border-color: root.hovered ? Theme.accent : root.accent ? Theme.accent-border : Theme.border;
     background: root.hovered || root.accent ? Theme.accent-soft : Theme.panel;
-    accessible-role: button;
-    accessible-label: root.link != "" ? root.link-hint : root.text;
-    accessible-action-default => { if root.link != "" { root.clicked(); } }
+    accessible-role: AccessibleRole.none;
     touch := TouchArea {
         enabled: root.link != "";
         mouse-cursor: root.link != "" ? pointer : default;
         clicked => { root.clicked(); }
+    }
+    if root.link != "": Rectangle {
+        accessible-role: AccessibleRole.button;
+        accessible-label: root.link-hint;
+        accessible-action-default => { root.clicked(); }
     }
     label := Text {
         x: 7px; width: parent.width - 14px;
@@ -346,7 +350,7 @@ export component SkillsPage inherits Rectangle {
             if SkillsState.activity-visible { SkillsState.activity-visible = false; root.focus-search(); return true; }
             if SkillsState.details-visible { SkillsState.close-details(); root.restore-list-focus(); return true; }
         }
-        if (event.modifiers.control || event.modifiers.meta) && event.text == "f" && (SkillsState.details-visible || SkillsState.activity-visible) {
+        if (event.modifiers.control || event.modifiers.meta) && (event.text == "f" || event.text == "F") && (SkillsState.details-visible || SkillsState.activity-visible) {
             SkillsState.activity-visible = false;
             SkillsState.close-details();
             search.focus();
@@ -540,7 +544,7 @@ export component SkillsPage inherits Rectangle {
                                                             link-hint: item.source-target.starts-with("https://") ? @tr("ui.skills.open_repository" => "Open repository: {0}", item.source-target) : @tr("ui.skills.open_folder" => "Open folder: {0}", item.source-target);
                                                             clicked => { SkillsState.open-source(item.source-target); }
                                                         }
-                                                        if SkillsState.view == 0: SkillChip { text: item.status; accent: item.enabled; }
+                                                        if SkillsState.view == 0: SkillChip { text: item.status; accent: item.enabled; keep-full-width: true; }
                                                         if item.problem: Icon { source: @image-url("icons/warning.svg"); width: 14px; colorize: Theme.warning; Tooltip { Hint { text: @tr("ui.skills.attention_details" => "Needs attention. Open details for the reason and recovery actions."); } } }
                                                         if item.installed && SkillsState.view != 0: Icon { source: @image-url("icons/check.svg"); width: 14px; colorize: Theme.success; }
                                                         if SkillsState.view == 0: Rectangle { horizontal-stretch: 1; }

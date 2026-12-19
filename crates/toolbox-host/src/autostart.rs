@@ -64,9 +64,11 @@ fn platform_set(enabled: bool, executable: &Path) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 fn platform_set(enabled: bool, executable: &Path) -> Result<(), String> {
-    let home = std::env::var_os("HOME").ok_or("HOME is unavailable")?;
-    let path =
-        std::path::PathBuf::from(home).join("Library/LaunchAgents/com.sean2077.toolbox.plist");
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or("HOME is unavailable or not absolute")?;
+    let path = home.join("Library/LaunchAgents/com.sean2077.toolbox.plist");
     if !enabled {
         return remove_if_exists(&path);
     }
@@ -99,8 +101,13 @@ fn platform_set(enabled: bool, executable: &Path) -> Result<(), String> {
     let root = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))
-        .ok_or("HOME is unavailable")?;
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join(".config"))
+        })
+        .ok_or("HOME is unavailable or not absolute")?;
     let path = root.join("autostart/sean-toolbox.desktop");
     let restart_dropin = root.join(RESTART_DROPIN_PATH);
     if !enabled {
@@ -186,14 +193,19 @@ fn remove_restart_dropin(path: &Path) -> Result<(), String> {
 }
 
 /// Best effort: non-systemd Linux desktops keep the XDG autostart entry.
+/// Run asynchronously so `systemctl --user daemon-reload` never blocks the host event loop.
 #[cfg(not(any(windows, target_os = "macos")))]
 fn reload_user_manager() {
-    let _ = std::process::Command::new("systemctl")
-        .args(["--user", "daemon-reload"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    let _ = std::thread::Builder::new()
+        .name("autostart-systemd-reload".into())
+        .spawn(|| {
+            let _ = std::process::Command::new("systemctl")
+                .args(["--user", "daemon-reload"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        });
 }
 
 #[cfg(all(test, not(any(windows, target_os = "macos"))))]

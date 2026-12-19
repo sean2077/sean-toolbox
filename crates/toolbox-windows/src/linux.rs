@@ -1,6 +1,7 @@
 //! X11/EWMH backend. XWayland does not grant authority over native Wayland
 //! windows, so a Wayland session is rejected rather than partially advertised.
 use crate::backend::{Desktop, Window, WindowRect};
+use crate::geometry::{intersect_monitor_work_area, normalize_proc_exe, x11_bounds_fit};
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -22,7 +23,7 @@ x11rb::atom_manager! {
         _NET_WM_WINDOW_TYPE_DIALOG, _NET_WM_STATE,
         _NET_WM_STATE_HIDDEN, _NET_WM_STATE_MAXIMIZED_VERT,
         _NET_WM_STATE_MAXIMIZED_HORZ, WM_CHANGE_STATE, WM_STATE,
-        _NET_WORKAREA, _NET_CURRENT_DESKTOP, _NET_MOVERESIZE_WINDOW,
+        _NET_WORKAREA, _NET_CURRENT_DESKTOP, _NET_WM_DESKTOP, _NET_MOVERESIZE_WINDOW,
         _NET_FRAME_EXTENTS, _NET_WM_STATE_ABOVE, _NET_WM_STATE_FULLSCREEN,
     }
 }
@@ -127,8 +128,10 @@ impl X11Desktop {
         if pid != 0
             && let Ok(executable) = std::fs::read_link(format!("/proc/{pid}/exe"))
         {
-            aliases.push(executable.to_string_lossy().into_owned());
-            if let Some(name) = executable.file_name() {
+            let raw = executable.to_string_lossy();
+            let normalized = normalize_proc_exe(&raw);
+            aliases.push(normalized.to_owned());
+            if let Some(name) = Path::new(normalized).file_name() {
                 aliases.push(name.to_string_lossy().into_owned());
             }
         }
@@ -237,7 +240,8 @@ impl X11Desktop {
     fn wait_for_bounds(&self, id: &str, expected: WindowRect) -> Result<(), String> {
         let window = self.validate(id)?;
         let hints = self.numbers(window, AtomEnum::WM_NORMAL_HINTS.into())?;
-        let increments = hints.first().is_some_and(|flags| flags & (1 << 6) != 0);
+        let flags = hints.first().copied().unwrap_or(0);
+        let increments = flags & (1 << 6) != 0;
         let tolerance = |index| {
             if increments {
                 hints.get(index).copied().unwrap_or(4).clamp(4, 64)
@@ -246,18 +250,48 @@ impl X11Desktop {
             }
         };
         let (width_step, height_step) = (tolerance(9), tolerance(10));
+        let extents = self.numbers(window, self.atoms._NET_FRAME_EXTENTS)?;
+        let horizontal = extents
+            .first()
+            .copied()
+            .unwrap_or(0)
+            .saturating_add(extents.get(1).copied().unwrap_or(0));
+        let vertical = extents
+            .get(2)
+            .copied()
+            .unwrap_or(0)
+            .saturating_add(extents.get(3).copied().unwrap_or(0));
+        // Respect ICCCM PMinSize (flag 1 << 4, indices 5 and 6) plus frame extents.
+        let has_min_size = flags & (1 << 4) != 0;
+        let min_outer_width = if has_min_size {
+            hints
+                .get(5)
+                .copied()
+                .filter(|w| *w > 0 && *w <= i32::MAX as u32)
+                .map_or(0, |w| w.saturating_add(horizontal))
+        } else {
+            0
+        };
+        let min_outer_height = if has_min_size {
+            hints
+                .get(6)
+                .copied()
+                .filter(|h| *h > 0 && *h <= i32::MAX as u32)
+                .map_or(0, |h| h.saturating_add(vertical))
+        } else {
+            0
+        };
         let deadline = Instant::now() + Duration::from_millis(600);
         loop {
             let actual = self.outer_bounds(self.validate(id)?)?;
-            let close_position = (i64::from(actual.x) - i64::from(expected.x)).abs() <= 4
-                && (i64::from(actual.y) - i64::from(expected.y)).abs() <= 4;
-            let fits = |actual: u32, wanted: u32, step: u32| {
-                actual <= wanted.saturating_add(4) && wanted.saturating_sub(actual) <= step
-            };
-            if close_position
-                && fits(actual.width, expected.width, width_step)
-                && fits(actual.height, expected.height, height_step)
-            {
+            if x11_bounds_fit(
+                actual,
+                expected,
+                width_step,
+                height_step,
+                min_outer_width,
+                min_outer_height,
+            ) {
                 return Ok(());
             }
             if Instant::now() >= deadline {
@@ -387,12 +421,51 @@ impl Desktop for X11Desktop {
     }
     fn restore(&mut self, id: &str) -> Result<(), String> {
         let window = self.validate(id)?;
-        self.connection
-            .map_window(window)
-            .map_err(|e| e.to_string())?
-            .check()
-            .map_err(|e| e.to_string())?;
-        self.connection.flush().map_err(|e| e.to_string())?;
+        if !self.inspect(window)?.0.minimized {
+            return Ok(());
+        }
+        // First request ICCCM MapWindow (avoids stealing focus on Openbox and
+        // similar WMs). If the window is on another desktop or managed by an
+        // EWMH WM (Mutter/KWin) where MapWindow on a mapped client is a no-op,
+        // fall back to EWMH _NET_ACTIVE_WINDOW / desktop switch.
+        let current_desktop = self
+            .numbers(self.root, self.atoms._NET_CURRENT_DESKTOP)?
+            .first()
+            .copied();
+        let window_desktop = self
+            .numbers(window, self.atoms._NET_WM_DESKTOP)?
+            .first()
+            .copied();
+        let on_other_desktop = matches!(
+            (current_desktop, window_desktop),
+            (Some(curr), Some(win_desk)) if win_desk != u32::MAX && win_desk != curr
+        );
+        if !on_other_desktop {
+            self.connection
+                .map_window(window)
+                .map_err(|e| e.to_string())?
+                .check()
+                .map_err(|e| e.to_string())?;
+            self.connection.flush().map_err(|e| e.to_string())?;
+            let map_deadline = Instant::now() + Duration::from_millis(150);
+            loop {
+                let window = self.validate(id)?;
+                if !self.inspect(window)?.0.minimized {
+                    return Ok(());
+                }
+                if Instant::now() >= map_deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        }
+        let window = self.validate(id)?;
+        let active = self.active()?;
+        self.send(
+            window,
+            self.atoms._NET_ACTIVE_WINDOW,
+            [2, x11rb::CURRENT_TIME, active, 0, 0],
+        )?;
         self.wait_for(id, "restore", |w| !w.minimized)
     }
     fn maximize(&mut self, id: &str) -> Result<(), String> {
@@ -423,6 +496,7 @@ impl Desktop for X11Desktop {
         )?;
         let deadline = Instant::now() + Duration::from_millis(500);
         loop {
+            self.validate(id)?;
             let active = self.active()?;
             if active == window {
                 return Ok(true);
@@ -499,11 +573,22 @@ impl Desktop for X11Desktop {
                 if active == 0 {
                     None
                 } else {
-                    let bounds = self.outer_bounds(active)?;
-                    Some((
-                        i64::from(bounds.x) + i64::from(bounds.width / 2),
-                        i64::from(bounds.y) + i64::from(bounds.height / 2),
-                    ))
+                    match self.outer_bounds(active) {
+                        Ok(bounds) => Some((
+                            i64::from(bounds.x) + i64::from(bounds.width / 2),
+                            i64::from(bounds.y) + i64::from(bounds.height / 2),
+                        )),
+                        Err(error) => {
+                            let gone = matches!(
+                                self.connection
+                                    .get_window_attributes(active)
+                                    .map_err(|e| e.to_string())?
+                                    .reply(),
+                                Err(ReplyError::X11Error(e)) if e.error_kind == ErrorKind::Window
+                            );
+                            if gone { None } else { return Err(error) }
+                        }
+                    }
                 }
             }
         };
@@ -533,32 +618,16 @@ impl Desktop for X11Desktop {
             .copied()
             .unwrap_or(0) as usize;
         let work_areas = self.numbers(self.root, self.atoms._NET_WORKAREA)?;
-        let Some(values) = desktop
+        let ewmh_work_area = desktop
             .checked_mul(4)
             .and_then(|offset| work_areas.get(offset..offset + 4))
-        else {
-            return Err(
-                "窗口管理器未提供工作区尺寸 / The window manager did not publish a work area"
-                    .into(),
-            );
-        };
-        let left = i64::from(monitor.x).max(i64::from(values[0] as i32));
-        let top = i64::from(monitor.y).max(i64::from(values[1] as i32));
-        let right = (i64::from(monitor.x) + i64::from(monitor.width))
-            .min(i64::from(values[0] as i32) + i64::from(values[2]));
-        let bottom = (i64::from(monitor.y) + i64::from(monitor.height))
-            .min(i64::from(values[1] as i32) + i64::from(values[3]));
-        if right <= left || bottom <= top {
-            return Err(
-                "The selected monitor has no usable work area / 所选显示器没有可用工作区".into(),
-            );
-        }
-        Ok(WindowRect {
-            x: left as i32,
-            y: top as i32,
-            width: (right - left) as u32,
-            height: (bottom - top) as u32,
-        })
+            .map(|values| WindowRect {
+                x: values[0] as i32,
+                y: values[1] as i32,
+                width: values[2],
+                height: values[3],
+            });
+        Ok(intersect_monitor_work_area(monitor, ewmh_work_area))
     }
     fn place_quake(
         &mut self,
@@ -583,7 +652,24 @@ impl Desktop for X11Desktop {
                 0,
             ],
         )?;
-        self.wait_for(id, "unmaximize for Quake docking", |w| !w.maximized)?;
+        // Wait until *neither* axis remains maximized so half-maximized / tiled
+        // windows do not race ahead of the WM's unmaximize transition.
+        let unmax_deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            let current_states = self.numbers(self.validate(id)?, self.atoms._NET_WM_STATE)?;
+            if !current_states.contains(&self.atoms._NET_WM_STATE_MAXIMIZED_HORZ)
+                && !current_states.contains(&self.atoms._NET_WM_STATE_MAXIMIZED_VERT)
+            {
+                break;
+            }
+            if Instant::now() >= unmax_deadline {
+                return Err(
+                    "The X11 window manager did not acknowledge unmaximize for Quake docking / 窗口管理器未响应"
+                        .into(),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
         let extents = self.numbers(window, self.atoms._NET_FRAME_EXTENTS)?;
         let horizontal = extents
             .first()

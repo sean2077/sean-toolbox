@@ -404,6 +404,54 @@ msgstr[0] "{apple} / {second}: {count}"
     compile_and_run(before.path(), &source);
 }
 
+#[test]
+fn count_free_rust_plurals_allow_translations_with_or_without_count() {
+    let extra_rust = r#"
+msgctxt "rust.files_worded"
+msgid "One file"
+msgid_plural "Multiple files"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "rust.files_with_count_in_zh"
+msgid "One item"
+msgid_plural "Several items"
+msgstr[0] ""
+msgstr[1] ""
+"#;
+    let extra_chinese = r#"
+msgctxt "rust.files_worded"
+msgid "One file"
+msgid_plural "Multiple files"
+msgstr[0] "文件"
+
+msgctxt "rust.files_with_count_in_zh"
+msgid "One item"
+msgid_plural "Several items"
+msgstr[0] "{count} 项"
+"#;
+    let directory = fixture(
+        &format!("{RUST}\n{extra_rust}"),
+        UI,
+        &format!("{CHINESE}\n{extra_chinese}"),
+    );
+    let generated = generate::rust(&catalog::load(directory.path()).unwrap().rust);
+    let source = format!(
+        r#"
+        #[derive(Clone, Copy)] pub enum Locale {{ En, ZhCn }}
+        {generated}
+        fn main() {{
+            assert_eq!(messages::files_worded(1).render(Locale::En), "One file");
+            assert_eq!(messages::files_worded(3).render(Locale::En), "Multiple files");
+            assert_eq!(messages::files_worded(3).render(Locale::ZhCn), "文件");
+            assert_eq!(messages::files_with_count_in_zh(1).render(Locale::En), "One item");
+            assert_eq!(messages::files_with_count_in_zh(3).render(Locale::ZhCn), "3 项");
+        }}
+    "#
+    );
+    compile_and_run(directory.path(), &source);
+}
+
 fn compile_and_run(directory: &Path, source: &str) {
     let source_path = directory.join("generated.rs");
     std::fs::write(&source_path, source).unwrap();

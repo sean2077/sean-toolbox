@@ -150,8 +150,12 @@ def main() -> int:
     parser.add_argument("command", choices=("check", "update"))
     args = parser.parse_args()
     try:
-        # Keep staged files on the same filesystem for atomic individual writes.
-        with tempfile.TemporaryDirectory(prefix=".translations-", dir=LOCALES) as directory:
+        # `update` stages inside `locales/` so file replacement stays atomic on
+        # the same filesystem; `check` never mutates the repository and uses the
+        # system temp directory so an interrupted check cannot leave untracked
+        # files inside `locales/`.
+        temp_dir = LOCALES if args.command == "update" else None
+        with tempfile.TemporaryDirectory(prefix=".translations-", dir=temp_dir) as directory:
             temporary = Path(directory)
             extracted = temporary / "ui.pot"
             extract(extracted)

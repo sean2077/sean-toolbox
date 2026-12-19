@@ -227,7 +227,7 @@ pub fn sources(path: &Path, prefix: &str) -> Result<BTreeMap<String, Source>, St
     Ok(result)
 }
 
-fn parameters(source: &Source, rust: bool) -> Result<Vec<String>, String> {
+fn template_parameters(source: &Source, rust: bool) -> Result<Vec<String>, String> {
     let syntax = if rust {
         Syntax::Rust
     } else {
@@ -265,6 +265,11 @@ fn parameters(source: &Source, rust: bool) -> Result<Vec<String>, String> {
             }
         }
     }
+    Ok(names)
+}
+
+fn parameters(source: &Source, rust: bool) -> Result<Vec<String>, String> {
+    let mut names = template_parameters(source, rust)?;
     if rust {
         // Editing English word order must not silently reorder positional Rust
         // arguments that all implement Display and would still type-check.
@@ -315,11 +320,20 @@ fn translated(entry: &POEntry, source: &Source) -> Result<String, String> {
         }
     };
     let translated = template(text, syntax).map_err(|error| format!("{key}: {error}"))?;
-    let expected = parameters(source, rust)?
+    let expected = template_parameters(source, rust)?
         .into_iter()
         .collect::<BTreeSet<_>>();
     let actual = translated.parameters.into_iter().collect::<BTreeSet<_>>();
-    if actual != expected {
+    // A Rust plural always carries `count: usize` even when neither English
+    // form formats `{count}`; allow the translation to either omit or include
+    // `{count}` in that case, while requiring it whenever English uses it.
+    let count_optional = rust && source.plural.is_some() && !expected.contains("count");
+    let valid = if count_optional {
+        actual.is_superset(&expected) && actual.difference(&expected).all(|name| name == "count")
+    } else {
+        actual == expected
+    };
+    if !valid {
         return Err(format!(
             "{key}: placeholder mismatch: expected {expected:?}, got {actual:?}"
         ));

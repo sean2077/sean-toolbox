@@ -62,16 +62,44 @@ pub fn relative(value: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_non_link_reparse_kind(kind: std::io::ErrorKind, raw_os_error: Option<i32>) -> bool {
+    // Win32 ERROR_NOT_A_REPARSE_POINT (4390) and ERROR_INVALID_REPARSE_DATA (4392)
+    // are returned when probing non-symlink/non-junction reparse points such as
+    // OneDrive Files On-Demand (IO_REPARSE_TAG_CLOUD_*).
+    matches!(
+        kind,
+        std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported
+    ) || matches!(raw_os_error, Some(4390 | 4392))
+}
+
+#[cfg(windows)]
+fn probe_windows_link_target(
+    path: &Path,
+    metadata: &fs::Metadata,
+) -> Result<Option<PathBuf>, String> {
+    use std::os::windows::fs::MetadataExt;
+    if metadata.file_type().is_symlink() {
+        return fs::read_link(path)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display()));
+    }
+    if metadata.file_attributes() & 0x400 == 0 {
+        return Ok(None);
+    }
+    match fs::read_link(path) {
+        Ok(target) => Ok(Some(target)),
+        Err(error) if is_non_link_reparse_kind(error.kind(), error.raw_os_error()) => Ok(None),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
 pub fn metadata(path: &Path) -> Result<fs::Metadata, String> {
     let metadata = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut link = metadata.file_type().is_symlink();
     #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        link |= metadata.file_attributes() & 0x400 != 0;
-    }
+    let link = probe_windows_link_target(path, &metadata)?.is_some();
     #[cfg(not(windows))]
-    let _ = &mut link;
+    let link = metadata.file_type().is_symlink();
     if link {
         return Err(format!(
             "Symlinks and reparse points are not managed: {}",
@@ -132,33 +160,62 @@ pub fn exists(path: &Path) -> Result<bool, String> {
     }
 }
 
-/// Return the raw link target when `path` is a symlink or reparse point.
+/// Return the raw link target when `path` is a symlink or redirecting junction.
+/// Non-redirecting Windows reparse points (such as OneDrive cloud placeholders)
+/// return `Ok(None)`.
 pub fn link_target(path: &Path) -> Result<Option<PathBuf>, String> {
     let metadata = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut link = metadata.file_type().is_symlink();
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
-        link |= metadata.file_attributes() & 0x400 != 0;
+        probe_windows_link_target(path, &metadata)
     }
     #[cfg(not(windows))]
-    let _ = &mut link;
-    if link {
-        fs::read_link(path)
-            .map(Some)
-            .map_err(|e| format!("{}: {e}", path.display()))
-    } else {
-        Ok(None)
+    {
+        if metadata.file_type().is_symlink() {
+            fs::read_link(path)
+                .map(Some)
+                .map_err(|e| format!("{}: {e}", path.display()))
+        } else {
+            Ok(None)
+        }
     }
+}
+
+/// Strip the Win32 verbatim prefix (`\\?\` / `\\?\UNC\`) for standard-length
+/// paths so NTFS symlinks and persisted paths stay compatible with external
+/// Windows tools (Node.js, Python, Git Bash, PowerShell).
+pub fn strip_windows_verbatim(text: &str) -> String {
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        let normal = format!(r"\\{rest}");
+        if normal.len() < 248 {
+            return normal;
+        }
+    } else if let Some(rest) = text.strip_prefix(r"\\?\")
+        && rest.len() < 248
+    {
+        return rest.to_owned();
+    }
+    text.to_owned()
+}
+
+pub fn link_target_path(target: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(text) = target.to_str() {
+            return PathBuf::from(strip_windows_verbatim(text));
+        }
+    }
+    target.to_path_buf()
 }
 
 /// Create a directory symlink. Windows requires Developer Mode or the
 /// SeCreateSymbolicLinkPrivilege.
 pub fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
+    let target = link_target_path(target);
     #[cfg(unix)]
-    let result = std::os::unix::fs::symlink(target, link);
+    let result = std::os::unix::fs::symlink(&target, link);
     #[cfg(windows)]
-    let result = std::os::windows::fs::symlink_dir(target, link);
+    let result = std::os::windows::fs::symlink_dir(&target, link);
     result.map_err(|error| {
         format!(
             "Cannot create link {} -> {}: {error} (on Windows, enable Developer Mode or grant symlink permission)",
@@ -168,12 +225,77 @@ pub fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
     })
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn windows_is_dir_attr(file_attributes: u32) -> bool {
+    // Win32 FILE_ATTRIBUTE_DIRECTORY (0x10) is set on directory symlinks and
+    // NTFS junctions, whereas Rust's `FileType::is_dir()` is false on symlinks.
+    file_attributes & 0x10 != 0
+}
+
 pub fn remove_link(path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     let result = fs::remove_file(path);
     #[cfg(windows)]
-    let result = fs::remove_dir(path);
+    let result = {
+        use std::os::windows::fs::MetadataExt;
+        if fs::symlink_metadata(path).is_ok_and(|meta| windows_is_dir_attr(meta.file_attributes()))
+        {
+            fs::remove_dir(path)
+        } else {
+            fs::remove_file(path)
+        }
+    };
     result.map_err(|e| format!("Cannot remove link {}: {e}", path.display()))
+}
+
+/// Remove a managed directory tree, clearing read-only attributes without
+/// following symlinks so read-only files imported on Windows do not block
+/// cleanup or transaction recovery.
+pub fn remove_dir_all_writable(path: &Path) -> std::io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            make_tree_writable(path);
+            fs::remove_dir_all(path)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn make_tree_writable(root: &Path) {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            // Never descend through NTFS directory junctions or unreadable
+            // reparse points outside the managed directory tree.
+            if meta.file_attributes() & 0x400 != 0
+                && !matches!(probe_windows_link_target(&path, &meta), Ok(None))
+            {
+                continue;
+            }
+        }
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(&path, perms);
+        }
+        if meta.is_dir()
+            && let Ok(entries) = fs::read_dir(&path)
+        {
+            for entry in entries.flatten() {
+                stack.push(entry.path());
+            }
+        }
+    }
 }
 
 /// True when `path` is a link that resolves to `target`.
@@ -296,22 +418,40 @@ fn hash_tree(
     Ok(())
 }
 
-pub fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
-    copy_inner(source, target, &mut Budget::default(), 0)?;
-    // Validate portable paths, collisions and all copied bytes before deployment.
-    fingerprint(target)?;
-    Ok(())
+/// Copy a skill tree into `target` and return its SHA-256 tree fingerprint in a
+/// single pass, validating portable paths, case-insensitive collisions, size
+/// limits, and normalized permissions.
+pub fn copy_tree(source: &Path, target: &Path) -> Result<String, String> {
+    if !metadata(source)?.is_dir() {
+        return Err("Skill source is not a directory".into());
+    }
+    let mut hash = Sha256::new();
+    // Match `hash_tree`'s root encoding: relative = "", kind = dir (0).
+    hash.update(0u64.to_le_bytes());
+    hash.update([0]);
+    copy_inner(
+        source,
+        target,
+        Path::new(""),
+        &mut hash,
+        &mut Budget::default(),
+        0,
+    )?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 fn copy_inner(
     source: &Path,
     target: &Path,
+    relative: &Path,
+    hash: &mut Sha256,
     budget: &mut Budget,
     depth: usize,
 ) -> Result<(), String> {
     if !metadata(source)?.is_dir() {
         return Err("Skill source is not a directory".into());
     }
+    let mut names = HashSet::new();
     for entry in sorted_entries(source)? {
         let file_name = entry.file_name();
         let text = file_name.to_str().ok_or("Non-Unicode skill file name")?;
@@ -320,30 +460,82 @@ fn copy_inner(
         if text.eq_ignore_ascii_case(".git") {
             continue;
         }
+        if !names.insert(text.to_lowercase()) {
+            return Err("Skill contains file names that collide on Windows".into());
+        }
+        let child_relative = relative.join(text);
+        let rel_text = child_relative
+            .to_str()
+            .ok_or("Non-Unicode skill path")?
+            .replace('\\', "/");
+        if rel_text.len() > MAX_PATH {
+            return Err("Skill path is too long".into());
+        }
         let path = entry.path();
         let meta = metadata(&path)?;
         budget.add(if meta.is_file() { meta.len() } else { 0 }, depth + 1)?;
+        hash.update((rel_text.len() as u64).to_le_bytes());
+        hash.update(rel_text.as_bytes());
         let destination = target.join(&file_name);
         if meta.is_dir() {
+            hash.update([0]);
             fs::create_dir(&destination).map_err(|e| e.to_string())?;
-            copy_inner(&path, &destination, budget, depth + 1)?;
+            copy_inner(
+                &path,
+                &destination,
+                &child_relative,
+                hash,
+                budget,
+                depth + 1,
+            )?;
         } else {
+            hash.update([1]);
+            hash.update(meta.len().to_le_bytes());
+            #[cfg(unix)]
+            let executable = {
+                use std::os::unix::fs::PermissionsExt;
+                let executable = meta.permissions().mode() & 0o111 != 0;
+                hash.update([u8::from(executable)]);
+                executable
+            };
             let mut input = fs::File::open(&path).map_err(|e| e.to_string())?;
             let mut output = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&destination)
                 .map_err(|e| e.to_string())?;
-            let length = std::io::copy(&mut (&mut input).take(MAX_FILE_BYTES + 1), &mut output)
-                .map_err(|e| e.to_string())?;
-            if length != meta.len() || length > MAX_FILE_BYTES {
+            let mut buffer = [0u8; 16 * 1024];
+            let mut length = 0u64;
+            loop {
+                let read = input.read(&mut buffer).map_err(|e| e.to_string())?;
+                if read == 0 {
+                    break;
+                }
+                length += read as u64;
+                if length > MAX_FILE_BYTES {
+                    return Err("Skill changed while being copied; try again".into());
+                }
+                output
+                    .write_all(&buffer[..read])
+                    .map_err(|e| e.to_string())?;
+                hash.update(&buffer[..read]);
+            }
+            if length != meta.len() {
                 return Err("Skill changed while being copied; try again".into());
             }
-            output
-                .flush()
-                .and_then(|()| output.sync_all())
+            output.flush().map_err(|e| e.to_string())?;
+            // Normalize permissions: on Unix preserve only the executable bit
+            // (never setuid/setgid/world-writable/000); on Windows keep files
+            // writable so read-only source files never break later cleanup.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(
+                    &destination,
+                    fs::Permissions::from_mode(if executable { 0o755 } else { 0o644 }),
+                )
                 .map_err(|e| e.to_string())?;
-            fs::set_permissions(&destination, meta.permissions()).map_err(|e| e.to_string())?;
+            }
         }
     }
     Ok(())
@@ -366,7 +558,7 @@ pub fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
 }
 
 /// Reads at most `max` bytes from the start of a regular file.
-fn read_prefix(path: &Path, max: u64) -> Result<(Vec<u8>, bool), String> {
+pub fn read_prefix(path: &Path, max: u64) -> Result<(Vec<u8>, bool), String> {
     if !metadata(path)?.is_file() {
         return Err(format!("Not a regular file: {}", path.display()));
     }

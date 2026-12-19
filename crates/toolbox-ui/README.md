@@ -14,7 +14,8 @@ The UI has two windows:
   The global shortcut, the tray's recent-projects menu item and
   `sean-toolbox show projects` open this panel.
 - `AppWindow`: the management window, with projects, application profiles,
-  skills, settings and diagnostics pages. The preferred size is 1120×780, with
+  skills, cross-machine clipboard, settings and diagnostics pages. The preferred
+  size is 1120×780, with
   an 800×580 minimum and compact icon navigation below 980 pixels wide.
   Opening the application icon, left-clicking the tray icon, `sean-toolbox`
   without arguments and bare `sean-toolbox show` open its window-switcher page
@@ -54,8 +55,8 @@ requests. Results return through `slint::invoke_from_event_loop`.
   the recorder polls. Native registrations stay intact; closing, focus loss or
   cancellation ends capture, and a missing UI expires without a resident timer.
 - Settings are grouped by component (general, recent projects, window
-  switcher, skills, configuration file); a search spans every category and a
-  failed save opens the category of the invalid field.
+  switcher, skills, cross-machine clipboard, configuration file); a search spans
+  every category and a failed save opens the category of the invalid field.
 - Settings previews apply language and theme immediately. Discarding settings
   restores their saved values and preserves any application draft.
 - Static text uses Slint's bundled gettext translations. Rust-generated status
@@ -144,10 +145,10 @@ vertical layout caps the whole content column, so the window can no longer fill
 the screen when maximized. Let text elide inside stretching layouts, and centre
 fixed-size items inside a nested layout instead.
 
-The UI binary accepts `--page projects|windows|settings|diagnostics|skills` and
+The UI binary accepts `--page projects|windows|settings|diagnostics|skills|clipboard` and
 `--endpoint <identifier>`. The endpoint identifies a current-user IPC channel.
-Ctrl/Cmd+5 opens Skills; Ctrl/Cmd+F searches the current Skills view. Existing
-page shortcuts retain their assignments.
+Ctrl/Cmd+5 opens Skills, Ctrl/Cmd+6 opens Cross-machine clipboard, and Ctrl/Cmd+F
+searches the current view. Existing page shortcuts retain their assignments.
 
 Unit tests cover drafts, themes, imports, launch arguments, request ordering and
 process lifetime. Linux integration checks are available in

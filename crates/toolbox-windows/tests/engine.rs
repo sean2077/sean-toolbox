@@ -923,3 +923,118 @@ fn failed_hide_keeps_the_visible_session_armed_and_failed_cleanup_is_retryable()
     e.reset().unwrap();
     assert!(!e.backend_mut().windows[0].hidden);
 }
+
+#[test]
+fn cancelled_launch_wait_exits_promptly_without_blocking() {
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let mut e = Engine::with_options(
+        Fake::default(),
+        EngineOptions {
+            launch_timeout: Duration::from_secs(10),
+            poll_interval: Duration::from_millis(50),
+            launch_cooldown: Duration::from_secs(20),
+        },
+    )
+    .with_cancel(cancel);
+    let started = std::time::Instant::now();
+    let error = e.toggle(&profile()).unwrap_err();
+    assert!(error.contains("cancelled"));
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "cancellation must exit immediately instead of waiting for launch_timeout"
+    );
+}
+
+#[test]
+fn blur_auto_hide_cleans_up_closed_window_via_direct_window_state() {
+    // Even if unrelated windows() queries would fail with an unreadable
+    // process error, a backend overriding window_state can still detect that
+    // the tracked Quake window closed and disarm the session cleanly.
+    struct DirectStateBackend {
+        inner: Fake,
+    }
+    impl Desktop for DirectStateBackend {
+        fn check_available(&mut self) -> Result<(), String> {
+            self.inner.check_available()
+        }
+        fn windows(&mut self, matcher: &str) -> Result<Vec<Window>, String> {
+            self.inner.windows(matcher)
+        }
+        fn window_state(&mut self, id: &str, _matcher: &str) -> Result<Option<Window>, String> {
+            Ok(self.inner.windows.iter().find(|w| w.id == id).cloned())
+        }
+        fn foreground(&mut self) -> Result<Option<String>, String> {
+            self.inner.foreground()
+        }
+        fn minimize(&mut self, id: &str) -> Result<(), String> {
+            self.inner.minimize(id)
+        }
+        fn restore(&mut self, id: &str) -> Result<(), String> {
+            self.inner.restore(id)
+        }
+        fn maximize(&mut self, id: &str) -> Result<(), String> {
+            self.inner.maximize(id)
+        }
+        fn activate(&mut self, id: &str) -> Result<bool, String> {
+            self.inner.activate(id)
+        }
+        fn check_quake(&mut self, config: &QuakeConfig) -> Result<(), String> {
+            self.inner.check_quake(config)
+        }
+        fn quake_work_area(&mut self, monitor: QuakeMonitor) -> Result<WindowRect, String> {
+            self.inner.quake_work_area(monitor)
+        }
+        fn place_quake(
+            &mut self,
+            id: &str,
+            bounds: WindowRect,
+            always_on_top: bool,
+        ) -> Result<(), String> {
+            self.inner.place_quake(id, bounds, always_on_top)
+        }
+        fn release_quake(&mut self, id: &str) -> Result<(), String> {
+            self.inner.release_quake(id)
+        }
+        fn clear_quake(&mut self) -> Result<(), String> {
+            self.inner.clear_quake()
+        }
+        fn hide_quake(&mut self, id: &str) -> Result<(), String> {
+            self.inner.hide_quake(id)
+        }
+        fn is_foreground_family(&mut self, id: &str) -> Result<bool, String> {
+            self.inner.is_foreground_family(id)
+        }
+    }
+
+    let mut e = Engine::with_options(
+        DirectStateBackend {
+            inner: Fake {
+                windows: vec![window("a")],
+                native_hide: true,
+                ..Default::default()
+            },
+        },
+        EngineOptions {
+            launch_timeout: Duration::ZERO,
+            poll_interval: Duration::ZERO,
+            launch_cooldown: Duration::from_secs(20),
+        },
+    );
+    let mut p = quake_profile();
+    p.quake.hide_on_focus_loss = true;
+    e.toggle(&p).unwrap();
+    // Simulate closing the Quake window while an unrelated unreadable process
+    // is present on the desktop.
+    e.backend_mut().inner.windows.clear();
+    e.backend_mut().inner.unreadable = true;
+    e.backend_mut().inner.focus = Some("other".into());
+    e.foreground_changed().unwrap();
+    assert_eq!(
+        e.backend_mut().inner.events.last().map(String::as_str),
+        Some("release:a")
+    );
+    // Session is disarmed: subsequent foreground changes perform no work.
+    let count = e.backend_mut().inner.events.len();
+    e.foreground_changed().unwrap();
+    assert_eq!(e.backend_mut().inner.events.len(), count);
+}

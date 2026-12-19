@@ -93,6 +93,18 @@ impl SkillsWorker {
                             cached.last_error = None;
                             drop(cached);
                             shared.1.notify_all();
+                        } else {
+                            // Reserve the worker while retrying store open so a concurrent
+                            // submit() cannot enqueue work whose busy flag gets clobbered.
+                            let mut cached = shared.0.lock().unwrap_or_else(|e| e.into_inner());
+                            if cached.busy {
+                                continue;
+                            }
+                            cached.busy = true;
+                            cached.message = "正在读取 Skills / Loading skills".into();
+                            cached.last_error = None;
+                            drop(cached);
+                            shared.1.notify_all();
                         }
                         None
                     }
@@ -565,6 +577,37 @@ mod tests {
             !snapshot.busy && snapshot.last_error.is_none()
         });
         assert!(recovered.last_error.is_none());
+        worker.stop();
+    }
+
+    #[test]
+    fn concurrent_submit_during_store_reopen_retries_never_fails_with_channel_full() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        let root = dir.path().join("skills");
+        std::fs::write(&root, "not a directory").unwrap();
+        let mut worker = SkillsWorker::with_paths_retry(
+            Ok((root.clone(), home.clone())),
+            Duration::from_millis(5),
+        );
+        let _ = wait_for(&worker, |snapshot| {
+            !snapshot.busy && snapshot.last_error.is_some()
+        });
+        for _ in 0..20 {
+            match worker.submit(SkillsCommand::ScanLocal) {
+                Ok(_) => {
+                    let _ = wait_idle(&worker);
+                }
+                Err(error) => {
+                    assert!(
+                        error.contains("already in progress"),
+                        "unexpected submit error during reopen retry: {error}"
+                    );
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
         worker.stop();
     }
 

@@ -569,7 +569,7 @@ fn clear_stale_staging(root: &Path) -> Result<Vec<String>, String> {
         if !files::metadata(&path).is_ok_and(|meta| meta.is_dir()) {
             continue;
         }
-        if let Err(error) = fs::remove_dir_all(&path) {
+        if let Err(error) = files::remove_dir_all_writable(&path) {
             warnings.push(files::limited(
                 &format!(
                     "Cannot remove stale staging directory {}: {error}",
@@ -772,12 +772,7 @@ impl SkillsService {
             .get(repository)
             .ok_or("Refresh Discover to load this repository snapshot")?;
         let relative = files::relative(path)?;
-        let prefix = format!("{path}/");
-        if checkout
-            .blocked
-            .iter()
-            .any(|blocked| path.is_empty() || blocked == path || blocked.starts_with(&prefix))
-        {
+        if is_blocked_path(&checkout.blocked, path) {
             return Err("This skill contains unsupported links, paths, or oversized files; no copy was installed".into());
         }
         let source = checkout.tree.join(relative);
@@ -871,7 +866,11 @@ impl SkillsService {
             updated_at: now,
             last_error: None,
             linked: link,
-            target: link.then(|| source.to_string_lossy().into_owned()),
+            target: link.then(|| {
+                files::link_target_path(&source)
+                    .to_string_lossy()
+                    .into_owned()
+            }),
         };
         if link {
             self.install_link(&source, skill)?;
@@ -918,7 +917,11 @@ impl SkillsService {
         let result = (|| {
             for app in &skill.apps {
                 let destination = self.target(*app, &skill.directory, true)?;
-                if destination.starts_with(source) {
+                if path_contains_or_equals(
+                    source,
+                    &destination,
+                    cfg!(any(windows, target_os = "macos")),
+                ) {
                     return Err("The app link cannot be created inside its own source".into());
                 }
                 match fs::symlink_metadata(&destination) {
@@ -962,9 +965,46 @@ impl SkillsService {
             .prefix("skill-")
             .tempdir_in(self.root.join("temporary"))
             .map_err(|e| e.to_string())?;
-        files::copy_tree(source, stage.path())?;
-        let fingerprint = files::fingerprint(stage.path())?;
+        let fingerprint = files::copy_tree(source, stage.path())?;
         Ok((stage, fingerprint))
+    }
+
+    fn rollback_master_only(
+        &mut self,
+        id: &str,
+        master: &Path,
+        fingerprint: &str,
+    ) -> Result<(), String> {
+        let index = self.installed_index(id)?;
+        let mut next = self.state.clone();
+        next.installed.remove(index);
+        next.generation = self
+            .state
+            .generation
+            .checked_add(1)
+            .ok_or("Skills generation overflow")?;
+        validate_state(&next)?;
+        let bytes = state_bytes(&next)?;
+        let warning = transaction::execute(
+            &self.root,
+            &self.allowed_parents(),
+            next.generation,
+            &bytes,
+            vec![Change {
+                destination: master.to_path_buf(),
+                source: None,
+                expected: Some(fingerprint.to_owned()),
+                replacement: None,
+            }],
+        )?;
+        self.state = next;
+        if let Some(warning) = warning {
+            self.state
+                .warnings
+                .insert(0, files::limited(&warning, 1000));
+            self.state.warnings.truncate(16);
+        }
+        Ok(())
     }
 
     fn install_source(&mut self, source: &Path, mut skill: InstalledSkill) -> Result<(), String> {
@@ -1009,8 +1049,9 @@ impl SkillsService {
             }
             return self.commit(next, changes);
         }
-        // Symlink mode: refuse conflicts before creating the master, then
-        // install it transactionally and link each app directory to it.
+        // Symlink mode: refuse conflicts before creating the master, commit the
+        // master with `apps: []` so state never claims ownership of unlinked app
+        // directories, create each link, then persist the enabled app list.
         let mut targets = Vec::new();
         for app in &skill.apps {
             let target = self.target(*app, &skill.directory, true)?;
@@ -1025,28 +1066,46 @@ impl SkillsService {
             }
             targets.push(target);
         }
+        let mut master_only = self.state.clone();
+        let mut skill_master = skill.clone();
+        skill_master.apps.clear();
+        master_only.installed.push(ManagedSkill {
+            skill: skill_master,
+            fingerprint: fingerprint.clone(),
+        });
         self.commit(
-            next,
+            master_only,
             vec![Change {
                 destination: master.clone(),
                 source: Some(stage.path().to_owned()),
                 expected: None,
-                replacement: Some(fingerprint),
+                replacement: Some(fingerprint.clone()),
             }],
         )?;
         let mut created: Vec<PathBuf> = Vec::new();
-        for target in targets {
-            if let Err(error) = files::link_dir(&master, &target) {
-                for created in &created {
-                    let _ = files::remove_link(created);
-                }
-                let cleanup = self.uninstall(&skill.id);
-                return Err(match cleanup {
-                    Ok(_) => error,
-                    Err(cleanup) => format!("{error}; cleanup needs attention: {cleanup}"),
-                });
+        let link_result = (|| -> Result<(), String> {
+            for target in targets {
+                self.check_cancel()?;
+                files::link_dir(&master, &target)?;
+                created.push(target);
             }
-            created.push(target);
+            if !skill.apps.is_empty() {
+                let mut with_apps = self.state.clone();
+                let index = self.installed_index(&skill.id)?;
+                with_apps.installed[index].skill.apps = skill.apps;
+                self.save(with_apps)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = link_result {
+            for target in &created {
+                let _ = files::remove_link(target);
+            }
+            let cleanup = self.rollback_master_only(&skill.id, &master, &fingerprint);
+            return Err(match cleanup {
+                Ok(()) => error,
+                Err(cleanup) => format!("{error}; cleanup needs attention: {cleanup}"),
+            });
         }
         Ok(())
     }
@@ -1320,7 +1379,17 @@ impl SkillsService {
             return Ok("Skill is already disabled for this app".into());
         }
         let destination = self.target(app, &entry.skill.directory, enabled)?;
+        if enabled
+            && path_contains_or_equals(
+                &source,
+                &destination,
+                cfg!(any(windows, target_os = "macos")),
+            )
+        {
+            return Err("The app link cannot be created inside its own source".into());
+        }
         let mut created = false;
+        let mut removed = false;
         if enabled {
             match fs::symlink_metadata(&destination) {
                 Ok(_) => {
@@ -1355,6 +1424,7 @@ impl SkillsService {
                         ));
                     }
                     files::remove_link(&destination)?;
+                    removed = true;
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(format!("{}: {error}", destination.display())),
@@ -1373,7 +1443,7 @@ impl SkillsService {
         if let Err(error) = self.save(next) {
             if enabled && created {
                 let _ = files::remove_link(&destination);
-            } else if !enabled && source_exists {
+            } else if !enabled && removed {
                 let _ = files::link_dir(&source, &destination);
             }
             return Err(error);
@@ -1399,7 +1469,8 @@ impl SkillsService {
             expected: Some(entry.fingerprint.clone()),
             replacement: None,
         }];
-        let mut removed_links = Vec::new();
+        // Validate every app deployment before removing any symlink.
+        let mut links_to_remove = Vec::new();
         for app in &entry.skill.apps {
             let target = self.target(*app, &entry.skill.directory, false)?;
             match self.deployment(&target)? {
@@ -1411,8 +1482,7 @@ impl SkillsService {
                             target.display()
                         ));
                     }
-                    files::remove_link(&target)?;
-                    removed_links.push(target);
+                    links_to_remove.push(target);
                 }
                 Deployment::Directory => changes.push(Change {
                     destination: target,
@@ -1421,6 +1491,16 @@ impl SkillsService {
                     replacement: None,
                 }),
             }
+        }
+        let mut removed_links: Vec<PathBuf> = Vec::new();
+        for target in links_to_remove {
+            if let Err(error) = files::remove_link(&target) {
+                for removed in removed_links {
+                    let _ = files::link_dir(&master, &removed);
+                }
+                return Err(error);
+            }
+            removed_links.push(target);
         }
         let mut next = self.state.clone();
         next.installed.remove(index);
@@ -1442,7 +1522,9 @@ impl SkillsService {
         if source_exists {
             self.verify_owned(&entry)?;
         }
-        let mut removed = Vec::new();
+        // Validate every enabled app link before mutating any destination so a
+        // later replaced link never leaves earlier links partially deleted.
+        let mut to_remove = Vec::new();
         for app in &entry.skill.apps {
             let destination = self.target(*app, &entry.skill.directory, false)?;
             match fs::symlink_metadata(&destination) {
@@ -1459,12 +1541,21 @@ impl SkillsService {
                             destination.display()
                         ));
                     }
-                    files::remove_link(&destination)?;
-                    removed.push(destination);
+                    to_remove.push(destination);
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(format!("{}: {error}", destination.display())),
             }
+        }
+        let mut removed: Vec<PathBuf> = Vec::new();
+        for destination in to_remove {
+            if let Err(error) = files::remove_link(&destination) {
+                for restored in removed {
+                    let _ = files::link_dir(&source, &restored);
+                }
+                return Err(error);
+            }
+            removed.push(destination);
         }
         let mut next = self.state.clone();
         next.installed.remove(index);
@@ -1646,6 +1737,11 @@ impl SkillsService {
             }
         }
         if id.is_none() {
+            // Release temporary repository checkouts created for this batch
+            // update so daily runs do not pin up to 1 GiB in `temporary/`.
+            for source_id in sources.keys() {
+                self.caches.remove(source_id);
+            }
             let mut next = self.state.clone();
             next.next_update_at =
                 Some(now.saturating_add(if failures.is_empty() { DAY } else { RETRY }));
@@ -1686,9 +1782,8 @@ impl SkillsService {
             .as_deref()
             .ok_or("Missing skill source path")?;
         let (source, revision) = self.source_path(repository, path)?;
-        let (stage, fingerprint) = self.stage_source(&source)?;
-        let (name, description) = files::descriptor(stage.path(), &entry.skill.directory)?;
         let mut targets = vec![master];
+        let mut missing_copy_target = false;
         for app in &entry.skill.apps {
             let destination = self.target(*app, &entry.skill.directory, false)?;
             match self.deployment(&destination)? {
@@ -1696,11 +1791,22 @@ impl SkillsService {
                 Deployment::Link => {}
                 Deployment::Directory => targets.push(destination),
                 Deployment::Absent if self.state.deploy_mode == SkillDeployMode::Copy => {
+                    missing_copy_target = true;
                     targets.push(self.target(*app, &entry.skill.directory, true)?);
                 }
                 Deployment::Absent => {}
             }
         }
+        // Fast-path unchanged revisions: avoid staging copies, re-hashing, and
+        // rewriting `state.json` for every unchanged skill during daily update.
+        if entry.skill.revision.as_deref() == Some(revision.as_str())
+            && entry.skill.last_error.is_none()
+            && !missing_copy_target
+        {
+            return Ok(false);
+        }
+        let (stage, fingerprint) = self.stage_source(&source)?;
+        let (name, description) = files::descriptor(stage.path(), &entry.skill.directory)?;
         let mut changes = Vec::new();
         for destination in targets {
             if fingerprint != entry.fingerprint || !files::exists(&destination)? {
@@ -1713,6 +1819,14 @@ impl SkillsService {
             }
         }
         let changed = !changes.is_empty();
+        if !changed
+            && entry.skill.revision.as_deref() == Some(revision.as_str())
+            && entry.skill.name == name
+            && entry.skill.description == description
+            && entry.skill.last_error.is_none()
+        {
+            return Ok(false);
+        }
         let mut next = self.state.clone();
         let updated = &mut next.installed[index];
         updated.fingerprint = fingerprint;
@@ -1726,6 +1840,52 @@ impl SkillsService {
         self.commit(next, changes)?;
         Ok(changed)
     }
+}
+
+/// True when `candidate` equals or lies beneath `parent`, normalizing Win32
+/// verbatim prefixes, path separators, and optional case-insensitivity so a
+/// stripped persisted link target still matches a canonicalized app destination.
+pub(crate) fn path_contains_or_equals(
+    parent: &Path,
+    candidate: &Path,
+    case_insensitive: bool,
+) -> bool {
+    let norm = |path: &Path| -> String {
+        let mut s = files::strip_windows_verbatim(&path.to_string_lossy())
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_owned();
+        if case_insensitive {
+            s = s.to_lowercase();
+        }
+        s
+    };
+    let parent = norm(parent);
+    let candidate = norm(candidate);
+    if parent.is_empty() {
+        return false;
+    }
+    candidate == parent || candidate.starts_with(&format!("{parent}/"))
+}
+
+/// Case-insensitive blocked-path matcher covering exact matches, blocked
+/// children inside `skill_path`, and blocked ancestor directories above
+/// `skill_path` (e.g. a colliding/symlinked parent directory).
+pub(crate) fn is_blocked_path(blocked: &[String], skill_path: &str) -> bool {
+    if blocked.is_empty() {
+        return false;
+    }
+    if skill_path.is_empty() {
+        return true;
+    }
+    let path_lower = skill_path.to_lowercase();
+    let prefix_lower = format!("{path_lower}/");
+    blocked.iter().any(|entry| {
+        let entry_lower = entry.to_lowercase();
+        entry_lower == path_lower
+            || entry_lower.starts_with(&prefix_lower)
+            || path_lower.starts_with(&format!("{entry_lower}/"))
+    })
 }
 
 /// Matches the warning written by `discover` for packages it had to skip.
@@ -1752,8 +1912,13 @@ fn candidates(
     let mut omitted = false;
     let mut skipped = Vec::new();
     while let Some((directory, relative, depth)) = pending.pop() {
+        if depth > 20 {
+            // Prune overly deep subtrees instead of aborting discovery for
+            // unrelated skills in the same repository.
+            continue;
+        }
         visited += 1;
-        if visited > 20_000 || depth > 20 {
+        if visited > 20_000 {
             return Err("Repository discovery exceeds its directory budget".into());
         }
         if directory.join("SKILL.md").is_file() {

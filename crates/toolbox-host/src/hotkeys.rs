@@ -29,6 +29,7 @@ pub struct Hotkeys {
     #[cfg(target_os = "linux")]
     wayland: Option<crate::wayland::KWinHotkeys>,
     active: Bindings,
+    desired_count: usize,
 }
 pub struct Prepared {
     desired: Bindings,
@@ -78,10 +79,12 @@ impl Hotkeys {
             #[cfg(target_os = "linux")]
             wayland,
             active: HashMap::new(),
+            desired_count: 0,
         };
         if let Some(manager) = &this.manager {
             match desired(config) {
                 Ok(keys) => {
+                    this.desired_count = keys.len();
                     for (id, (key, binding)) in keys {
                         match manager.register(key) {
                             Ok(()) => {
@@ -104,7 +107,7 @@ impl Hotkeys {
         if let Some(wayland) = &self.wayland {
             return wayland.available();
         }
-        self.manager.is_some() && !self.active.is_empty()
+        self.manager.is_some() && (self.desired_count == 0 || !self.active.is_empty())
     }
 
     pub fn is_wayland(&self) -> bool {
@@ -187,6 +190,7 @@ impl Hotkeys {
                     warnings.push(format!("Hotkeys: failed to release {key}: {e}"));
                 }
             }
+            self.desired_count = prepared.desired.len();
             self.active = prepared.desired;
         }
         #[cfg(target_os = "linux")]
@@ -200,8 +204,10 @@ impl Hotkeys {
 fn desired(config: &Config) -> Result<Bindings, String> {
     config.validate()?;
     let mut keys = Bindings::new();
-    let launcher = native_key(&config.projects.hotkey)?;
-    keys.insert(launcher.id(), (launcher, Binding::Launcher));
+    if config.projects.enabled && !config.projects.hotkey.is_empty() {
+        let launcher = native_key(&config.projects.hotkey)?;
+        keys.insert(launcher.id(), (launcher, Binding::Launcher));
+    }
     if config.windows.enabled {
         for profile in &config.windows.profiles {
             if profile.enabled
@@ -276,6 +282,7 @@ mod tests {
             #[cfg(target_os = "linux")]
             wayland: None,
             active: HashMap::new(),
+            desired_count: 0,
         };
         let initial = Config::default();
         keys.commit(keys.prepare(&initial).unwrap());
@@ -293,5 +300,34 @@ mod tests {
             *held.borrow(),
             desired(&changed).unwrap().keys().copied().collect()
         );
+    }
+
+    #[test]
+    fn disabling_projects_unregisters_launcher_and_zero_desired_stays_available() {
+        let held = Rc::new(RefCell::new(HashSet::new()));
+        let mut keys = Hotkeys {
+            manager: Some(Box::new(Fake {
+                held: held.clone(),
+                denied: 0,
+            })),
+            #[cfg(target_os = "linux")]
+            wayland: None,
+            active: HashMap::new(),
+            desired_count: 0,
+        };
+        let mut config = Config::default();
+        keys.commit(keys.prepare(&config).unwrap());
+        let launcher_id = native_key(&config.projects.hotkey).unwrap().id();
+        assert!(held.borrow().contains(&launcher_id));
+
+        config.projects.enabled = false;
+        keys.commit(keys.prepare(&config).unwrap());
+        assert!(!held.borrow().contains(&launcher_id));
+        assert!(keys.available());
+
+        config.windows.enabled = false;
+        keys.commit(keys.prepare(&config).unwrap());
+        assert!(held.borrow().is_empty());
+        assert!(keys.available());
     }
 }

@@ -10,7 +10,7 @@
 
 ## 最近项目
 
-按 `Ctrl+Alt+Space` 唤出项目面板。每次打开都会刷新历史、清空搜索并聚焦输入框；空搜索按最近访问顺序显示，输入后按项目名和路径模糊匹配。在 KDE Plasma Wayland 下，面板由 KWin 脚本排除在任务栏和窗口切换器之外，不会与主窗口一起显示为两个独立任务。
+按 `Ctrl+Alt+Space` 唤出项目面板。每次打开都会刷新历史、清空搜索并聚焦输入框；空搜索按最近访问顺序显示，输入后按项目名和路径模糊匹配。在 KDE Plasma Wayland 下，宿主会安装 KWin 窗口规则（需要 `kreadconfig6` 和 `kwriteconfig6`）将面板排除在任务栏和窗口切换器之外，不会与主窗口一起显示为两个独立任务。
 
 | 操作 | 快捷键或鼠标动作 |
 | --- | --- |
@@ -52,7 +52,7 @@
 
 默认配置包含 VS Code `F4` 和 Chrome `F5`；WezTerm 默认不绑定快捷键，由 WezTerm 自带的 quake 下拉（Windows fork 或 Linux KWin 脚本）或托盘切换。Windows 会尝试常用安装目录，macOS 使用 `/Applications`，Linux 使用 `PATH`；安装位置不同时，在编辑区修改启动程序。
 
-Linux Wayland（KDE Plasma）由合成器负责全局快捷键：宿主把当前配置渲染成 KWin 脚本，写入 `~/.local/share/sean-toolbox/kwin/sean-toolbox-wayland.js` 并通过 KWin 的 D-Bus 接口加载。脚本按快捷键切换窗口；应用没有窗口时，脚本启动 `sean-toolbox-launch@<id>.service`，由宿主执行启动命令。宿主退出时卸载脚本。
+Linux Wayland（KDE Plasma）由合成器通过 KWin 后端负责全局快捷键和窗口切换：宿主把当前配置渲染成 KWin 脚本，写入 `~/.local/share/sean-toolbox/kwin/sean-toolbox-wayland.js` 并直接通过会话 D-Bus 调用 KWin 的脚本接口加载，同时写入 KWin 窗口规则（`kreadconfig6` / `kwriteconfig6`）将最近项目面板排除在任务栏之外。脚本按快捷键切换应用窗口；应用没有窗口时，脚本启动 `sean-toolbox-launch@<id>.service`，由宿主执行启动命令。宿主退出时卸载脚本。
 
 - 保存配置后，脚本会重写并重载，宿主同时把新快捷键写入 KGlobalAccel（KWin 不会更新已注册动作的绑定）；`sean-toolbox toggle <id>` 和托盘切换通过 KGlobalAccel 触发同一个脚本动作，与物理快捷键行为一致。
 - WezTerm 的 `F3` 由 quake 的 KWin 脚本持有，默认配置已不绑定该键；手动设置 `F3` 会让两个动作争用同一键。
@@ -152,7 +152,7 @@ Skills 的独立状态（包括部署方式和每日更新）与主副本保存�
 
 设置中可切换中文或英文、选择跟随系统或固定明暗主题，分别启停最近项目和应用快捷键，并设置开机启动。Linux 下开机启动写入 XDG autostart，并为 systemd 生成的单元添加 `Restart=on-failure`（3 秒），宿主异常退出会自动重启；从托盘或命令行主动退出不会重启。语言和主题都会即时预览，保存后保留，撤销时恢复。语言预览同步更新管理窗口、最近项目面板及其操作提示和摘要；托盘菜单在保存语言设置后更新。
 
-应用与通用设置分别保留草稿，导航会标记尚未保存的修改。窗口较窄时，导航自动折叠为带提示的图标，主内容继续可滚动使用。设置页按功能分为“通用”“最近项目”“窗口切换”“技能管理”“配置文件”五类，左侧切换；搜索时跨类显示匹配项。保存失败时自动切到出错字段所在的分类。保存与撤销操作固定在底部，对所有分类生效。Skills 操作直接提交到宿主，不依赖通用设置的保存按钮。
+应用与通用设置分别保留草稿，导航会标记尚未保存的修改。窗口较窄时，导航自动折叠为带提示的图标，主内容继续可滚动使用。设置页按功能分为“通用”“最近项目”“窗口切换”“技能管理”“跨机剪贴板”“配置文件”六类，左侧切换；搜索时跨类显示匹配项。保存失败时自动切到出错字段所在的分类。保存与撤销操作固定在底部，对所有分类生效。Skills 操作直接提交到宿主，不依赖通用设置的保存按钮。
 
 | 管理窗口操作 | 快捷键 |
 | --- | --- |
@@ -161,7 +161,8 @@ Skills 的独立状态（包括部署方式和每日更新）与主副本保存�
 | 新增应用（应用页） | `Ctrl+N` |
 | 保存当前编辑页 | `Ctrl+S` |
 | 最近项目 / 窗口切换 | `Ctrl+1` / `Ctrl+2` |
-| 设置 / 运行状态 / Skills | `Ctrl+3` / `Ctrl+4` / `Ctrl+5` |
+| 设置 / 运行状态 | `Ctrl+3` / `Ctrl+4` |
+| Skills / 跨机剪贴板 | `Ctrl+5` / `Ctrl+6` |
 
 macOS 也支持上述快捷键对应的 `⌘` 组合键；悬停导航项可查看对应快捷键。确认框和 Skills 详情优先接收 `Esc`，先退出当前确认或详情，再处理窗口关闭。
 
@@ -171,12 +172,12 @@ macOS 也支持上述快捷键对应的 `⌘` 组合键；悬停导航项可查�
 
 ## 跨机剪贴板
 
-工具箱内置 u26 ↔ w11 的剪贴板同步，替代 SyncClipboard 和 KDE Connect 的剪贴板插件。只支持这两台固定机器，不做自动发现、云端或历史记录。
+工具箱内置 Windows 与 Linux Wayland 两台设备之间的剪贴板同步，面向固定配对的两台电脑，不做自动发现、云端或历史记录。
 
 ### 角色与密钥
 
-- u26：`role=listen`，监听 `0.0.0.0:24802`。
-- w11：`role=connect`，`peer` 填 u26 的局域网地址 + `:24802`（当前为 `192.168.62.38:24802`）。
+- 监听端（例如 Linux）：`role=listen`，监听 `0.0.0.0:24802`。
+- 连接端（例如 Windows）：`role=connect`，`peer` 填监听端的局域网地址或主机名加 `:24802`（例如 `192.168.1.10:24802`）。
 - 协议使用 Noise NNpsk0；两端必须有相同的 32 字节预共享密钥。没有密钥或密钥不一致时只报告认证失败。
 
 生成密钥：
@@ -208,13 +209,13 @@ UU 远程、ToDesk、AnyDesk、RustDesk、VNC 等远控软件自带剪贴板同�
 
 自动检测默认开启，进程名单可在 `config.json` 的 `clipboard.suspend.processes` 中增删；`uu_child` 置空表示 `uuremote-server` 一运行就暂停。
 
-**Windows 被控端（例如让 Mac/Windows 控制 w11）**：UU 官方的被控服务常驻，进程名无法区分“正在被控”和“只是安装了 UU”，viewer 进程更不能作为暂停信号。因此在 w11 上保持 `suspend.auto=false`，在让另一台电脑控制 w11 之前，用托盘菜单的“暂停剪贴板同步”（或 `sean-toolbox clipboard pause`）手动暂停；会话结束后选“恢复剪贴板同步”或 `clipboard resume`。这样 UU 官方被控端与官方控制端之间的剪贴板可以正常使用，同时不会和本工具箱互踩。托盘菜单也提供“跨机剪贴板”页入口。
+**Windows 被控端（例如让另一台电脑控制 Windows）**：UU 官方的被控服务常驻，进程名无法区分“正在被控”和“只是安装了 UU”，viewer 进程更不能作为暂停信号。因此在 Windows 被控端保持 `suspend.auto=false`，在让另一台电脑控制该机器之前，用托盘菜单的“暂停剪贴板同步”（或 `sean-toolbox clipboard pause`）手动暂停；会话结束后选“恢复剪贴板同步”或 `clipboard resume`。这样 UU 官方被控端与官方控制端之间的剪贴板可以正常使用，同时不会和本工具箱互踩。托盘菜单也提供“跨机剪贴板”页入口。
 
-**已知限制（2026-11-22）**：UU Remote 的 Linux host 0.2.64 与官方 Windows viewer 4.48 的文本剪贴板协议不兼容。host 发出 rich format offer 后 viewer 只回确认、不请求数据；反向 viewer 也不发送剪贴板。实测即使暂停本工具箱，UU 双向仍失败，本工具箱的自动让位只能防止两套同步器互踩，不能修复 UU 自身。遇到这种组合时，可关闭本工具箱的“远程控制时暂停”并让 Sean Toolbox 负责 u26 ↔ w11 剪贴板，或等待上游修复；上游跟踪：https://github.com/VallierDev/uu-remote-linux/issues/211
+**已知限制（2026-11-22）**：UU Remote 的 Linux host 0.2.64 与官方 Windows viewer 4.48 的文本剪贴板协议不兼容。host 发出 rich format offer 后 viewer 只回确认、不请求数据；反向 viewer 也不发送剪贴板。实测即使暂停本工具箱，UU 双向仍失败，本工具箱的自动让位只能防止两套同步器互踩，不能修复 UU 自身。遇到这种组合时，可关闭本工具箱的“远程控制时暂停”并让 Sean Toolbox 负责两台电脑之间的剪贴板，或等待上游修复；上游跟踪：https://github.com/VallierDev/uu-remote-linux/issues/211
 
 ### 配置
 
-在界面里改即可：“设置”页的“跨机剪贴板”分类，或左侧导航的“跨机剪贴板”页（快捷键 `6`，设置在上，连接状态、传输进度和缓存在下）。角色选“监听”时显示监听地址，选“连接”时显示对端地址；对端地址可以填 IP 或主机名加端口，主机名每次重连都会重新解析。改完点“保存设置”，宿主会按新配置重启剪贴板服务。
+在界面里改即可：“设置”页的“跨机剪贴板”分类，或左侧导航的“跨机剪贴板”页（快捷键 `Ctrl+6`，设置在上，连接状态、传输进度和缓存在下）。角色选“监听”时显示监听地址，选“连接”时显示对端地址；对端地址可以填 IP 或主机名加端口，主机名每次重连都会重新解析。改完点“保存设置”，宿主会按新配置重启剪贴板服务。
 
 对应的 `config.json` 段：
 
@@ -245,7 +246,7 @@ UU 远程、ToDesk、AnyDesk、RustDesk、VNC 等远控软件自带剪贴板同�
 }
 ```
 
-w11 把 `role` 改成 `connect`，填 `peer`。旧版本写入的 `mode` 字段会被忽略，保存时去掉。两端必须使用同一协议版本（v3）；版本不一致时状态里会提示两边都更新。配置总是保存为 schema 2；旧 schema 1 会迁移。
+连接端把 `role` 改成 `connect`，填 `peer`。旧版本写入的 `mode` 字段会被忽略，保存时去掉。两端必须使用同一协议版本（v3）；版本不一致时状态里会提示两边都更新。配置总是保存为 schema 2；旧 schema 1 会迁移。
 
 ### 状态、缓存与网络
 
@@ -256,7 +257,7 @@ sean-toolbox clipboard pause
 sean-toolbox clipboard resume
 ```
 
-`status` 输出连接状态、最近收发、收发计数、文件传输进度、缓存占用、暂停状态和错误；`suspended_by` 为 `manual` 或触发暂停的远控进程名。`pause` / `resume` 与界面按钮相同：`pause` 增加手动暂停，`resume` 只撤销手动暂停；自动检测到的远控会话仍会保持暂停。两者只影响当前运行，不修改配置。u26 需要放行 `24802/tcp`，只允许私网来源（`scripts/kubuntu-setup.sh` 的 firewall 段已包含）；建议给 u26 做 DHCP 保留，或把 `peer` 填成能解析的主机名。
+`status` 输出连接状态、最近收发、收发计数、文件传输进度、缓存占用、暂停状态和错误；`suspended_by` 为 `manual` 或触发暂停的远控进程名。`pause` / `resume` 与界面按钮相同：`pause` 增加手动暂停，`resume` 只撤销手动暂停；自动检测到的远控会话仍会保持暂停。两者只影响当前运行，不修改配置。监听端需要在防火墙放行 `24802/tcp`（建议仅允许局域网私网来源）；建议给监听端做 DHCP 保留，或把 `peer` 填成能解析的主机名。
 
 收到的文件先放在 `$XDG_CACHE_HOME/sean-toolbox/clipboard`（Linux）或 `%LOCALAPPDATA%\sean-toolbox\clipboard`（Windows），粘贴时由目标程序拷到你选的位置。缓存在启动时、每次收完文件时和每小时清理一次：超过 24 小时的删除，总量超过 2 GiB 时从最旧的删；当前剪贴板上的那份保留，被删后下次粘贴会重新获取。`clear-cache` 或界面里的“清空缓存”删除全部已接收文件（正在进行的传输除外）。发送方不复制文件，没有缓存。
 
@@ -297,6 +298,30 @@ sean-toolbox clipboard resume
   },
   "ui": {
     "idle_seconds": 0
+  },
+  "clipboard": {
+    "enabled": false,
+    "role": "listen",
+    "listen": "0.0.0.0:24802",
+    "peer": "",
+    "max_transfer_bytes": 1073741824,
+    "suspend": {
+      "auto": true,
+      "processes": [
+        "uuremote-server",
+        "todesk",
+        "anydesk",
+        "rustdesk",
+        "sunshine",
+        "teamviewer",
+        "wayvnc",
+        "krfb",
+        "x11vnc",
+        "parsecd.exe"
+      ],
+      "uu_child": ["ffmpeg"],
+      "recover_delay_seconds": 3
+    }
   }
 }
 ```
@@ -312,6 +337,12 @@ sean-toolbox clipboard resume
 | `windows` | `enabled` | 应用快捷键开关，默认 `true` |
 | `windows` | `profiles` | 应用配置数组，最多 100 项 |
 | `ui` | `idle_seconds` | 自动收起后的界面缓存秒数，默认 `0`，范围 `0–3600` |
+| `clipboard` | `enabled` | 跨机剪贴板开关，默认 `false` |
+| `clipboard` | `role` | `"listen"`（监听）或 `"connect"`（连接），默认 `"listen"` |
+| `clipboard` | `listen` | 监听地址与端口，默认 `"0.0.0.0:24802"` |
+| `clipboard` | `peer` | 对端地址或主机名加端口，默认 `""` |
+| `clipboard` | `max_transfer_bytes` | 单次文件传输总量上限（字节），默认 `1073741824`（1 GiB，最大 1 GiB） |
+| `clipboard` | `suspend` | 远程控制时自动让位配置（`auto`、`processes`、`uu_child`、`recover_delay_seconds`，详见上方“跨机剪贴板”段） |
 
 未知字段会被拒绝；手写配置时请保留 `schema_version`。Skills 的部署方式、每日更新和已安装列表保存在独立的 `skills/state.json`，不在这个文件中。
 
@@ -385,6 +416,7 @@ sean-toolbox show skills                  打开 Skills 管理
 sean-toolbox show clipboard               打开跨机剪贴板
 sean-toolbox --background                 启动常驻宿主
 sean-toolbox toggle vscode                切换 id 为 vscode 的应用
+sean-toolbox launch vscode                仅启动 id 为 vscode 的应用，不切换窗口
 sean-toolbox status                       输出 JSON 运行状态
 sean-toolbox config                       输出当前配置与修订版本
 sean-toolbox config-path                  输出配置文件路径
@@ -395,12 +427,17 @@ sean-toolbox skills daily on              开启每日自动更新
 sean-toolbox skills daily off             关闭每日自动更新
 sean-toolbox skills deploy symlink        新启用的部署目标使用符号链接
 sean-toolbox skills deploy copy           新启用的部署目标使用复制
+sean-toolbox clipboard keygen             生成 32 字节跨机剪贴板预共享密钥
+sean-toolbox clipboard status             输出跨机剪贴板运行状态
+sean-toolbox clipboard clear-cache        清空跨机剪贴板已接收文件缓存
+sean-toolbox clipboard pause              手动暂停跨机剪贴板同步
+sean-toolbox clipboard resume             撤销手动暂停
 sean-toolbox quit                         退出宿主和界面
 sean-toolbox --version                    显示版本
 sean-toolbox --help                       显示帮助
 ```
 
-打开界面的命令会按需启动宿主。`status`、`config`、`toggle`、`skills`、`quit` 需要宿主正在运行；`config-path`、`--version` 和 `--help` 可直接使用。后台启动日志位于配置目录的 `host.log`。
+打开界面的命令会按需启动宿主。`status`、`config`、`toggle`、`launch`、`skills`、`clipboard status|clear-cache|pause|resume`、`quit` 需要宿主正在运行；`config-path`、`clipboard keygen`、`--version` 和 `--help` 可直接使用。后台启动日志位于配置目录的 `host.log`。
 
 Skills 命令立即返回是否接受任务，接受不代表更新完成。使用 `sean-toolbox skills status`（等同 `list`）查看 `skills.busy`、`skills.last_error` 和各项结果；更新完成后 `busy` 变为 `false`。
 
@@ -409,7 +446,7 @@ Skills 命令立即返回是否接受任务，接受不代表更新完成。使�
 | 现象 | 检查方法 |
 | --- | --- |
 | 快捷键没有响应 | 在“运行状态”检查注册结果，调整与系统或其他应用冲突的快捷键 |
-| Linux Wayland 快捷键没有响应 | 确认运行状态显示 `Linux / KWin (Wayland)`；需要 KDE Plasma 与 `qdbus6`，非 KDE 合成器暂不支持；`F3` 是否与 quake 冲突 |
+| Linux Wayland 快捷键没有响应 | 确认运行状态显示 `Linux / KWin (Wayland)`；需要 KDE Plasma 与会话 D-Bus（最近项目面板的任务栏排除规则还需 `kreadconfig6` 和 `kwriteconfig6`），非 KDE 合成器暂不支持；`F3` 是否与 quake 冲突 |
 | 应用可以启动但无法切回窗口 | 核对匹配标识；Windows 检查目标应用的权限，macOS 检查辅助功能授权 |
 | macOS 更换安装位置后无法控制窗口 | 在“系统设置 → 隐私与安全性 → 辅助功能”重新授权，再到运行状态页重新检查 |
 | Linux 没有托盘图标 | 先确认宿主在运行：`systemctl --user status 'app-sean\x2dtoolbox@autostart.service'`；桌面需提供托盘宿主；托盘使用图标主题名 `sean-toolbox`，按安装步骤安装 `packaging/sean-toolbox.svg` |

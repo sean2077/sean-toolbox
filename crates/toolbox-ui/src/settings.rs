@@ -1,0 +1,706 @@
+//! Settings draft, validation, save/import/export, confirmations, and async file dialogs.
+use crate::{
+    ConfirmAction, Controller,
+    clipboard::{ClipboardValidationError, format_transfer_limit_mib, validate_clipboard_inputs},
+    i18n::UiText,
+    model::{page_index, shortcut_problem, theme_from_index, theme_index},
+    with_controller,
+    worker::{self, DialogKind, Event, SaveKind, Work},
+};
+use slint::{ComponentHandle, winit_030::WinitWindowAccessor};
+use toolbox_core::{Config, ConfigError, UiPage};
+use toolbox_i18n::{Locale, Message, messages};
+
+fn convert_dialog_path(
+    handle: Option<rfd::FileHandle>,
+) -> Result<Option<std::path::PathBuf>, UiText> {
+    if let Some(handle) = handle {
+        return Ok(Some(handle.path().to_path_buf()));
+    }
+    if let Some(error) = worker::take_dialog_error() {
+        return Err(messages::file_dialog_failed(error).into());
+    }
+    Ok(None)
+}
+
+fn path_to_utf8(path: Option<std::path::PathBuf>) -> Result<Option<String>, UiText> {
+    path.map(|path| {
+        path.into_os_string()
+            .into_string()
+            .map_err(|_| UiText::from(messages::path_invalid_unicode()))
+    })
+    .transpose()
+}
+
+impl Controller {
+    pub(crate) fn sync_settings(&self) {
+        let ui = self.ui();
+        let state = self.state.borrow();
+        let config = &state.config;
+        ui.set_setting_language(Locale::from_tag(&config.general.language).index());
+        ui.set_setting_theme(theme_index(config.general.theme));
+        self.apply_theme();
+        ui.set_setting_hotkey(config.projects.hotkey.clone().into());
+        ui.set_setting_autostart(config.general.autostart);
+        ui.set_setting_projects(config.projects.enabled);
+        ui.set_setting_windows(config.windows.enabled);
+        ui.set_setting_idle(config.ui.idle_seconds.to_string().into());
+        ui.set_setting_clipboard_enabled(config.clipboard.enabled);
+        ui.set_setting_clipboard_role(
+            if matches!(config.clipboard.role, toolbox_core::ClipboardRole::Connect) {
+                1
+            } else {
+                0
+            },
+        );
+        ui.set_setting_clipboard_listen(config.clipboard.listen.clone().into());
+        ui.set_setting_clipboard_peer(config.clipboard.peer.clone().into());
+        ui.set_setting_clipboard_limit(
+            format_transfer_limit_mib(config.clipboard.max_transfer_bytes).into(),
+        );
+        ui.set_setting_clipboard_auto_suspend(config.clipboard.suspend.auto);
+        ui.set_clipboard_error("".into());
+        ui.set_setting_code_path(
+            config
+                .projects
+                .vscode_path
+                .clone()
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_settings_dirty(false);
+        ui.set_settings_error("".into());
+        drop(state);
+        self.apply_language();
+    }
+
+    pub(crate) fn settings_changed(&self) {
+        let ui = self.ui();
+        ui.set_settings_dirty(true);
+        ui.set_settings_error("".into());
+        self.apply_theme();
+        if self.locale() != self.state.borrow().applied_language {
+            // Re-rendering the language also refreshes every field error.
+            self.apply_language();
+        } else {
+            // Keep field errors current while editing, as the app editor does.
+            self.validate_settings();
+        }
+    }
+
+    pub(crate) fn validate_settings(&self) -> bool {
+        self.validate_settings_detail().0
+    }
+
+    fn validate_settings_detail(&self) -> (bool, Option<ClipboardValidationError>) {
+        let ui = self.ui();
+        let locale = self.locale();
+        let state = self.state.borrow();
+        // A module toggle in this settings draft changes its own registration set.
+        let mut config = state.config.clone();
+        config.projects.enabled = ui.get_setting_projects();
+        config.windows.enabled = ui.get_setting_windows();
+        let shortcut = shortcut_problem(
+            &ui.get_setting_hotkey(),
+            &config,
+            None,
+            config.projects.enabled,
+            true,
+        );
+        let idle_valid = ui
+            .get_setting_idle()
+            .trim()
+            .parse::<u32>()
+            .is_ok_and(|value| value <= 3600);
+        let clipboard = validate_clipboard_inputs(
+            ui.get_setting_clipboard_enabled(),
+            ui.get_setting_clipboard_role(),
+            &ui.get_setting_clipboard_listen(),
+            &ui.get_setting_clipboard_peer(),
+            &ui.get_setting_clipboard_limit(),
+        );
+        drop(state);
+        let clipboard_error = clipboard.err();
+        ui.set_clipboard_error(
+            clipboard_error
+                .map(|error| error.message().render(locale))
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_setting_hotkey_error(
+            shortcut
+                .as_ref()
+                .map(|message| message.render(locale))
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_setting_idle_error(
+            if idle_valid {
+                String::new()
+            } else {
+                messages::invalid_idle_timeout().render(locale)
+            }
+            .into(),
+        );
+        let ok = shortcut.is_none() && idle_valid && clipboard_error.is_none();
+        (ok, clipboard_error)
+    }
+
+    pub(crate) fn reset_settings(&self) {
+        if self.ui().get_saving() || self.state.borrow().dialog_open {
+            return;
+        }
+        if self.ui().get_settings_dirty() {
+            self.ask(
+                ConfirmAction::ResetSettings,
+                messages::confirm_discard_settings_changes(),
+                messages::confirm_restore_saved_settings_application_profile_edits_will_be_kept(),
+            );
+        }
+    }
+
+    fn settings_config_unchecked(&self) -> Result<Config, UiText> {
+        let ui = self.ui();
+        let mut config = self.state.borrow().config.clone();
+        config.general.language = self.locale().tag().into();
+        config.general.theme = theme_from_index(ui.get_setting_theme());
+        config.projects.hotkey = ui.get_setting_hotkey().trim().to_owned();
+        config.general.autostart = ui.get_setting_autostart();
+        config.projects.enabled = ui.get_setting_projects();
+        config.windows.enabled = ui.get_setting_windows();
+        config.ui.idle_seconds = ui
+            .get_setting_idle()
+            .trim()
+            .parse()
+            .map_err(|_| UiText::from(messages::invalid_idle_timeout()))?;
+        let code = ui.get_setting_code_path().trim().to_owned();
+        config.projects.vscode_path = (!code.is_empty()).then_some(code);
+        config.clipboard.enabled = ui.get_setting_clipboard_enabled();
+        config.clipboard.role = if ui.get_setting_clipboard_role() == 1 {
+            toolbox_core::ClipboardRole::Connect
+        } else {
+            toolbox_core::ClipboardRole::Listen
+        };
+        config.clipboard.listen = ui.get_setting_clipboard_listen().trim().to_owned();
+        config.clipboard.peer = ui.get_setting_clipboard_peer().trim().to_owned();
+        let limit_text = ui.get_setting_clipboard_limit();
+        let limit_trimmed = limit_text.trim();
+        let current_bytes = config.clipboard.max_transfer_bytes;
+        if (1..=1024 * 1024 * 1024).contains(&current_bytes)
+            && limit_trimmed == format_transfer_limit_mib(current_bytes)
+        {
+            // Preserve valid sub-1 MiB or non-whole-MiB byte limits from
+            // config.json when the user did not change the MiB field.
+        } else {
+            let limit_mib = limit_trimmed
+                .parse::<u64>()
+                .map_err(|_| UiText::from(messages::clipboard_limit_integer()))?;
+            config.clipboard.max_transfer_bytes = limit_mib.saturating_mul(1024 * 1024);
+        }
+        config.clipboard.suspend.auto = ui.get_setting_clipboard_auto_suspend();
+        Ok(config)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn settings_config(&self) -> Result<Config, UiText> {
+        let config = self.settings_config_unchecked()?;
+        config.check()?;
+        Ok(config)
+    }
+
+    pub(crate) fn save(&self, config: Config, kind: SaveKind) {
+        if self.ui().get_saving() || !self.ui().get_loaded() {
+            return;
+        }
+        self.end_shortcut_capture();
+        if let Err(error) = config.check() {
+            let is_clipboard = matches!(error, ConfigError::Clipboard(_));
+            let error = UiText::from(error);
+            let text = error.render(self.locale());
+            if kind == SaveKind::Profile {
+                self.ui().set_profile_error(text.into());
+                self.ui().set_form_advanced(true);
+            } else if kind == SaveKind::Settings {
+                self.ui().set_settings_error(text.clone().into());
+                if is_clipboard {
+                    self.ui().set_clipboard_error(text.into());
+                }
+            }
+            self.error(error);
+            return;
+        }
+        self.ui().set_saving(true);
+        let revision = self.state.borrow().revision;
+        self.say(messages::status_saving_and_applying());
+        self.send(Work::Save {
+            config: Box::new(config),
+            revision,
+            kind,
+        });
+    }
+
+    pub(crate) fn save_settings(&self) {
+        let (valid, clipboard_error) = self.validate_settings_detail();
+        if !valid {
+            let ui = self.ui();
+            let hotkey = !ui.get_setting_hotkey_error().is_empty();
+            let idle = !ui.get_setting_idle_error().is_empty();
+            if hotkey || idle {
+                // If saving from the Clipboard page while an unrelated Settings
+                // field is invalid, switch to Settings so the invalid field is visible.
+                if ui.get_page() != page_index(UiPage::Settings) {
+                    ui.set_page(page_index(UiPage::Settings));
+                }
+                ui.invoke_focus_settings_problem(if hotkey { 0 } else { 1 });
+            } else if let Some(clipboard_error) = clipboard_error {
+                ui.set_settings_error(ui.get_clipboard_error());
+                ui.invoke_focus_settings_problem(2 + clipboard_error.focus_field());
+            }
+            return;
+        }
+        match self.settings_config_unchecked() {
+            Ok(config) => self.save(config, SaveKind::Settings),
+            Err(error) => {
+                let text = error.render(self.locale());
+                self.ui().set_settings_error(text.clone().into());
+                if self.ui().get_page() == page_index(UiPage::Clipboard) {
+                    self.ui().set_clipboard_error(text.into());
+                }
+                self.error(error);
+            }
+        }
+    }
+
+    pub(crate) fn ask(&self, action: ConfirmAction, title: Message, message: Message) {
+        self.end_shortcut_capture();
+        let ui = self.ui();
+        ui.set_confirm_title(title.render(self.locale()).into());
+        ui.set_confirm_message(message.render(self.locale()).into());
+        let mut state = self.state.borrow_mut();
+        state.confirmation = Some(action);
+        state.confirmation_text = Some((title, message));
+        drop(state);
+        self.sync_confirmation_labels();
+        ui.set_confirm_visible(true);
+        ui.invoke_focus_confirm_actions();
+    }
+
+    pub(crate) fn sync_confirmation_labels(&self) {
+        let ui = self.ui();
+        let state = self.state.borrow();
+        let Some(action) = &state.confirmation else {
+            return;
+        };
+        let accept = match action {
+            ConfirmAction::Close => messages::action_discard_and_close(),
+            ConfirmAction::Edit(_) | ConfirmAction::New | ConfirmAction::CancelEdit => {
+                messages::action_discard_changes()
+            }
+            ConfirmAction::ResetSettings => messages::action_restore_settings(),
+            ConfirmAction::Delete => messages::action_delete_profile(),
+            ConfirmAction::Reload => messages::action_reload_configuration(),
+            ConfirmAction::Import => messages::action_discard_and_import(),
+            ConfirmAction::UninstallSkill(_) => messages::action_uninstall_skill(),
+        };
+        let cancel = if matches!(
+            action,
+            ConfirmAction::Close
+                | ConfirmAction::Edit(_)
+                | ConfirmAction::New
+                | ConfirmAction::CancelEdit
+        ) {
+            messages::action_keep_editing()
+        } else {
+            messages::action_cancel()
+        };
+        ui.set_confirm_accept_label(accept.render(self.locale()).into());
+        ui.set_confirm_cancel_label(cancel.render(self.locale()).into());
+        ui.set_confirm_destructive(matches!(
+            action,
+            ConfirmAction::Delete | ConfirmAction::UninstallSkill(_)
+        ));
+    }
+
+    pub(crate) fn confirm(&self, yes: bool) {
+        let action = self.state.borrow_mut().confirmation.take();
+        self.state.borrow_mut().confirmation_text = None;
+        self.ui().set_confirm_visible(false);
+        if !yes {
+            self.ui().invoke_focus_page();
+            self.schedule_unload();
+            return;
+        }
+        match action {
+            Some(ConfirmAction::Close) => {
+                self.close_skill_details();
+                self.sync_settings();
+                self.cancel_editor();
+                self.close_manager();
+            }
+            Some(ConfirmAction::Edit(index)) => self.begin_edit(index),
+            Some(ConfirmAction::New) => self.begin_edit(-1),
+            Some(ConfirmAction::CancelEdit) => self.cancel_editor(),
+            Some(ConfirmAction::ResetSettings) => {
+                self.sync_settings();
+                self.ui().invoke_focus_page();
+            }
+            Some(ConfirmAction::Delete) => {
+                let index = self.state.borrow().editor_index;
+                if let Some(index) = index {
+                    let mut config = self.state.borrow().config.clone();
+                    if index < config.windows.profiles.len() {
+                        config.windows.profiles.remove(index);
+                        self.save(config, SaveKind::Delete);
+                    } else {
+                        self.error(messages::error_app_list_changed_reload_configuration());
+                    }
+                }
+            }
+            Some(ConfirmAction::Reload) => {
+                self.close_skill_details();
+                self.cancel_editor();
+                self.sync_settings();
+                self.send(Work::Load { force: true });
+            }
+            Some(ConfirmAction::Import) => {
+                self.close_skill_details();
+                self.sync_settings();
+                self.cancel_editor();
+                self.start_dialog(DialogKind::Import);
+            }
+            Some(ConfirmAction::UninstallSkill(skill_id)) => {
+                self.submit_skills(toolbox_core::skills::SkillsCommand::Uninstall { skill_id });
+            }
+            None => {}
+        }
+    }
+
+    pub(crate) fn reload_config(&self) {
+        if self.dirty() {
+            self.ask(
+                ConfirmAction::Reload,
+                messages::confirm_reload_saved_configuration(),
+                messages::confirm_unsaved_changes_will_be_discarded(),
+            );
+        } else {
+            self.send(Work::Load { force: true });
+        }
+    }
+
+    pub(crate) fn start_dialog(&self, kind: DialogKind) {
+        let ui = self.ui();
+        if self.state.borrow().dialog_open
+            || ui.get_saving()
+            || ui.get_confirm_visible()
+            || ui.get_import_visible()
+        {
+            return;
+        }
+        self.end_shortcut_capture();
+        self.state.borrow_mut().dialog_open = true;
+        ui.set_dialog_busy(true);
+        worker::clear_dialog_error();
+        let dialog = ui
+            .window()
+            .with_winit_window(|window| rfd::AsyncFileDialog::new().set_parent(window))
+            .unwrap_or_default();
+        // Run dialogs asynchronously so neither the background IPC/search
+        // workers nor the macOS AppKit main loop block while the picker is open.
+        let spawned = slint::spawn_local(async move {
+            match kind {
+                DialogKind::Browse(browse_kind) => {
+                    let handle = if browse_kind == 1 {
+                        dialog.pick_folder().await
+                    } else {
+                        dialog.pick_file().await
+                    };
+                    let path = convert_dialog_path(handle).and_then(path_to_utf8);
+                    with_controller(|controller| {
+                        controller.handle(Event::PathPicked {
+                            kind: browse_kind,
+                            path,
+                        });
+                    });
+                }
+                DialogKind::SkillImport => {
+                    let path =
+                        convert_dialog_path(dialog.pick_folder().await).and_then(path_to_utf8);
+                    with_controller(|controller| {
+                        controller.handle(Event::SkillFolderPicked(path));
+                    });
+                }
+                DialogKind::Import => {
+                    let selected = convert_dialog_path(
+                        dialog
+                            .add_filter("Toolbox / WinGuake", &["json", "ini"])
+                            .pick_file()
+                            .await,
+                    );
+                    with_controller(|controller| match selected {
+                        Ok(Some(path)) => controller.send(Work::ImportFile(path)),
+                        Ok(None) => controller.handle(Event::Imported(Ok(None))),
+                        Err(error) => controller.handle(Event::Imported(Err(error))),
+                    });
+                }
+                DialogKind::Export => {
+                    let selected = convert_dialog_path(
+                        dialog
+                            .add_filter("JSON", &["json"])
+                            .set_file_name("sean-toolbox.json")
+                            .save_file()
+                            .await,
+                    );
+                    with_controller(|controller| match selected {
+                        Ok(Some(path)) => controller.send(Work::ExportFile(path)),
+                        Ok(None) => controller.handle(Event::Exported(Ok(None))),
+                        Err(error) => controller.handle(Event::Exported(Err(error))),
+                    });
+                }
+            }
+        });
+        if spawned.is_err() {
+            self.state.borrow_mut().dialog_open = false;
+            ui.set_dialog_busy(false);
+            self.schedule_unload();
+        }
+    }
+
+    pub(crate) fn import_config(&self) {
+        if self.dirty() {
+            self.ask(
+                ConfirmAction::Import,
+                messages::confirm_discard_unsaved_changes_first(),
+                messages::confirm_import_uses_the_saved_configuration_and_discards_unsaved_edits(),
+            );
+        } else {
+            self.start_dialog(DialogKind::Import);
+        }
+    }
+
+    pub(crate) fn cancel_import(&self) {
+        self.state.borrow_mut().imported = None;
+        self.ui().set_import_visible(false);
+        self.ui().invoke_focus_page();
+        self.schedule_unload();
+    }
+
+    pub(crate) fn apply_import(&self, replace: bool) {
+        let result = {
+            let state = self.state.borrow();
+            state
+                .imported
+                .as_ref()
+                .map(|imported| imported.apply(&state.config, replace))
+        };
+        match result {
+            Some(Ok(config)) => self.save(config, SaveKind::Import),
+            Some(Err(error)) => self.error(error),
+            None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worker::Event;
+    use toolbox_core::Response;
+
+    #[test]
+    fn saving_from_clipboard_page_reveals_invalid_settings_page_field() {
+        crate::tests::with_test_ui(|ui, controller, receive| {
+            ui.set_page(page_index(UiPage::Settings));
+            ui.set_setting_idle("9999".into());
+            controller.settings_changed();
+            ui.set_page(page_index(UiPage::Clipboard));
+            controller.save_settings();
+            assert_eq!(ui.get_page(), page_index(UiPage::Settings));
+            assert_eq!(ui.get_settings_category(), 1);
+            assert!(!ui.get_setting_idle_error().is_empty());
+            assert!(receive.try_recv().is_err());
+        });
+    }
+
+    #[test]
+    fn invalid_clipboard_listen_reveals_clipboard_category_and_localizes_error() {
+        crate::tests::with_test_ui(|ui, controller, receive| {
+            ui.set_page(page_index(UiPage::Settings));
+            ui.set_settings_category(0);
+            ui.set_settings_query("theme".into());
+            ui.set_setting_clipboard_enabled(true);
+            ui.set_setting_clipboard_role(0);
+            ui.set_setting_clipboard_listen("localhost:24802".into());
+            controller.settings_changed();
+            assert!(ui.get_clipboard_error().contains("监听地址"));
+            controller.save_settings();
+            assert_eq!(ui.get_settings_category(), 5);
+            assert!(ui.get_settings_query().is_empty());
+            assert!(receive.try_recv().is_err());
+
+            ui.set_setting_language(1);
+            controller.settings_changed();
+            assert!(ui.get_clipboard_error().contains("listen address"));
+        });
+    }
+
+    #[test]
+    fn saving_settings_revalidates_open_profile_draft_against_new_hotkey() {
+        crate::tests::with_test_ui(|ui, controller, receive| {
+            controller.begin_edit(0);
+            ui.set_form_hotkey("Ctrl+Alt+P".into());
+            controller.profile_changed();
+            assert!(ui.get_form_hotkey_error().is_empty());
+
+            ui.set_setting_hotkey("Ctrl+Alt+P".into());
+            controller.settings_changed();
+            controller.save_settings();
+            let Work::Save {
+                config,
+                kind,
+                revision,
+            } = receive.try_recv().unwrap()
+            else {
+                panic!("expected settings save");
+            };
+            controller.handle(Event::Saved {
+                response: Ok(Response {
+                    ok: true,
+                    revision: revision + 1,
+                    config: Some((*config).clone()),
+                    ..Response::default()
+                }),
+                config,
+                kind,
+            });
+            assert!(
+                !ui.get_form_hotkey_error().is_empty(),
+                "profile draft must flag conflict with newly saved launcher shortcut"
+            );
+        });
+    }
+
+    #[test]
+    fn path_picked_for_cwd_and_vscode_clears_stale_errors() {
+        crate::tests::with_test_ui(|ui, controller, _| {
+            controller.begin_edit(0);
+            ui.set_profile_error("stale error".into());
+            controller.handle(Event::PathPicked {
+                kind: 1,
+                path: Ok(Some("/work".into())),
+            });
+            assert!(ui.get_profile_dirty());
+            assert_eq!(ui.get_launch_cwd(), "/work");
+            assert_eq!(ui.get_profile_error(), "");
+
+            ui.set_settings_error("stale settings error".into());
+            controller.handle(Event::PathPicked {
+                kind: 2,
+                path: Ok(Some("/usr/bin/code".into())),
+            });
+            assert!(ui.get_settings_dirty());
+            assert_eq!(ui.get_setting_code_path(), "/usr/bin/code");
+            assert_eq!(ui.get_settings_error(), "");
+        });
+    }
+
+    #[test]
+    fn confirmed_reload_clears_pending_skill_import_and_applies_reloaded_config() {
+        crate::tests::with_test_ui(|ui, controller, receive| {
+            controller.import_skill_folder(Ok(Some("/tmp/pending-skill".into())));
+            assert!(controller.dirty());
+            controller.reload_config();
+            assert!(ui.get_confirm_visible());
+            controller.confirm(true);
+            assert!(!controller.state.borrow().skills.has_pending_import());
+            assert!(!controller.dirty());
+            assert!(matches!(
+                receive.try_recv().unwrap(),
+                Work::Load { force: true }
+            ));
+
+            let mut reloaded = toolbox_core::Config::default();
+            reloaded.ui.idle_seconds = 90;
+            controller.handle(Event::Loaded {
+                response: Ok(Response {
+                    ok: true,
+                    config: Some(reloaded),
+                    revision: 5,
+                    ..Response::default()
+                }),
+                force: true,
+            });
+            assert_eq!(controller.state.borrow().revision, 5);
+            assert_eq!(ui.get_setting_idle(), "90");
+        });
+    }
+
+    #[test]
+    fn disabling_projects_allows_saving_empty_launcher_shortcut_and_profile_reuse() {
+        crate::tests::with_test_ui(|ui, controller, receive| {
+            let launcher_key = controller.state.borrow().config.projects.hotkey.clone();
+            // Assign the launcher shortcut to an existing active profile once projects is disabled.
+            ui.set_setting_projects(false);
+            ui.set_setting_hotkey("".into());
+            controller.settings_changed();
+            assert_eq!(ui.get_setting_hotkey_error(), "");
+            controller.save_settings();
+            let Work::Save { config: saved, .. } = receive.try_recv().unwrap() else {
+                panic!("expected settings save");
+            };
+            assert!(!saved.projects.enabled);
+            assert_eq!(saved.projects.hotkey, "");
+
+            // Even if an active profile holds the old launcher shortcut, saving
+            // settings with projects disabled must not report a conflict.
+            ui.set_saving(false);
+            let mut config = saved;
+            config.projects.hotkey = launcher_key.clone();
+            config.windows.profiles[0].hotkey = launcher_key;
+            config.windows.profiles[0].enabled = true;
+            controller.state.borrow_mut().config = *config;
+            controller.sync_settings();
+            ui.set_setting_theme(2);
+            controller.settings_changed();
+            assert_eq!(ui.get_setting_hotkey_error(), "");
+            controller.save_settings();
+            assert!(matches!(receive.try_recv().unwrap(), Work::Save { .. }));
+        });
+    }
+
+    #[test]
+    fn invalid_clipboard_peer_and_core_clipboard_errors_populate_clipboard_error_on_settings_page()
+    {
+        crate::tests::with_test_ui(|ui, controller, receive| {
+            ui.set_page(page_index(UiPage::Settings));
+            ui.set_setting_clipboard_enabled(true);
+            ui.set_setting_clipboard_role(1);
+            ui.set_setting_clipboard_peer("host:0".into());
+            controller.settings_changed();
+            assert!(
+                !ui.get_clipboard_error().is_empty(),
+                "invalid peer port must be flagged inline during settings validation"
+            );
+            controller.save_settings();
+            assert!(receive.try_recv().is_err());
+            assert_eq!(ui.get_settings_error(), ui.get_clipboard_error());
+
+            // ConfigError::Clipboard from config.check() (e.g. invalid suspend process)
+            // must also populate clipboard_error even when saving from the Settings page.
+            ui.set_setting_clipboard_peer("192.168.1.10:24802".into());
+            controller
+                .state
+                .borrow_mut()
+                .config
+                .clipboard
+                .suspend
+                .processes
+                .push("".into());
+            controller.settings_changed();
+            assert_eq!(ui.get_clipboard_error(), "");
+            controller.save_settings();
+            assert!(receive.try_recv().is_err());
+            assert!(!ui.get_settings_error().is_empty());
+            assert_eq!(ui.get_clipboard_error(), ui.get_settings_error());
+        });
+    }
+}

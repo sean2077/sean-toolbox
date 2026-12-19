@@ -211,7 +211,7 @@ Slint 使用 `{0}`、`{1}` 等参数和原生复数语法。整句话属于同�
 
 ## 修改与维护
 
-- 手写代码位于 `crates/*/src/`、`crates/toolbox-ui/ui/main.slint` 和 `scripts/`；界面生成代码通过构建更新。
+- 手写代码位于 `crates/*/src/`、`crates/toolbox-ui/ui/*.slint` 和 `scripts/`；界面生成代码通过构建更新。
 - 单元测试随模块放置，跨模块测试放在 `crates/*/tests/`。
 - `vendor/global-hotkey` 是带 X11 修复的依赖副本，来源和改动见 [补丁记录](../vendor/global-hotkey/PATCH.md)。
 - 依赖许可补充文本与版本映射位于 [licenses/dependencies](../licenses/dependencies/README.md)。升级依赖时同步核对。

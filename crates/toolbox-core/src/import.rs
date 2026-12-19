@@ -8,14 +8,101 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{AppProfile, Config, HotkeySpec, LaunchCommand, Platform};
 
+/// Typed warning emitted while importing a WinGuake INI file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportWarning {
+    DuplicateKey { section: String, key: String },
+    UnknownKey { name: String, key: String },
+    LaunchCmdPriority { name: String },
+    LaunchCandidatesTruncated { name: String, total: usize },
+    UnsupportedShortcut { name: String, hotkey: String },
+    DuplicateShortcut { name: String, hotkey: String },
+    AhkExeConverted { name: String },
+    UnsupportedMatcher { name: String, matcher: String },
+    ShellSyntax { name: String },
+    ScriptLauncher { name: String },
+    AhkVariable { name: String },
+}
+
+impl std::fmt::Display for ImportWarning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DuplicateKey { section, key } => write!(
+                f,
+                "{section}: 重复配置项 {key}，采用最后一个值。 / Duplicate key {key}; using last value."
+            ),
+            Self::UnknownKey { name, key } => write!(
+                f,
+                "{name}: 未识别的配置项 {key} 已忽略。 / Ignored unknown key {key}."
+            ),
+            Self::LaunchCmdPriority { name } => write!(
+                f,
+                "{name}: 已将 launchCmd 纳入候选；请确认命令与路径的优先级。 / Added launchCmd as first candidate; verify priority."
+            ),
+            Self::LaunchCandidatesTruncated { name, total } => write!(
+                f,
+                "{name}: 启动候选共 {total} 项，超过 8 项上限，已保留前 8 项。 / {total} launch candidates exceeded limit of 8; kept first 8."
+            ),
+            Self::UnsupportedShortcut { name, hotkey } => write!(
+                f,
+                "{name}: 无法转换原快捷键 {hotkey}，已留空，请手动设置。 / Could not convert shortcut {hotkey}; cleared."
+            ),
+            Self::DuplicateShortcut { name, hotkey } => write!(
+                f,
+                "{name}: 快捷键 {hotkey} 与其他导入项重复，保存前请修改。 / Shortcut {hotkey} conflicts with another imported item."
+            ),
+            Self::AhkExeConverted { name } => write!(
+                f,
+                "{name}: 已将 ahk_exe 转换为精确进程名匹配。 / Converted ahk_exe to exact process match."
+            ),
+            Self::UnsupportedMatcher { name, matcher } => write!(
+                f,
+                "{name}: 窗口规则 {matcher} 无法转换为精确进程名；此项已禁用，请改为实际进程名（例如 Code.exe）。 / Matcher {matcher} is unsupported; disabled."
+            ),
+            Self::ShellSyntax { name } => write!(
+                f,
+                "{name}: 请核对包含 shell 语法的命令；导入只保存配置，不执行命令。 / Review command containing shell syntax; import does not execute commands."
+            ),
+            Self::ScriptLauncher { name } => write!(
+                f,
+                "{name}: 请将脚本启动项改成实际 EXE（例如 Code.exe）；启动器不会隐式调用脚本 shell。 / Replace script launcher with an actual EXE."
+            ),
+            Self::AhkVariable { name } => write!(
+                f,
+                "{name}: 请将旧配置中的 A_ 变量和表达式替换成实际路径或受支持的环境变量。 / Replace legacy A_ variables with actual paths."
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportPreview {
     pub profiles: Vec<AppProfile>,
     pub warnings: Vec<String>,
 }
 
+/// Structured preview preserving typed warnings for localized UI presentation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetailedImportPreview {
+    pub profiles: Vec<AppProfile>,
+    pub warnings: Vec<ImportWarning>,
+}
+
 /// Parse an original WinGuake INI into profiles ready for review before saving.
 pub fn parse_ini(text: &str) -> Result<ImportPreview, String> {
+    let detailed = parse_ini_detailed(text)?;
+    Ok(ImportPreview {
+        profiles: detailed.profiles,
+        warnings: detailed
+            .warnings
+            .into_iter()
+            .map(|warning| warning.to_string())
+            .collect(),
+    })
+}
+
+/// Parse an original WinGuake INI while keeping typed warnings.
+pub fn parse_ini_detailed(text: &str) -> Result<DetailedImportPreview, String> {
     if text.len() > 1024 * 1024 || text.contains('\0') {
         return Err(
             "INI must be UTF-8 text under 1 MiB without NUL characters / INI 文件无效".into(),
@@ -60,7 +147,10 @@ pub fn parse_ini(text: &str) -> Result<ImportPreview, String> {
             .insert(key.clone(), value.trim().to_owned())
             .is_some()
         {
-            warnings.push(format!("{section}: 重复配置项 {key}，采用最后一个值。"));
+            warnings.push(ImportWarning::DuplicateKey {
+                section: section.clone(),
+                key,
+            });
         }
     }
 
@@ -101,7 +191,10 @@ pub fn parse_ini(text: &str) -> Result<ImportPreview, String> {
             .collect::<Vec<_>>();
         unknown.sort();
         for key in unknown {
-            warnings.push(format!("{name}: 未识别的配置项 {key} 已忽略。"));
+            warnings.push(ImportWarning::UnknownKey {
+                name: name.to_owned(),
+                key: key.clone(),
+            });
         }
 
         let base = section
@@ -132,11 +225,11 @@ pub fn parse_ini(text: &str) -> Result<ImportPreview, String> {
         let primary = if get("launchcmd").is_empty() {
             None
         } else {
-            Some(as_command(get("launchcmd"), &mut warnings, name)?)
+            Some(as_command(get("launchcmd"), false, &mut warnings, name)?)
         };
         let mut launch = paths
             .iter()
-            .map(|path| as_command(path, &mut warnings, name))
+            .map(|path| as_command(path, true, &mut warnings, name))
             .collect::<Result<Vec<_>, _>>()?;
         if let Some(primary) = primary {
             for candidate in &mut launch {
@@ -148,10 +241,17 @@ pub fn parse_ini(text: &str) -> Result<ImportPreview, String> {
                 launch.insert(0, primary);
             }
             if !paths.is_empty() {
-                warnings.push(format!(
-                    "{name}: 已将 launchCmd 纳入候选；请确认命令与路径的优先级。"
-                ));
+                warnings.push(ImportWarning::LaunchCmdPriority {
+                    name: name.to_owned(),
+                });
             }
+        }
+        if launch.len() > 8 {
+            warnings.push(ImportWarning::LaunchCandidatesTruncated {
+                name: name.to_owned(),
+                total: launch.len(),
+            });
+            launch.truncate(8);
         }
         if matcher.is_empty() || launch.is_empty() {
             return Err(format!(
@@ -165,10 +265,10 @@ pub fn parse_ini(text: &str) -> Result<ImportPreview, String> {
             match convert_hotkey(get("hotkey")) {
                 Ok(key) => key,
                 Err(_) => {
-                    warnings.push(format!(
-                        "{name}: 无法转换原快捷键 {}，已留空，请手动设置。",
-                        get("hotkey")
-                    ));
+                    warnings.push(ImportWarning::UnsupportedShortcut {
+                        name: name.to_owned(),
+                        hotkey: get("hotkey").to_owned(),
+                    });
                     String::new()
                 }
             }
@@ -176,9 +276,10 @@ pub fn parse_ini(text: &str) -> Result<ImportPreview, String> {
         let (matcher, matcher_supported) = import_matcher(matcher, name, &mut warnings);
         let enabled = !parse_bool(get("disable"), false, name)? && matcher_supported;
         if enabled && !hotkey.is_empty() && !shortcuts.insert(hotkey.clone()) {
-            warnings.push(format!(
-                "{name}: 快捷键 {hotkey} 与其他导入项重复，保存前请修改。"
-            ));
+            warnings.push(ImportWarning::DuplicateShortcut {
+                name: name.to_owned(),
+                hotkey: hotkey.clone(),
+            });
         }
         profiles.push(AppProfile {
             id,
@@ -204,7 +305,7 @@ pub fn parse_ini(text: &str) -> Result<ImportPreview, String> {
         ..Config::default()
     }
     .validate()?;
-    Ok(ImportPreview { profiles, warnings })
+    Ok(DetailedImportPreview { profiles, warnings })
 }
 
 fn parse_bool(value: &str, fallback: bool, label: &str) -> Result<bool, String> {
@@ -216,11 +317,13 @@ fn parse_bool(value: &str, fallback: bool, label: &str) -> Result<bool, String> 
     }
 }
 
-fn import_matcher(value: &str, label: &str, warnings: &mut Vec<String>) -> (String, bool) {
+fn import_matcher(value: &str, label: &str, warnings: &mut Vec<ImportWarning>) -> (String, bool) {
     let lower = value.to_ascii_lowercase();
     let normalized = if lower.starts_with("ahk_exe ") {
         let executable = value[8..].trim();
-        warnings.push(format!("{label}: 已将 ahk_exe 转换为精确进程名匹配。"));
+        warnings.push(ImportWarning::AhkExeConverted {
+            name: label.to_owned(),
+        });
         executable
     } else {
         value
@@ -232,7 +335,10 @@ fn import_matcher(value: &str, label: &str, warnings: &mut Vec<String>) -> (Stri
         || lower.starts_with("regex:")
         || normalized.contains(['*', '?'])
     {
-        warnings.push(format!("{label}: 窗口规则 {value} 无法转换为精确进程名；此项已禁用，请改为实际进程名（例如 Code.exe）。"));
+        warnings.push(ImportWarning::UnsupportedMatcher {
+            name: label.to_owned(),
+            matcher: value.to_owned(),
+        });
         return (value.to_owned(), false);
     }
     (normalized.to_owned(), true)
@@ -318,15 +424,43 @@ pub fn split_windows_command_line(command: &str) -> Result<Vec<String>, String> 
     Ok(result)
 }
 
-fn as_command(raw: &str, warnings: &mut Vec<String>, label: &str) -> Result<LaunchCommand, String> {
+fn has_embedded_exe_boundary(lower: &str) -> bool {
+    let Some(prefix) = lower.strip_suffix(".exe") else {
+        return false;
+    };
+    prefix.match_indices(".exe").any(|(idx, _)| {
+        prefix[idx + 4..]
+            .chars()
+            .next()
+            .is_some_and(char::is_whitespace)
+    })
+}
+
+fn has_command_flags(raw: &str) -> bool {
+    raw.split_whitespace()
+        .skip(1)
+        .any(|token| token.starts_with('-') || token.starts_with('/'))
+}
+
+fn as_command(
+    raw: &str,
+    from_launch_paths: bool,
+    warnings: &mut Vec<ImportWarning>,
+    label: &str,
+) -> Result<LaunchCommand, String> {
     // Original launchPaths entries often contained unquoted EXE paths with spaces.
-    let is_plain_exe = !raw.contains(['"', '\r', '\n'])
-        && raw.to_ascii_lowercase().ends_with(".exe")
-        && raw.contains(['\\', '/']);
+    // For launchCmd, avoid swallowing unquoted arguments that happen to end in `.exe`.
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let is_plain_exe = !trimmed.contains(['"', '\r', '\n', '&', '|', '<', '>'])
+        && lower.ends_with(".exe")
+        && trimmed.contains(['\\', '/'])
+        && !has_embedded_exe_boundary(&lower)
+        && (from_launch_paths || !has_command_flags(trimmed));
     let parts = if is_plain_exe {
-        vec![raw.trim().to_owned()]
+        vec![trimmed.to_owned()]
     } else {
-        split_windows_command_line(raw)?
+        split_windows_command_line(trimmed)?
     };
     let Some(executable) = parts.first().filter(|executable| !executable.is_empty()) else {
         return Err(format!("{label}: empty launch command / 启动命令为空"));
@@ -342,23 +476,23 @@ fn as_command(raw: &str, warnings: &mut Vec<String>, label: &str) -> Result<Laun
             "start" | "cmd" | "cmd.exe" | "powershell" | "powershell.exe" | "pwsh" | "pwsh.exe"
         )
     {
-        warnings.push(format!(
-            "{label}: 请核对包含 shell 语法的命令；导入只保存配置，不执行命令。"
-        ));
+        warnings.push(ImportWarning::ShellSyntax {
+            name: label.to_owned(),
+        });
     }
     if basename == "code"
         || [".bat", ".cmd", ".ps1", ".vbs", ".js"]
             .iter()
             .any(|suffix| basename.ends_with(suffix))
     {
-        warnings.push(format!(
-            "{label}: 请将脚本启动项改成实际 EXE（例如 Code.exe）；启动器不会隐式调用脚本 shell。"
-        ));
+        warnings.push(ImportWarning::ScriptLauncher {
+            name: label.to_owned(),
+        });
     }
     if raw.contains("A_") {
-        warnings.push(format!(
-            "{label}: 请将旧配置中的 A_ 变量和表达式替换成实际路径或受支持的环境变量。"
-        ));
+        warnings.push(ImportWarning::AhkVariable {
+            name: label.to_owned(),
+        });
     }
     Ok(LaunchCommand {
         executable: executable.clone(),
@@ -543,5 +677,42 @@ cycleContinuous=false
             assert!(!preview.profiles[0].enabled);
             assert!(preview.warnings.iter().any(|w| w.contains("此项已禁用")));
         }
+    }
+
+    #[test]
+    fn unquoted_launch_cmd_with_exe_arguments_is_split_and_candidates_cap_at_eight() {
+        let preview = parse_ini_detailed(
+            r#"[Cmd]
+exe=notepad.exe
+launchCmd=C:\Windows\System32\cmd.exe /c notepad.exe
+[Wrapper]
+exe=app.exe
+launchCmd=C:\Tools\run.exe --target app.exe
+[Many]
+exe=a.exe
+launchCmd=a0.exe
+launchPaths=a1.exe|a2.exe|a3.exe|a4.exe|a5.exe|a6.exe|a7.exe|a8.exe
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            preview.profiles[0].launch[0].executable,
+            r"C:\Windows\System32\cmd.exe"
+        );
+        assert_eq!(preview.profiles[0].launch[0].args, ["/c", "notepad.exe"]);
+        assert_eq!(
+            preview.profiles[1].launch[0].executable,
+            r"C:\Tools\run.exe"
+        );
+        assert_eq!(preview.profiles[1].launch[0].args, ["--target", "app.exe"]);
+        assert_eq!(preview.profiles[2].launch.len(), 8);
+        assert!(
+            preview
+                .warnings
+                .contains(&ImportWarning::LaunchCandidatesTruncated {
+                    name: "Many".into(),
+                    total: 9
+                })
+        );
     }
 }

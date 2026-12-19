@@ -2,7 +2,10 @@
 pub mod catalog;
 
 fn run() -> Result<(), String> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales");
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    let root = manifest_dir.join("../../locales");
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     match args.as_slice() {
         [] => {

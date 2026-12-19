@@ -1,5 +1,6 @@
 use crate::files;
 use std::{
+    collections::HashMap,
     ffi::{OsStr, OsString},
     fs,
     io::Read,
@@ -15,9 +16,40 @@ const MAX_ARCHIVE: u64 = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 20_000;
 const MAX_CHECKOUT_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_GIT_STDOUT: u64 = 4 * 1024 * 1024;
+const MAX_GIT_STDERR: u64 = 512 * 1024;
+const STDERR_REPORT_BYTES: u64 = 64 * 1024;
+
+/// Wrapper around `tempfile::TempDir` whose `Drop` falls back to
+/// `files::remove_dir_all_writable` when `TempDir::close` fails (e.g., on
+/// Windows when Git sets `FILE_ATTRIBUTE_READONLY` on `.git/objects/` packfiles).
+pub(crate) struct WritableTempDir(Option<tempfile::TempDir>);
+
+impl WritableTempDir {
+    fn new(temp: tempfile::TempDir) -> Self {
+        Self(Some(temp))
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        self.0
+            .as_ref()
+            .expect("temporary directory lives until drop")
+            .path()
+    }
+}
+
+impl Drop for WritableTempDir {
+    fn drop(&mut self) {
+        if let Some(temp) = self.0.take() {
+            let path = temp.path().to_path_buf();
+            if temp.close().is_err() {
+                let _ = files::remove_dir_all_writable(&path);
+            }
+        }
+    }
+}
 
 pub(crate) struct Checkout {
-    pub _temporary: tempfile::TempDir,
+    pub _temporary: WritableTempDir,
     pub tree: PathBuf,
     pub revision: String,
     pub blocked: Vec<String>,
@@ -41,10 +73,12 @@ impl Fetcher for GitFetcher {
         root: &Path,
         cancel: &AtomicBool,
     ) -> Result<Checkout, String> {
-        let temporary = tempfile::Builder::new()
-            .prefix("checkout-")
-            .tempdir_in(root)
-            .map_err(|e| e.to_string())?;
+        let temporary = WritableTempDir::new(
+            tempfile::Builder::new()
+                .prefix("checkout-")
+                .tempdir_in(root)
+                .map_err(|e| e.to_string())?,
+        );
         // Git for Windows does not accept verbatim Win32 paths consistently.
         // Keep Git's paths relative to this controlled temporary working
         // directory; Rust can retain canonical paths for filesystem access.
@@ -90,11 +124,12 @@ impl Fetcher for GitFetcher {
 }
 
 pub(crate) fn archive_repository(
-    temporary: tempfile::TempDir,
+    temporary: impl Into<WritableTempDir>,
     bare: &Path,
     revision: String,
     cancel: &AtomicBool,
 ) -> Result<Checkout, String> {
+    let temporary = temporary.into();
     let modes = run(
         temporary.path(),
         [
@@ -131,21 +166,30 @@ pub(crate) fn archive_repository(
     let mut checkout = read_archive(temporary, archive, revision, cancel)?;
     // Only the extracted tree is needed for later installs and updates. Drop
     // the shallow bare repository and archive so cached checkouts do not pin
-    // their full clone and archive for the life of the tray host.
-    let _ = fs::remove_dir_all(checkout._temporary.path().join("repository.git"));
+    // their full clone and archive for the life of the tray host. Use
+    // `remove_dir_all_writable` because Windows Git marks `.git` packfiles
+    // read-only.
+    let _ = files::remove_dir_all_writable(&checkout._temporary.path().join("repository.git"));
     let _ = fs::remove_file(checkout._temporary.path().join("source.tar"));
     checkout.blocked.extend(submodules);
     Ok(checkout)
 }
 
+impl From<tempfile::TempDir> for WritableTempDir {
+    fn from(temp: tempfile::TempDir) -> Self {
+        Self::new(temp)
+    }
+}
+
 /// `git archive` does not invoke checkout filters, hooks, or submodule commands.
 /// Extract each member ourselves; tar's path/link restoration APIs are not used.
 pub(crate) fn read_archive(
-    temporary: tempfile::TempDir,
+    temporary: impl Into<WritableTempDir>,
     archive_path: PathBuf,
     revision: String,
     cancel: &AtomicBool,
 ) -> Result<Checkout, String> {
+    let temporary = temporary.into();
     if fs::metadata(&archive_path)
         .map_err(|e| e.to_string())?
         .len()
@@ -160,6 +204,9 @@ pub(crate) fn read_archive(
     let mut size = 0u64;
     let mut count = 0;
     let mut blocked = Vec::new();
+    // Track lowercased paths so case-colliding entries anywhere in a repository
+    // become blocked rather than aborting discovery/update on Windows/macOS.
+    let mut seen_lower: HashMap<String, String> = HashMap::new();
     for entry in archive.entries().map_err(|e| e.to_string())? {
         if cancel.load(Ordering::Acquire) {
             return Err("Skills operation was cancelled".into());
@@ -168,6 +215,17 @@ pub(crate) fn read_archive(
         count += 1;
         if count > MAX_ENTRIES {
             return Err("Repository contains more than 20000 archive entries".into());
+        }
+        let kind = entry.header().entry_type();
+        // `git archive` emits a global pax header for the archive itself. It
+        // describes metadata, not a repository file, and must not count as a
+        // blocked entry (especially for a skill at the repository root).
+        if kind.is_pax_global_extensions()
+            || kind.is_pax_local_extensions()
+            || kind.is_gnu_longname()
+            || kind.is_gnu_longlink()
+        {
+            continue;
         }
         let path = entry.path().map_err(|e| e.to_string())?;
         let text = path
@@ -185,31 +243,35 @@ pub(crate) fn read_archive(
                 continue;
             }
         };
-        let kind = entry.header().entry_type();
-        // `git archive` emits a global pax header for the archive itself. It
-        // describes metadata, not a repository file, and must not count as a
-        // blocked entry (especially for a skill at the repository root).
-        if kind.is_pax_global_extensions()
-            || kind.is_pax_local_extensions()
-            || kind.is_gnu_longname()
-            || kind.is_gnu_longlink()
-        {
-            continue;
-        }
         if !kind.is_dir() && !kind.is_file() {
             blocked.push(text);
             continue;
+        }
+        let lower = text.to_lowercase();
+        if let Some(previous) = seen_lower.get(&lower) {
+            if previous != &text || !kind.is_dir() {
+                blocked.push(previous.clone());
+                blocked.push(text);
+                continue;
+            }
+        } else {
+            seen_lower.insert(lower, text.clone());
         }
         let destination = tree.join(relative);
         let parent = destination
             .parent()
             .ok_or("Missing archive member parent")?;
-        files::checked_path(&tree, parent, true)?;
+        if files::checked_path(&tree, parent, true).is_err() {
+            blocked.push(text);
+            continue;
+        }
         if kind.is_dir() {
             if !destination.exists() {
                 fs::create_dir(&destination).map_err(|e| e.to_string())?;
             }
-            files::metadata(&destination)?;
+            if !files::metadata(&destination).is_ok_and(|meta| meta.is_dir()) {
+                blocked.push(text);
+            }
             continue;
         }
         let entry_size = entry.size();
@@ -222,11 +284,18 @@ pub(crate) fn read_archive(
             blocked.push(text);
             continue;
         }
-        let mut output = fs::OpenOptions::new()
+        let mut output = match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&destination)
-            .map_err(|e| e.to_string())?;
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                blocked.push(text);
+                continue;
+            }
+            Err(error) => return Err(error.to_string()),
+        };
         let copied = std::io::copy(&mut (&mut entry).take(entry_size + 1), &mut output)
             .map_err(|e| e.to_string())?;
         if copied != entry_size {
@@ -288,9 +357,9 @@ where
         .env("GCM_INTERACTIVE", "never")
         .env("GIT_ASKPASS", "")
         .env("SSH_ASKPASS", "")
-        .arg("-c")
-        .arg(format!("core.hooksPath={}", hooks.display()))
         .args([
+            "-c",
+            "core.hooksPath=empty-hooks",
             "-c",
             "core.fsmonitor=false",
             "-c",
@@ -326,9 +395,10 @@ where
         .spawn()
         .map_err(|e| format!("Cannot start Git; install Git and ensure it is on PATH: {e}"))?;
     #[cfg(windows)]
-    let _job = match Job::attach(&child) {
+    let job = match Job::attach(&child) {
         Ok(job) => {
             if let Err(error) = resume(&child) {
+                job.terminate();
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(error);
@@ -357,9 +427,11 @@ where
             || errors
                 .as_file()
                 .metadata()
-                .is_ok_and(|m| m.len() > 64 * 1024)
+                .is_ok_and(|m| m.len() > MAX_GIT_STDERR)
             || archive.is_some_and(|p| fs::metadata(p).is_ok_and(|m| m.len() > MAX_ARCHIVE));
         if cancel.load(Ordering::Acquire) || start.elapsed() > Duration::from_secs(90) || exceeded {
+            #[cfg(windows)]
+            job.terminate();
             terminate(&mut child);
             return Err(if exceeded {
                 "Git output exceeded the repository size limit"
@@ -374,6 +446,8 @@ where
             Ok(Some(status)) => break status,
             Ok(None) => thread::sleep(Duration::from_millis(40)),
             Err(error) => {
+                #[cfg(windows)]
+                job.terminate();
                 terminate(&mut child);
                 return Err(format!("Cannot wait for Git: {error}"));
             }
@@ -384,7 +458,7 @@ where
     }
     let output = files::read_limited(log.path(), MAX_GIT_STDOUT)?;
     if !status.success() {
-        let stderr = files::read_limited(errors.path(), 64 * 1024)?;
+        let (stderr, _) = files::read_prefix(errors.path(), STDERR_REPORT_BYTES)?;
         return Err(format!(
             "Git failed: {}",
             files::limited(&String::from_utf8_lossy(&stderr), 500)
@@ -444,6 +518,12 @@ struct Job(windows_sys::Win32::Foundation::HANDLE);
 
 #[cfg(windows)]
 impl Job {
+    fn terminate(&self) {
+        unsafe {
+            windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0, 1);
+        }
+    }
+
     fn attach(child: &Child) -> Result<Self, String> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::{
@@ -490,6 +570,22 @@ impl Drop for Job {
     }
 }
 
+/// Evaluate `ResumeThread` previous suspend counts observed across threads of
+/// the freshly spawned suspended Git process. Injected AV/EDR threads return
+/// `0` (already running) and must not abort startup as long as at least one
+/// thread was suspended and resumed.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn classify_resume_counts(counts: &[u32]) -> Result<(), String> {
+    if counts.contains(&u32::MAX) {
+        return Err("Cannot resume Git thread".into());
+    }
+    if counts.iter().any(|&count| count >= 1) {
+        Ok(())
+    } else {
+        Err("Cannot locate suspended Git thread".into())
+    }
+}
+
 #[cfg(windows)]
 fn resume(child: &Child) -> Result<(), String> {
     use windows_sys::Win32::{
@@ -515,34 +611,39 @@ fn resume(child: &Child) -> Result<(), String> {
             ..Default::default()
         };
         let mut found = Thread32First(snapshot, &mut entry) != 0;
-        let mut result = Err("Cannot locate suspended Git thread".to_owned());
+        let mut counts = Vec::new();
+        let mut open_error = None;
         while found {
             if entry.th32OwnerProcessID == child.id() {
                 let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
                 if thread.is_null() {
-                    result = Err(format!(
-                        "Cannot open suspended Git thread: {}",
-                        std::io::Error::last_os_error()
-                    ));
-                } else {
-                    result = match ResumeThread(thread) {
-                        1 => Ok(()),
-                        u32::MAX => Err(format!(
-                            "Cannot resume Git: {}",
+                    open_error.get_or_insert_with(|| {
+                        format!(
+                            "Cannot open suspended Git thread: {}",
                             std::io::Error::last_os_error()
-                        )),
-                        count => Err(format!(
-                            "Git startup thread had an unexpected suspend count: {count}"
-                        )),
-                    };
+                        )
+                    });
+                } else {
+                    let count = ResumeThread(thread);
+                    let resume_error = (count == u32::MAX).then(std::io::Error::last_os_error);
                     CloseHandle(thread);
+                    counts.push(count);
+                    if let Some(error) = resume_error {
+                        CloseHandle(snapshot);
+                        return Err(format!("Cannot resume Git: {error}"));
+                    }
+                    if count >= 1 {
+                        break;
+                    }
                 }
-                break;
             }
             found = Thread32Next(snapshot, &mut entry) != 0;
         }
         CloseHandle(snapshot);
-        result
+        match classify_resume_counts(&counts) {
+            Ok(()) => Ok(()),
+            Err(error) => Err(open_error.unwrap_or(error)),
+        }
     }
 }
 

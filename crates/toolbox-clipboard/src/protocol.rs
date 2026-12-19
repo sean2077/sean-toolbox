@@ -7,6 +7,23 @@ use serde::{Deserialize, Serialize};
 pub const PROTO_VERSION: u16 = 3;
 pub const MAX_MANIFEST_ENTRIES: usize = 4096;
 pub const MAX_PATH_BYTES: usize = 1024;
+pub const MAX_ID_BYTES: usize = 64;
+
+/// Validate a peer-supplied offer/transfer identifier before using it in cache
+/// paths or clipboard metadata. Rejects path traversal, separators, dots, and
+/// control characters.
+pub fn validate_transfer_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || id.len() > MAX_ID_BYTES {
+        return Err("invalid transfer id length".into());
+    }
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(format!("unsafe transfer id: {id}"));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -82,6 +99,9 @@ impl Message {
 
 impl Manifest {
     pub fn validate(&self) -> Result<(), String> {
+        if self.entries.is_empty() {
+            return Err("manifest contains no files".into());
+        }
         if self.entries.len() > MAX_MANIFEST_ENTRIES {
             return Err(format!(
                 "too many files: {} (max {MAX_MANIFEST_ENTRIES})",
@@ -90,10 +110,8 @@ impl Manifest {
         }
         let mut total = 0u64;
         let mut seen = std::collections::HashSet::new();
+        let mut dir_prefixes = std::collections::HashSet::new();
         for entry in &self.entries {
-            if !seen.insert(entry.path.as_str()) {
-                return Err(format!("duplicate file path: {}", entry.path));
-            }
             if entry.path.is_empty() || entry.path.len() > MAX_PATH_BYTES {
                 return Err("invalid file path length".into());
             }
@@ -102,14 +120,42 @@ impl Manifest {
                 || entry.path.contains('\0')
                 || entry
                     .path
-                    .split('/')
-                    .any(|part| part == ".." || part.is_empty())
+                    .chars()
+                    .any(|c| c.is_control() || "<>:\"|?*".contains(c))
             {
                 return Err(format!("unsafe file path: {}", entry.path));
+            }
+            let parts: Vec<&str> = entry.path.split('/').collect();
+            if parts.iter().any(|part| {
+                part.is_empty() || *part == "." || *part == ".." || part.ends_with([' ', '.'])
+            }) {
+                return Err(format!("unsafe file path: {}", entry.path));
+            }
+            // Reject case-insensitive collisions so Linux -> Windows transfers
+            // never overwrite two distinct files into one NTFS entry.
+            let lower = entry.path.to_lowercase();
+            if !seen.insert(lower) {
+                return Err(format!("duplicate or colliding file path: {}", entry.path));
+            }
+            let mut prefix = String::new();
+            for part in &parts[..parts.len() - 1] {
+                if !prefix.is_empty() {
+                    prefix.push('/');
+                }
+                prefix.push_str(&part.to_lowercase());
+                dir_prefixes.insert(prefix.clone());
             }
             total = total
                 .checked_add(entry.size)
                 .ok_or_else(|| "file size overflow".to_string())?;
+        }
+        for entry in &self.entries {
+            if dir_prefixes.contains(&entry.path.to_lowercase()) {
+                return Err(format!(
+                    "file path collides with directory prefix: {}",
+                    entry.path
+                ));
+            }
         }
         if total != self.total_size {
             return Err("manifest total does not match entries".into());
@@ -209,7 +255,7 @@ mod tests {
 
     #[test]
     fn manifest_rejects_parent_and_absolute_paths() {
-        for path in ["../x", "/etc/passwd", "a\\b", "a//b", ""] {
+        for path in ["../x", "/etc/passwd", "a\\b", "a//b", "", "a/./b", "a\nb"] {
             let manifest = Manifest {
                 entries: vec![FileEntry {
                     path: path.into(),
@@ -218,6 +264,60 @@ mod tests {
                 total_size: 1,
             };
             assert!(manifest.validate().is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn manifest_rejects_empty_case_collisions_and_prefix_collisions() {
+        assert!(Manifest::default().validate().is_err());
+
+        let case_collision = Manifest {
+            entries: vec![
+                FileEntry {
+                    path: "dir/Readme.md".into(),
+                    size: 1,
+                },
+                FileEntry {
+                    path: "dir/readme.md".into(),
+                    size: 2,
+                },
+            ],
+            total_size: 3,
+        };
+        assert!(case_collision.validate().is_err());
+
+        let prefix_collision = Manifest {
+            entries: vec![
+                FileEntry {
+                    path: "dir/item".into(),
+                    size: 1,
+                },
+                FileEntry {
+                    path: "dir/ITEM/child.txt".into(),
+                    size: 2,
+                },
+            ],
+            total_size: 3,
+        };
+        assert!(prefix_collision.validate().is_err());
+    }
+
+    #[test]
+    fn transfer_id_validation_rejects_traversal_and_absolute_paths() {
+        assert!(validate_transfer_id("0123456789abcdef").is_ok());
+        assert!(validate_transfer_id("offer_1-a").is_ok());
+        for bad in [
+            "",
+            "..",
+            "../escape",
+            "/etc/passwd",
+            "C:/Windows",
+            "a/b",
+            "a\\b",
+            "id.tmp",
+            "a\0b",
+        ] {
+            assert!(validate_transfer_id(bad).is_err(), "{bad}");
         }
     }
 }

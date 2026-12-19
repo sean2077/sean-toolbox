@@ -4,13 +4,19 @@ use rand::RngCore;
 use snow::{Builder, TransportState, params::NoiseParams};
 use std::{
     fs,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     net::TcpStream,
     path::Path,
+    time::{Duration, Instant},
 };
 
 pub const KEY_BYTES: usize = 32;
 const MAX_HANDSHAKE: usize = 65535;
+/// `Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s` empty-payload handshake messages are
+/// strictly 48 bytes; cap inbound handshake frames well below 64 KiB so
+/// unauthenticated peers cannot hold handshake slots with 64 KiB trickle frames.
+pub const MAX_HANDSHAKE_MESSAGE: usize = 256;
+const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 pub enum CryptoError {
@@ -86,11 +92,19 @@ pub struct Session {
 
 impl Session {
     pub fn initiator(stream: &mut TcpStream, psk: &[u8; KEY_BYTES]) -> Result<Self, CryptoError> {
+        Self::initiator_with_deadline(stream, psk, Instant::now() + DEFAULT_HANDSHAKE_TIMEOUT)
+    }
+
+    pub fn initiator_with_deadline(
+        stream: &mut TcpStream,
+        psk: &[u8; KEY_BYTES],
+        deadline: Instant,
+    ) -> Result<Self, CryptoError> {
         let mut handshake = Builder::new(params()).psk(0, psk).build_initiator()?;
-        let mut buffer = vec![0u8; MAX_HANDSHAKE];
+        let mut buffer = vec![0u8; MAX_HANDSHAKE_MESSAGE];
         let len = handshake.write_message(&[], &mut buffer)?;
-        write_handshake(stream, &buffer[..len])?;
-        let message = read_handshake(stream)?;
+        write_handshake_deadline(stream, &buffer[..len], deadline)?;
+        let message = read_handshake_deadline(stream, deadline)?;
         handshake.read_message(&message, &mut buffer)?;
         Ok(Self {
             transport: handshake.into_transport_mode()?,
@@ -98,12 +112,20 @@ impl Session {
     }
 
     pub fn responder(stream: &mut TcpStream, psk: &[u8; KEY_BYTES]) -> Result<Self, CryptoError> {
+        Self::responder_with_deadline(stream, psk, Instant::now() + DEFAULT_HANDSHAKE_TIMEOUT)
+    }
+
+    pub fn responder_with_deadline(
+        stream: &mut TcpStream,
+        psk: &[u8; KEY_BYTES],
+        deadline: Instant,
+    ) -> Result<Self, CryptoError> {
         let mut handshake = Builder::new(params()).psk(0, psk).build_responder()?;
-        let message = read_handshake(stream)?;
-        let mut buffer = vec![0u8; MAX_HANDSHAKE];
+        let message = read_handshake_deadline(stream, deadline)?;
+        let mut buffer = vec![0u8; MAX_HANDSHAKE_MESSAGE];
         handshake.read_message(&message, &mut buffer)?;
         let len = handshake.write_message(&[], &mut buffer)?;
-        write_handshake(stream, &buffer[..len])?;
+        write_handshake_deadline(stream, &buffer[..len], deadline)?;
         Ok(Self {
             transport: handshake.into_transport_mode()?,
         })
@@ -154,21 +176,97 @@ impl Session {
     }
 }
 
-fn write_handshake(stream: &mut TcpStream, message: &[u8]) -> Result<(), CryptoError> {
+fn remaining_budget(deadline: Instant) -> Result<Duration, std::io::Error> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(std::io::Error::new(
+            ErrorKind::TimedOut,
+            "handshake deadline exceeded",
+        ));
+    }
+    Ok(remaining)
+}
+
+/// Read `buffer.len()` bytes from `stream` under a strict overall `deadline`,
+/// updating `SO_RCVTIMEO` on every read so slow-drip peers cannot reset it.
+pub(crate) fn read_exact_deadline(
+    stream: &mut TcpStream,
+    buffer: &mut [u8],
+    deadline: Instant,
+) -> Result<(), std::io::Error> {
+    let mut offset = 0;
+    while offset < buffer.len() {
+        let remaining = remaining_budget(deadline)?;
+        stream.set_read_timeout(Some(remaining))?;
+        match stream.read(&mut buffer[offset..]) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    ErrorKind::UnexpectedEof,
+                    "peer closed the connection",
+                ));
+            }
+            Ok(count) => offset += count,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn write_all_deadline(
+    stream: &mut TcpStream,
+    bytes: &[u8],
+    deadline: Instant,
+) -> Result<(), std::io::Error> {
+    let mut offset = 0;
+    while offset < bytes.len() {
+        let remaining = remaining_budget(deadline)?;
+        stream.set_write_timeout(Some(remaining))?;
+        match stream.write(&bytes[offset..]) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    ErrorKind::WriteZero,
+                    "failed to write handshake bytes",
+                ));
+            }
+            Ok(count) => offset += count,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn write_handshake_deadline(
+    stream: &mut TcpStream,
+    message: &[u8],
+    deadline: Instant,
+) -> Result<(), CryptoError> {
+    if message.len() > MAX_HANDSHAKE_MESSAGE {
+        return Err(CryptoError::InvalidKey("handshake message too large"));
+    }
     let length = u16::try_from(message.len())
         .map_err(|_| CryptoError::InvalidKey("handshake message too large"))?;
-    stream.write_all(&length.to_be_bytes())?;
-    stream.write_all(message)?;
+    let mut packet = Vec::with_capacity(2 + message.len());
+    packet.extend_from_slice(&length.to_be_bytes());
+    packet.extend_from_slice(message);
+    write_all_deadline(stream, &packet, deadline)?;
     stream.flush()?;
     Ok(())
 }
 
-fn read_handshake(stream: &mut TcpStream) -> Result<Vec<u8>, CryptoError> {
+fn read_handshake_deadline(
+    stream: &mut TcpStream,
+    deadline: Instant,
+) -> Result<Vec<u8>, CryptoError> {
     let mut length = [0u8; 2];
-    stream.read_exact(&mut length)?;
+    read_exact_deadline(stream, &mut length, deadline)?;
     let length = u16::from_be_bytes(length) as usize;
+    if length == 0 || length > MAX_HANDSHAKE_MESSAGE {
+        return Err(CryptoError::InvalidKey("invalid handshake message length"));
+    }
     let mut message = vec![0u8; length];
-    stream.read_exact(&mut message)?;
+    read_exact_deadline(stream, &mut message, deadline)?;
     Ok(message)
 }
 
@@ -231,5 +329,55 @@ mod tests {
         });
         assert!(Session::initiator(&mut client, &key).is_err());
         server_thread.join().unwrap();
+    }
+
+    #[test]
+    fn oversized_or_zero_handshake_length_is_rejected_immediately() {
+        let key = generate_key();
+        for bad_len in [0u16, (MAX_HANDSHAKE_MESSAGE + 1) as u16, u16::MAX] {
+            let (mut client, mut server) = stream_pair();
+            client.write_all(&bad_len.to_be_bytes()).unwrap();
+            let err = Session::responder_with_deadline(
+                &mut server,
+                &key,
+                Instant::now() + Duration::from_secs(2),
+            );
+            assert!(
+                matches!(err, Err(CryptoError::InvalidKey(_))),
+                "bad_len={bad_len}: {:?}",
+                err.err()
+            );
+        }
+    }
+
+    #[test]
+    fn slow_drip_handshake_enforces_overall_deadline() {
+        let key = generate_key();
+        let (mut client, mut server) = stream_pair();
+        let trickle = thread::spawn(move || {
+            // Announce 48 bytes and trickle 1 byte every 50 ms — would keep
+            // resetting a per-read timeout indefinitely without an overall deadline.
+            let _ = client.write_all(&48u16.to_be_bytes());
+            for _ in 0..48 {
+                if client.write_all(&[0u8]).is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let started = Instant::now();
+        let result = Session::responder_with_deadline(
+            &mut server,
+            &key,
+            started + Duration::from_millis(250),
+        );
+        let elapsed = started.elapsed();
+        assert!(result.is_err());
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "slow-drip handshake should fail near 250ms deadline, took {elapsed:?}"
+        );
+        drop(server);
+        let _ = trickle.join();
     }
 }

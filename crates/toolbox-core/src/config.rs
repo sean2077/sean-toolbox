@@ -506,6 +506,38 @@ impl From<LegacyConfig> for Config {
     }
 }
 
+/// Why a clipboard configuration is rejected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipboardConfigError {
+    InvalidMaxTransferBytes,
+    InvalidListenAddress(String),
+    InvalidPeerAddress(String),
+    InvalidSuspendConfig(String),
+}
+
+impl std::fmt::Display for ClipboardConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidMaxTransferBytes => {
+                f.write_str("max transfer must be between 1 byte and 1 GiB")
+            }
+            Self::InvalidListenAddress(address) => {
+                write!(f, "invalid listen address: {address}")
+            }
+            Self::InvalidPeerAddress(peer) => {
+                if peer.trim().is_empty() {
+                    f.write_str("peer must be host:port when connecting")
+                } else {
+                    write!(f, "peer must be host:port when connecting: {peer}")
+                }
+            }
+            Self::InvalidSuspendConfig(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for ClipboardConfigError {}
+
 /// Why a configuration is rejected. `Display` is the stable English
 /// diagnostic shared by the host, IPC and logs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -525,7 +557,7 @@ pub enum ConfigError {
     LaunchCandidates(String),
     InvalidLaunchCommand(String),
     InvalidVsCodePath,
-    Clipboard(String),
+    Clipboard(ClipboardConfigError),
 }
 
 impl std::fmt::Display for ConfigError {
@@ -575,10 +607,14 @@ impl Config {
         if self.ui.idle_seconds > 3600 {
             return Err(ConfigError::IdleTimeout);
         }
-        let launcher =
-            HotkeySpec::parse(&self.projects.hotkey).map_err(ConfigError::LauncherShortcut)?;
         let mut hotkeys = HashSet::new();
-        hotkeys.insert(launcher.canonical());
+        if self.projects.enabled {
+            let launcher =
+                HotkeySpec::parse(&self.projects.hotkey).map_err(ConfigError::LauncherShortcut)?;
+            hotkeys.insert(launcher.canonical());
+        } else if !self.projects.hotkey.is_empty() {
+            HotkeySpec::parse(&self.projects.hotkey).map_err(ConfigError::LauncherShortcut)?;
+        }
         let mut ids = HashSet::new();
         for p in &self.windows.profiles {
             if !(10..=100).contains(&p.quake.width_percent)
@@ -653,8 +689,50 @@ impl Config {
             || self.clipboard.max_transfer_bytes > 1024 * 1024 * 1024
         {
             return Err(ConfigError::Clipboard(
-                "max transfer must be between 1 byte and 1 GiB".into(),
+                ClipboardConfigError::InvalidMaxTransferBytes,
             ));
+        }
+        if !is_valid_clipboard_address_chars(&self.clipboard.listen) {
+            return Err(ConfigError::Clipboard(
+                ClipboardConfigError::InvalidListenAddress(self.clipboard.listen.clone()),
+            ));
+        }
+        if !is_valid_clipboard_address_chars(&self.clipboard.peer) {
+            return Err(ConfigError::Clipboard(
+                ClipboardConfigError::InvalidPeerAddress(self.clipboard.peer.clone()),
+            ));
+        }
+        if self.clipboard.suspend.processes.len() > 128 {
+            return Err(ConfigError::Clipboard(
+                ClipboardConfigError::InvalidSuspendConfig(
+                    "at most 128 suspend processes are supported".into(),
+                ),
+            ));
+        }
+        if self.clipboard.suspend.uu_child.len() > 64 {
+            return Err(ConfigError::Clipboard(
+                ClipboardConfigError::InvalidSuspendConfig(
+                    "at most 64 uu_child processes are supported".into(),
+                ),
+            ));
+        }
+        for name in self
+            .clipboard
+            .suspend
+            .processes
+            .iter()
+            .chain(self.clipboard.suspend.uu_child.iter())
+        {
+            if name.trim().is_empty()
+                || name.len() > 256
+                || name.bytes().any(|b| b == 0 || b.is_ascii_control())
+            {
+                return Err(ConfigError::Clipboard(
+                    ClipboardConfigError::InvalidSuspendConfig(format!(
+                        "invalid suspend process name: {name}"
+                    )),
+                ));
+            }
         }
         if self.clipboard.enabled {
             match self.clipboard.role {
@@ -665,17 +743,13 @@ impl Config {
                         .parse::<std::net::SocketAddr>()
                         .is_err() =>
                 {
-                    return Err(ConfigError::Clipboard(format!(
-                        "invalid listen address: {}",
-                        self.clipboard.listen
-                    )));
-                }
-                ClipboardRole::Connect
-                    if self.clipboard.peer.trim().is_empty()
-                        || !self.clipboard.peer.contains(':') =>
-                {
                     return Err(ConfigError::Clipboard(
-                        "peer must be host:port when connecting".into(),
+                        ClipboardConfigError::InvalidListenAddress(self.clipboard.listen.clone()),
+                    ));
+                }
+                ClipboardRole::Connect if !is_valid_peer_address(&self.clipboard.peer) => {
+                    return Err(ConfigError::Clipboard(
+                        ClipboardConfigError::InvalidPeerAddress(self.clipboard.peer.clone()),
                     ));
                 }
                 _ => {}
@@ -683,6 +757,46 @@ impl Config {
         }
         Ok(())
     }
+}
+
+/// True when a clipboard address stays within the 512-byte budget and contains
+/// no NUL or ASCII control characters, matching [`Config::check`].
+pub fn is_valid_clipboard_address_chars(value: &str) -> bool {
+    value.len() <= 512 && !value.bytes().any(|b| b == 0 || b.is_ascii_control())
+}
+
+/// True when `peer` is a valid `host:port` (or `[ipv6]:port`) peer address
+/// with a non-zero port, matching [`Config::check`].
+pub fn is_valid_peer_address(peer: &str) -> bool {
+    if peer.is_empty()
+        || peer.len() > 512
+        || peer
+            .bytes()
+            .any(|b| b == 0 || b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return false;
+    }
+    let (host, port_str) = if let Some(rest) = peer.strip_prefix('[') {
+        let Some((ipv6, port)) = rest.split_once("]:") else {
+            return false;
+        };
+        if ipv6.parse::<std::net::Ipv6Addr>().is_err() {
+            return false;
+        }
+        (ipv6, port)
+    } else {
+        let Some((host, port)) = peer.rsplit_once(':') else {
+            return false;
+        };
+        if host.is_empty() || host.contains([':', '[', ']']) {
+            return false;
+        }
+        (host, port)
+    };
+    if host.is_empty() || port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    matches!(port_str.parse::<u16>(), Ok(1..=65535))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1032,23 +1146,91 @@ mod tests {
     fn clipboard_validation_checks_limit_and_role_addresses() {
         let mut config = Config::default();
         config.clipboard.max_transfer_bytes = 0;
-        assert!(config.check().is_err());
+        assert_eq!(
+            config.check(),
+            Err(ConfigError::Clipboard(
+                ClipboardConfigError::InvalidMaxTransferBytes
+            ))
+        );
         config.clipboard.max_transfer_bytes = 1024 * 1024 * 1024 + 1;
-        assert!(config.check().is_err());
+        assert_eq!(
+            config.check(),
+            Err(ConfigError::Clipboard(
+                ClipboardConfigError::InvalidMaxTransferBytes
+            ))
+        );
 
         config.clipboard.max_transfer_bytes = 1024 * 1024 * 1024;
         config.clipboard.enabled = true;
         config.clipboard.role = ClipboardRole::Listen;
         config.clipboard.listen = "not-an-address".into();
-        assert!(config.check().is_err());
+        assert_eq!(
+            config.check(),
+            Err(ConfigError::Clipboard(
+                ClipboardConfigError::InvalidListenAddress("not-an-address".into())
+            ))
+        );
         config.clipboard.listen = "127.0.0.1:24802".into();
         assert!(config.check().is_ok());
 
         config.clipboard.role = ClipboardRole::Connect;
-        config.clipboard.peer = "u26".into();
-        assert!(config.check().is_err());
-        config.clipboard.peer = "192.168.62.38:24802".into();
+        for invalid in [
+            "",
+            ":",
+            "u26",
+            "host:",
+            ":24802",
+            "host:abc",
+            "host:0",
+            "host:70000",
+            "host:+24802",
+            "[::1]",
+            "[not-ipv6]:24802",
+            "192.168.1.2:24802 ",
+            "192.168.1.2:24802\0",
+        ] {
+            config.clipboard.peer = invalid.into();
+            assert!(
+                matches!(
+                    config.check(),
+                    Err(ConfigError::Clipboard(
+                        ClipboardConfigError::InvalidPeerAddress(_)
+                    ))
+                ),
+                "expected error for peer {invalid:?}"
+            );
+        }
+        for valid in [
+            "192.168.62.38:24802",
+            "workstation.local:24802",
+            "[::1]:24802",
+        ] {
+            config.clipboard.peer = valid.into();
+            assert!(config.check().is_ok(), "expected ok for peer {valid:?}");
+        }
+
+        config.clipboard.suspend.processes.push("bad\0proc".into());
+        assert!(matches!(
+            config.check(),
+            Err(ConfigError::Clipboard(
+                ClipboardConfigError::InvalidSuspendConfig(_)
+            ))
+        ));
+    }
+
+    #[test]
+    fn disabled_projects_module_releases_launcher_shortcut_and_allows_empty() {
+        let mut config = Config::default();
+        config.projects.enabled = false;
+        config.windows.profiles[0].hotkey = config.projects.hotkey.clone();
         assert!(config.check().is_ok());
+        config.projects.hotkey.clear();
+        assert!(config.check().is_ok());
+        config.projects.hotkey = "not-a-key".into();
+        assert!(matches!(
+            config.check(),
+            Err(ConfigError::LauncherShortcut(_))
+        ));
     }
 
     #[test]

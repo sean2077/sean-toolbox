@@ -17,5 +17,5 @@ exec xvfb-run -a -s '-screen 0 1280x800x24' bash -c '
     if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id"; then break; fi
     sleep 0.05
   done
-  cargo test -p toolbox-windows native_x11_smoke -- --ignored --nocapture
+  cargo test --locked -p toolbox-windows native_x11_smoke -- --ignored --nocapture
 '

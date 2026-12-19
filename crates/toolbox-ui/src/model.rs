@@ -53,6 +53,68 @@ pub fn program_suggestion(path: &str, platform: Platform) -> (String, Option<Str
     (name, matcher)
 }
 
+/// Map US-layout shifted digit symbols back to their physical digit keys so
+/// combinations like `Ctrl+Shift+1` can be recorded cleanly.
+fn shifted_digit_key(character: char) -> Option<char> {
+    match character {
+        '!' => Some('1'),
+        '@' => Some('2'),
+        '#' => Some('3'),
+        '$' => Some('4'),
+        '%' => Some('5'),
+        '^' => Some('6'),
+        '&' => Some('7'),
+        '*' => Some('8'),
+        '(' => Some('9'),
+        ')' => Some('0'),
+        _ => None,
+    }
+}
+
+/// Map standard macOS US-layout Option+letter/digit characters back to their
+/// underlying ASCII key so `Alt+T`, `Alt+1`, etc. can be recorded.
+fn macos_option_key(character: char) -> Option<char> {
+    match character {
+        'å' | 'Å' => Some('A'),
+        '∫' => Some('B'),
+        'ç' | 'Ç' => Some('C'),
+        '∂' => Some('D'),
+        '´' => Some('E'),
+        'ƒ' => Some('F'),
+        '©' => Some('G'),
+        '˙' => Some('H'),
+        'ˆ' => Some('I'),
+        '∆' => Some('J'),
+        '˚' => Some('K'),
+        '¬' => Some('L'),
+        'µ' => Some('M'),
+        '˜' => Some('N'),
+        'ø' | 'Ø' => Some('O'),
+        'π' => Some('P'),
+        'œ' | 'Œ' => Some('Q'),
+        '®' => Some('R'),
+        'ß' => Some('S'),
+        '†' => Some('T'),
+        '¨' => Some('U'),
+        '√' => Some('V'),
+        '∑' => Some('W'),
+        '≈' => Some('X'),
+        '¥' => Some('Y'),
+        'Ω' => Some('Z'),
+        '¡' => Some('1'),
+        '™' => Some('2'),
+        '£' => Some('3'),
+        '¢' => Some('4'),
+        '∞' => Some('5'),
+        '§' => Some('6'),
+        '¶' => Some('7'),
+        '•' => Some('8'),
+        'ª' => Some('9'),
+        'º' => Some('0'),
+        _ => None,
+    }
+}
+
 /// Convert Slint's logical key event to the existing configuration syntax.
 /// Slint swaps Control/Meta on macOS for cross-platform UI shortcuts; global
 /// registrations use the physical Control/Command meaning instead.
@@ -89,6 +151,13 @@ pub fn recorded_shortcut(
     }
     let key = if character.is_ascii_alphanumeric() {
         character.to_ascii_uppercase().to_string()
+    } else if shift && let Some(digit) = shifted_digit_key(character) {
+        digit.to_string()
+    } else if platform == Platform::Macos
+        && alt
+        && let Some(base) = macos_option_key(character)
+    {
+        base.to_string()
     } else if character == char::from(Key::Space) {
         "SPACE".to_owned()
     } else if character == char::from(Key::Tab) || character == char::from(Key::Backtab) {
@@ -129,7 +198,7 @@ pub fn shortcut_problem(
     active: bool,
     launcher: bool,
 ) -> Option<toolbox_i18n::Message> {
-    if value.trim().is_empty() && !launcher {
+    if value.trim().is_empty() && (!launcher || !active) {
         return None;
     }
     let Ok(key) = HotkeySpec::parse(value) else {
@@ -140,6 +209,7 @@ pub fn shortcut_problem(
     }
     let canonical = key.canonical();
     if !launcher
+        && config.projects.enabled
         && HotkeySpec::parse(&config.projects.hotkey)
             .is_ok_and(|other| other.canonical() == canonical)
     {
@@ -164,7 +234,7 @@ pub fn shortcut_problem(
 pub struct ImportedConfig {
     pub profiles: Vec<AppProfile>,
     pub config: Option<Config>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<toolbox_core::import::ImportWarning>,
     pub filename: String,
 }
 
@@ -185,7 +255,7 @@ impl ImportedConfig {
                 filename,
             })
         } else {
-            let preview = toolbox_core::import::parse_ini(text)?;
+            let preview = toolbox_core::import::parse_ini_detailed(text)?;
             Ok(Self {
                 profiles: preview.profiles,
                 config: None,
@@ -307,7 +377,7 @@ impl ImportedConfig {
         if !self.warnings.is_empty() {
             out.push_str(&messages::import_notes().render(locale));
             for warning in &self.warnings {
-                out.push_str(&format!("• {warning}\n"));
+                out.push_str(&format!("• {}\n", UiText::from(warning).render(locale)));
             }
         }
         out
@@ -547,6 +617,19 @@ mod tests {
         );
         assert!(recorded_shortcut("a", false, false, false, false, Platform::Windows).is_err());
         assert!(recorded_shortcut("中", true, false, false, false, Platform::Windows).is_err());
+        assert_eq!(
+            recorded_shortcut("!", true, false, true, false, Platform::Windows).unwrap(),
+            Some("Ctrl+Shift+1".into())
+        );
+        assert_eq!(
+            recorded_shortcut(")", true, false, true, false, Platform::Linux).unwrap(),
+            Some("Ctrl+Shift+0".into())
+        );
+        assert_eq!(
+            recorded_shortcut("†", false, true, false, false, Platform::Macos).unwrap(),
+            Some("Alt+T".into())
+        );
+        assert!(recorded_shortcut("†", false, true, false, false, Platform::Windows).is_err());
     }
 
     #[test]
@@ -762,6 +845,54 @@ mod tests {
         assert!(
             ImportedConfig::parse(r#"{"schema_version":1,"unexpected":"no"}"#, "a.json".into())
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn ini_import_warnings_render_in_selected_locale() {
+        let imported = ImportedConfig::parse(
+            "[Code]\nexe=ahk_exe Code.exe\nlaunchCmd=Code.exe\nunknown=1\n",
+            "legacy.ini".into(),
+        )
+        .unwrap();
+        let en = imported.summary(Locale::En);
+        assert!(en.contains("• Code: Ignored unknown key unknown.\n"));
+        assert!(en.contains("• Code: Converted ahk_exe to an exact process name match.\n"));
+        assert!(!en.contains("未识别"));
+        let zh = imported.summary(Locale::ZhCn);
+        assert!(zh.contains("• Code：未识别的配置项 unknown 已忽略。\n"));
+        assert!(zh.contains("• Code：已将 ahk_exe 转换为精确进程名匹配。\n"));
+        assert!(!zh.contains("Ignored unknown key"));
+    }
+
+    #[test]
+    fn disabled_projects_allows_empty_launcher_shortcut_and_releases_it_for_profiles() {
+        let mut config = Config::default();
+        config.projects.enabled = false;
+        let launcher_key = config.projects.hotkey.clone();
+
+        // Empty launcher shortcut is valid when Recent Projects is disabled.
+        assert_eq!(shortcut_problem("", &config, None, false, true), None);
+        // Non-empty invalid syntax is still rejected even when disabled.
+        assert_eq!(
+            shortcut_problem("not-a-key", &config, None, false, true),
+            Some(messages::shortcut_supported_keys())
+        );
+        // Empty launcher shortcut is rejected when Recent Projects is enabled.
+        assert_eq!(
+            shortcut_problem("", &config, None, true, true),
+            Some(messages::shortcut_supported_keys())
+        );
+        // An active app profile can reuse the launcher shortcut while projects is disabled.
+        assert_eq!(
+            shortcut_problem(&launcher_key, &config, None, true, false),
+            None
+        );
+        // Re-enabling projects restores conflict detection for app profiles.
+        config.projects.enabled = true;
+        assert_eq!(
+            shortcut_problem(&launcher_key, &config, None, true, false),
+            Some(messages::shortcut_conflict_launcher())
         );
     }
 }

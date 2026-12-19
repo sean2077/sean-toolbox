@@ -14,7 +14,9 @@ Matchers are literal application identifiers, compared case-insensitively.
 | macOS | Bundle ID, application display name, executable filename or path | Accessibility window objects and AppKit application activation | Accessibility permission for the host executable |
 | Linux X11 | WM_CLASS instance/class or process executable filename/path | EWMH/ICCCM requests through x11rb and client/process identity checks | X11 with an EWMH window manager |
 
-Native Wayland window control is unavailable.
+Native Wayland window control is unavailable in this crate; on KDE Plasma
+Wayland, the host provides global shortcuts and application window switching via
+its KWin backend (`crates/toolbox-host/src/wayland.rs`).
 
 ## Toggle behavior
 
@@ -77,8 +79,9 @@ to the target application.
 For Windows profiles whose launch candidates all name `wezterm` or `wezterm-gui`
 (with or without `.exe`), enabling Quake prepares an isolated GUI instance at
 runtime. The saved profile retains the user's shortcut, arguments and working
-directory. New Windows configurations enable this mode for the default `F3`
-terminal profile.
+directory. New Windows configurations enable this mode for the default WezTerm
+profile, which starts without a bound shortcut so it does not conflict with a
+native WezTerm quake hotkey.
 
 The launcher uses `wezterm-gui.exe`, `start --always-new-process` and a window
 class derived from the profile ID: `org.sean2077.sean-toolbox.quake.<id>`. The

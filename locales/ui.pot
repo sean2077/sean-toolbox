@@ -132,11 +132,6 @@ msgctxt "ui.launcher.selected_result_and_match_count"
 msgid "Selected result and match count"
 msgstr ""
 
-#: crates/toolbox-ui/ui/launcher.slint:197
-msgctxt "ui.launcher.settings_ctrl"
-msgid "Settings · Ctrl+,"
-msgstr ""
-
 #: crates/toolbox-ui/ui/launcher.slint:208
 msgctxt "ui.launcher.recent_heading"
 msgid "Recent projects"
@@ -248,11 +243,6 @@ msgstr ""
 #: crates/toolbox-ui/ui/launcher.slint:370
 msgctxt "ui.launcher.details"
 msgid "Project details · Alt+Enter"
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:383
-msgctxt "ui.launcher.refresh_projects_ctrl_r"
-msgid "Refresh projects · Ctrl+R"
 msgstr ""
 
 #: crates/toolbox-ui/ui/main.slint:69
@@ -1072,11 +1062,6 @@ msgstr ""
 #: crates/toolbox-ui/ui/main.slint:1094
 msgctxt "ui.clipboard.refresh"
 msgid "Refresh"
-msgstr ""
-
-#: crates/toolbox-ui/ui/main.slint:1095
-msgctxt "ui.clipboard.save"
-msgid "Save clipboard settings"
 msgstr ""
 
 #: crates/toolbox-ui/ui/main.slint:1102

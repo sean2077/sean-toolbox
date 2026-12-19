@@ -16,14 +16,16 @@ use std::{
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::Sender,
     },
     thread,
     time::{Duration, Instant},
 };
 use wayland_client::{
-    Connection, Dispatch, Proxy, QueueHandle, event_created_child,
+    Connection, Dispatch, Proxy, QueueHandle,
+    backend::WaylandError,
+    event_created_child,
     protocol::{
         wl_registry::{self, WlRegistry},
         wl_seat::{self, WlSeat},
@@ -38,8 +40,44 @@ use wayland_protocols::ext::data_control::v1::client::{
 
 const READ_DEADLINE: Duration = Duration::from_secs(2);
 const MAX_READ_BYTES: usize = 64 * 1024 * 1024;
+const MAX_WRITER_THREADS: usize = 16;
 const PASSWORD_HINT_MIME: &str = "x-kde-passwordManagerHint";
 const FILE_MIMES: [&str; 2] = ["text/uri-list", "x-special/gnome-copied-files"];
+
+enum PendingAction {
+    Write(ClipboardContent),
+    OfferFiles(String, Fetcher),
+}
+
+fn is_secret_hint(bytes: &[u8]) -> bool {
+    let trimmed = bytes.trim_ascii();
+    let trimmed = trimmed.strip_suffix(b"\0").unwrap_or(trimmed).trim_ascii();
+    trimmed.eq_ignore_ascii_case(b"secret")
+}
+
+struct WriterGuard(Arc<AtomicUsize>);
+
+impl Drop for WriterGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn try_acquire_writer(active: &Arc<AtomicUsize>) -> Option<WriterGuard> {
+    let mut current = active.load(Ordering::Acquire);
+    while current < MAX_WRITER_THREADS {
+        match active.compare_exchange_weak(
+            current,
+            current + 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return Some(WriterGuard(active.clone())),
+            Err(observed) => current = observed,
+        }
+    }
+    None
+}
 
 pub fn backend() -> Result<Box<dyn Backend>, String> {
     Ok(Box::new(LinuxBackend::new()))
@@ -52,8 +90,7 @@ pub struct LinuxBackend {
 
 struct Inner {
     latest: Mutex<Option<ReadContent>>,
-    pending_write: Mutex<Option<ClipboardContent>>,
-    pending_files: Mutex<Option<(String, Fetcher)>>,
+    pending: Mutex<Option<PendingAction>>,
     events: Mutex<Option<Sender<BackendEvent>>>,
     stop: AtomicBool,
     wake: [OwnedFd; 2],
@@ -78,8 +115,7 @@ impl LinuxBackend {
         Self {
             inner: Arc::new(Inner {
                 latest: Mutex::new(None),
-                pending_write: Mutex::new(None),
-                pending_files: Mutex::new(None),
+                pending: Mutex::new(None),
                 events: Mutex::new(None),
                 stop: AtomicBool::new(false),
                 wake,
@@ -125,23 +161,23 @@ impl Backend for LinuxBackend {
     }
 
     fn read(&mut self) -> Result<ReadContent, String> {
-        Ok(self
-            .inner
+        self.inner
             .latest
             .lock()
             .unwrap()
-            .clone()
-            .unwrap_or_default())
+            .take()
+            .ok_or_else(|| "no unread clipboard change".into())
     }
 
     fn write(&mut self, content: &ClipboardContent) -> Result<(), String> {
-        *self.inner.pending_write.lock().unwrap() = Some(content.clone());
+        *self.inner.pending.lock().unwrap() = Some(PendingAction::Write(content.clone()));
         self.inner.wake();
         Ok(())
     }
 
     fn offer_files(&mut self, id: &str, fetcher: Fetcher) -> Result<(), String> {
-        *self.inner.pending_files.lock().unwrap() = Some((id.to_owned(), fetcher));
+        *self.inner.pending.lock().unwrap() =
+            Some(PendingAction::OfferFiles(id.to_owned(), fetcher));
         self.inner.wake();
         Ok(())
     }
@@ -156,6 +192,7 @@ struct State {
     current_offer: Option<ExtDataControlOfferV1>,
     pending_offers: HashMap<u32, ExtDataControlOfferV1>,
     offers: HashMap<u32, Vec<String>>,
+    active_writers: Arc<AtomicUsize>,
     read_at: Option<Instant>,
     finished: bool,
 }
@@ -175,7 +212,7 @@ impl State {
         if let Some(old) = self.source.take() {
             old.destroy();
         }
-        let data = SourceData::new(content);
+        let data = SourceData::new(content, self.active_writers.clone());
         let mimes = data.mimes.keys().cloned().collect::<Vec<_>>();
         let source = manager.create_data_source(qh, data);
         for mime in mimes {
@@ -183,11 +220,7 @@ impl State {
         }
         device.set_selection(Some(&source));
         self.source = Some(source);
-        *inner.latest.lock().unwrap() = Some(ReadContent {
-            content: content.clone(),
-            remote_origin: true,
-            sensitive: false,
-        });
+        *inner.latest.lock().unwrap() = None;
         Ok(())
     }
 
@@ -206,7 +239,14 @@ impl State {
         if let Some(old) = self.source.take() {
             old.destroy();
         }
-        let source = manager.create_data_source(qh, FileSourceData { id, fetcher });
+        let source = manager.create_data_source(
+            qh,
+            FileSourceData {
+                id,
+                fetcher,
+                active_writers: self.active_writers.clone(),
+            },
+        );
         for mime in FILE_MIMES
             .into_iter()
             .chain([ORIGIN_MIME, PASSWORD_HINT_MIME])
@@ -215,11 +255,7 @@ impl State {
         }
         device.set_selection(Some(&source));
         self.source = Some(source);
-        *inner.latest.lock().unwrap() = Some(ReadContent {
-            content: ClipboardContent::default(),
-            remote_origin: true,
-            sensitive: false,
-        });
+        *inner.latest.lock().unwrap() = None;
         Ok(())
     }
 
@@ -228,33 +264,42 @@ impl State {
         // fresh 2 s budget, so the event thread is bounded by READ_DEADLINE.
         self.read_at = None;
         let Some(offer) = self.current_offer.clone() else {
-            *inner.latest.lock().unwrap() = Some(ReadContent::default());
-            notify(inner);
+            publish_latest(inner, ReadContent::default());
             return;
         };
         let offer_id = offer.id().protocol_id();
         let mimes = self.offers.get(&offer_id).cloned().unwrap_or_default();
         let has = |mime: &str| mimes.iter().any(|value| value == mime);
         if has(ORIGIN_MIME) {
-            *inner.latest.lock().unwrap() = Some(ReadContent {
-                content: ClipboardContent::default(),
-                remote_origin: true,
-                sensitive: false,
-            });
-            notify(inner);
+            publish_latest(
+                inner,
+                ReadContent {
+                    content: ClipboardContent::default(),
+                    remote_origin: true,
+                    sensitive: false,
+                },
+            );
             return;
         }
-        if has("x-kde-passwordManagerHint")
-            && let Ok(hint) = receive(conn, &offer, "x-kde-passwordManagerHint", deadline)
-            && hint == b"secret"
-        {
-            *inner.latest.lock().unwrap() = Some(ReadContent {
-                content: ClipboardContent::default(),
-                remote_origin: false,
-                sensitive: true,
-            });
-            notify(inner);
-            return;
+        if has(PASSWORD_HINT_MIME) {
+            // Fail closed when a password-manager hint is advertised and
+            // cannot be read, or when its value is `secret` (with optional
+            // trailing NUL/whitespace).
+            let sensitive = match receive(conn, &offer, PASSWORD_HINT_MIME, deadline) {
+                Ok(hint) => is_secret_hint(&hint),
+                Err(_) => true,
+            };
+            if sensitive {
+                publish_latest(
+                    inner,
+                    ReadContent {
+                        content: ClipboardContent::default(),
+                        remote_origin: false,
+                        sensitive: true,
+                    },
+                );
+                return;
+            }
         }
         let mut content = ClipboardContent::default();
         let text_mime = [
@@ -295,12 +340,14 @@ impl State {
                 content.files = parse_gnome_files(&bytes);
             }
         }
-        *inner.latest.lock().unwrap() = Some(ReadContent {
-            content,
-            remote_origin: false,
-            sensitive: false,
-        });
-        notify(inner);
+        publish_latest(
+            inner,
+            ReadContent {
+                content,
+                remote_origin: false,
+                sensitive: false,
+            },
+        );
     }
 
     fn clear_offers(&mut self) {
@@ -319,6 +366,11 @@ fn notify(inner: &Arc<Inner>) {
     if let Some(events) = inner.events.lock().unwrap().as_ref() {
         let _ = events.send(BackendEvent::Changed);
     }
+}
+
+fn publish_latest(inner: &Arc<Inner>, read: ReadContent) {
+    *inner.latest.lock().unwrap() = Some(read);
+    notify(inner);
 }
 
 fn receive(
@@ -468,14 +520,15 @@ fn parse_gnome_files(bytes: &[u8]) -> Vec<std::path::PathBuf> {
 }
 
 struct SourceData {
-    mimes: HashMap<String, Vec<u8>>,
+    mimes: HashMap<String, Arc<[u8]>>,
+    active_writers: Arc<AtomicUsize>,
 }
 
 impl SourceData {
-    fn new(content: &ClipboardContent) -> Self {
-        let mut mimes = HashMap::new();
+    fn new(content: &ClipboardContent, active_writers: Arc<AtomicUsize>) -> Self {
+        let mut mimes: HashMap<String, Arc<[u8]>> = HashMap::new();
         if let Some(text) = &content.text {
-            let bytes = text.as_bytes().to_vec();
+            let bytes: Arc<[u8]> = Arc::from(text.as_bytes());
             for mime in [
                 "text/plain;charset=utf-8",
                 "text/plain",
@@ -487,18 +540,23 @@ impl SourceData {
             }
         }
         if let Some(html) = &content.html {
-            mimes.insert("text/html".into(), html.as_bytes().to_vec());
+            mimes.insert("text/html".into(), Arc::from(html.as_bytes()));
         }
         if let Some(image) = &content.image {
-            mimes.insert("image/png".into(), image.clone());
+            mimes.insert("image/png".into(), Arc::from(image.as_slice()));
         }
         mimes.insert(
             ORIGIN_MIME.into(),
-            blob_meta(content.fingerprint().as_bytes())
-                .hash
-                .into_bytes(),
+            Arc::from(
+                blob_meta(content.fingerprint().as_bytes())
+                    .hash
+                    .into_bytes(),
+            ),
         );
-        Self { mimes }
+        Self {
+            mimes,
+            active_writers,
+        }
     }
 }
 
@@ -514,6 +572,7 @@ impl SourceData {
 struct FileSourceData {
     id: String,
     fetcher: Fetcher,
+    active_writers: Arc<AtomicUsize>,
 }
 
 impl FileSourceData {
@@ -571,17 +630,19 @@ fn run(inner: Arc<Inner>) -> Result<(), String> {
             state.clear_offers();
             return Err("data-control device finished".into());
         }
-        let pending = inner.pending_write.lock().unwrap().take();
-        if let Some(content) = pending {
-            state.set_selection(&qh, &content, &inner)?;
-        }
-        let files = inner.pending_files.lock().unwrap().take();
-        if let Some((id, fetcher)) = files
-            && let Err(error) = state.set_file_selection(&qh, id, fetcher, &inner)
-        {
-            eprintln!("Sean Toolbox clipboard (Wayland): file selection: {error}");
-            if let Some(events) = inner.events.lock().unwrap().as_ref() {
-                let _ = events.send(BackendEvent::WriteFailed);
+        if let Some(action) = inner.pending.lock().unwrap().take() {
+            match action {
+                PendingAction::Write(content) => {
+                    state.set_selection(&qh, &content, &inner)?;
+                }
+                PendingAction::OfferFiles(id, fetcher) => {
+                    if let Err(error) = state.set_file_selection(&qh, id, fetcher, &inner) {
+                        eprintln!("Sean Toolbox clipboard (Wayland): file selection: {error}");
+                        if let Some(events) = inner.events.lock().unwrap().as_ref() {
+                            let _ = events.send(BackendEvent::WriteFailed);
+                        }
+                    }
+                }
             }
         }
         conn.flush().map_err(|error| error.to_string())?;
@@ -604,19 +665,40 @@ fn run(inner: Arc<Inner>) -> Result<(), String> {
                 },
             ];
             let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) };
-            if ready > 0 && fds[0].revents & libc::POLLIN != 0 {
-                let _ = guard.read();
+            if ready < 0 {
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    state.clear_offers();
+                    return Err(format!("Wayland poll failed: {error}"));
+                }
             }
-            if fds[1].revents & libc::POLLIN != 0 {
-                let mut drain = [0u8; 64];
-                while unsafe {
-                    libc::read(
-                        inner.wake[0].as_raw_fd(),
-                        drain.as_mut_ptr().cast(),
-                        drain.len(),
-                    )
-                } > 0
-                {}
+            if ready > 0 {
+                if fds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                    state.clear_offers();
+                    return Err("Wayland display disconnected".into());
+                }
+                if fds[0].revents & libc::POLLIN != 0 {
+                    match guard.read() {
+                        Ok(_) => {}
+                        Err(WaylandError::Io(ref error))
+                            if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                        Err(error) => {
+                            state.clear_offers();
+                            return Err(format!("Wayland read failed: {error}"));
+                        }
+                    }
+                }
+                if fds[1].revents & libc::POLLIN != 0 {
+                    let mut drain = [0u8; 64];
+                    while unsafe {
+                        libc::read(
+                            inner.wake[0].as_raw_fd(),
+                            drain.as_mut_ptr().cast(),
+                            drain.len(),
+                        )
+                    } > 0
+                    {}
+                }
             }
         }
         queue
@@ -730,7 +812,9 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for State {
                 state.read_at = Some(Instant::now() + Duration::from_millis(50));
             }
             ext_data_control_device_v1::Event::PrimarySelection { id: Some(offer) } => {
-                state.offers.remove(&offer.id().protocol_id());
+                let offer_id = offer.id().protocol_id();
+                state.pending_offers.remove(&offer_id);
+                state.offers.remove(&offer_id);
                 offer.destroy();
             }
             ext_data_control_device_v1::Event::Finished => {
@@ -775,11 +859,13 @@ impl Dispatch<ExtDataControlSourceV1, SourceData> for State {
     ) {
         match event {
             ext_data_control_source_v1::Event::Send { mime_type, fd } => {
-                if let Some(bytes) = data.mimes.get(&mime_type).cloned() {
+                if let Some(bytes) = data.mimes.get(&mime_type).cloned()
+                    && let Some(guard) = try_acquire_writer(&data.active_writers)
+                {
                     // Never write a large payload on the Wayland event thread.
-                    // The helper is non-blocking and gives up after 5 s so a
-                    // reader that never drains the pipe cannot leak a thread.
+                    // Share payloads via Arc<[u8]> and cap concurrent writers.
                     thread::spawn(move || {
+                        let _guard = guard;
                         let _ = write_all_deadline(
                             fd.as_raw_fd(),
                             &bytes,
@@ -816,17 +902,21 @@ impl Dispatch<ExtDataControlSourceV1, FileSourceData> for State {
         match event {
             ext_data_control_source_v1::Event::Send { mime_type, fd } => {
                 // The file list may wait for the transfer; never block the
-                // Wayland thread.
-                let data = data.clone();
-                thread::spawn(move || {
-                    if let Some(bytes) = data.bytes_for(&mime_type) {
-                        let _ = write_all_deadline(
-                            fd.as_raw_fd(),
-                            &bytes,
-                            Instant::now() + Duration::from_secs(5),
-                        );
-                    }
-                });
+                // Wayland thread, and share the MAX_WRITER_THREADS cap so rapid
+                // client reads cannot exhaust OS thread limits.
+                if let Some(guard) = try_acquire_writer(&data.active_writers) {
+                    let data = data.clone();
+                    thread::spawn(move || {
+                        let _guard = guard;
+                        if let Some(bytes) = data.bytes_for(&mime_type) {
+                            let _ = write_all_deadline(
+                                fd.as_raw_fd(),
+                                &bytes,
+                                Instant::now() + Duration::from_secs(5),
+                            );
+                        }
+                    });
+                }
             }
             ext_data_control_source_v1::Event::Cancelled => {
                 let id = source.id().protocol_id();
@@ -892,7 +982,7 @@ mod tests {
             image: Some(vec![1, 2, 3]),
             files: vec![PathBuf::from("/tmp/中文.txt")],
         };
-        let data = SourceData::new(&content);
+        let data = SourceData::new(&content, Arc::new(AtomicUsize::new(0)));
         for mime in [
             "text/plain;charset=utf-8",
             "text/plain",
@@ -922,5 +1012,27 @@ mod tests {
         assert!(result.is_err());
         drop(write_fd);
         drop(read_fd);
+    }
+
+    #[test]
+    fn secret_hint_accepts_trailing_nul_and_whitespace() {
+        assert!(is_secret_hint(b"secret"));
+        assert!(is_secret_hint(b"secret\0"));
+        assert!(is_secret_hint(b"secret\n"));
+        assert!(is_secret_hint(b"SECRET \r\n\0"));
+        assert!(!is_secret_hint(b"public"));
+        assert!(!is_secret_hint(b""));
+    }
+
+    #[test]
+    fn source_shares_text_arc_across_all_text_mimes() {
+        let content = ClipboardContent {
+            text: Some("shared payload".into()),
+            ..Default::default()
+        };
+        let data = SourceData::new(&content, Arc::new(AtomicUsize::new(0)));
+        let first = data.mimes.get("text/plain;charset=utf-8").unwrap();
+        let second = data.mimes.get("UTF8_STRING").unwrap();
+        assert!(Arc::ptr_eq(first, second));
     }
 }

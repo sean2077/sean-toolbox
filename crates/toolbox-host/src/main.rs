@@ -25,14 +25,26 @@ use toolbox_core::{
 };
 
 fn main() {
-    if let Err(error) = start() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    #[cfg_attr(debug_assertions, allow(unused_variables))]
+    let console_attached = if !args.is_empty() && args[0] != "--background" {
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        unsafe { AttachConsole(ATTACH_PARENT_PROCESS) != 0 }
+    } else {
+        false
+    };
+    #[cfg(not(windows))]
+    let _console_attached = false;
+
+    if let Err(error) = start(&args) {
         eprintln!("Sean Toolbox: {error}");
         #[cfg(all(windows, not(debug_assertions)))]
         {
             use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
-            let text: Vec<u16> = error.encode_utf16().chain(Some(0)).collect();
-            let title: Vec<u16> = "Sean Toolbox".encode_utf16().chain(Some(0)).collect();
-            if !std::env::args().any(|a| a == "--background") {
+            if should_show_error_dialog(&args, console_attached) {
+                let text: Vec<u16> = error.encode_utf16().chain(Some(0)).collect();
+                let title: Vec<u16> = "Sean Toolbox".encode_utf16().chain(Some(0)).collect();
                 unsafe {
                     MessageBoxW(
                         std::ptr::null_mut(),
@@ -47,19 +59,16 @@ fn main() {
     }
 }
 
-fn start() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    #[cfg(windows)]
-    if !args.is_empty() && args[0] != "--background" {
-        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
-        unsafe {
-            AttachConsole(ATTACH_PARENT_PROCESS);
-        }
-    }
+#[cfg(any(all(windows, not(debug_assertions)), test))]
+fn should_show_error_dialog(args: &[String], console_attached: bool) -> bool {
+    !console_attached && (args.is_empty() || args.first().map(String::as_str) == Some("show"))
+}
+
+fn start(args: &[String]) -> Result<(), String> {
     let command = match args.first().map(String::as_str) {
         Some("--help" | "-h" | "help") => {
             println!(
-                "Sean Toolbox — 个人工具箱\n\nsean-toolbox                              打开主界面（窗口切换页）\nsean-toolbox show [projects|windows|settings|diagnostics|skills|clipboard]\n                                         默认打开主界面（窗口切换页）\nsean-toolbox --background                 常驻托盘，不打开界面\nsean-toolbox toggle <profile-id>           切换应用窗口\nsean-toolbox launch <profile-id>           仅启动应用，不切换窗口\nsean-toolbox status                       输出 JSON 诊断\nsean-toolbox config                       输出当前配置与版本\nsean-toolbox config-path                  输出配置路径\nsean-toolbox skills [list|status|update|discover]\nsean-toolbox skills daily on|off           每日自动更新 Skills\nsean-toolbox skills deploy symlink|copy     设置默认部署方式\nsean-toolbox quit                         退出宿主与界面\nsean-toolbox --version\n\n首次默认热键：Ctrl+Alt+Space；VS Code F4、Chrome F5。WezTerm 默认不绑键，由 quake 下拉或托盘切换。\n配置可在界面修改。两份可执行文件必须保留在同一目录。"
+                "Sean Toolbox — 个人工具箱\n\nsean-toolbox                              打开主界面（窗口切换页）\nsean-toolbox show [projects|windows|settings|diagnostics|skills|clipboard]\n                                         默认打开主界面（窗口切换页）\nsean-toolbox --background                 常驻托盘，不打开界面\nsean-toolbox toggle <profile-id>           切换应用窗口\nsean-toolbox launch <profile-id>           仅启动应用，不切换窗口\nsean-toolbox status                       输出 JSON 诊断\nsean-toolbox config                       输出当前配置与版本\nsean-toolbox config-path                  输出配置路径\nsean-toolbox skills [list|status|update|discover]\nsean-toolbox skills daily on|off           每日自动更新 Skills\nsean-toolbox skills deploy symlink|copy     设置默认部署方式\nsean-toolbox clipboard status|clear-cache|pause|resume|keygen\n                                         管理跨机剪贴板同步\nsean-toolbox quit                         退出宿主与界面\nsean-toolbox --version\n\n首次默认热键：Ctrl+Alt+Space；VS Code F4、Chrome F5。WezTerm 默认不绑键，由 quake 下拉或托盘切换。\n配置可在界面修改。两份可执行文件必须保留在同一目录。"
             );
             return Ok(());
         }
@@ -103,14 +112,32 @@ fn start() -> Result<(), String> {
         Some("quit") if args.len() == 1 => HostCommand::Quit,
         _ => return Err("Unknown arguments. Run sean-toolbox --help".into()),
     };
-    let response = if quick_ping() {
-        toolbox_ipc::call(command.clone())
+    #[cfg(windows)]
+    let initial = if matches!(command, HostCommand::Show(_)) {
+        // Best-effort foreground grant before asking a running host to present the UI.
+        // If Ping already sees the endpoint is absent, jump straight to launch_host()
+        // instead of paying a second connect timeout.
+        match ping_host() {
+            Ok(response) => {
+                allow_host_foreground(&response);
+                toolbox_ipc::call_result(command.clone())
+            }
+            Err(error) if error.is_unavailable() => Err(error),
+            Err(_) => toolbox_ipc::call_result(command.clone()),
+        }
     } else {
-        Err("Host is not running".into())
+        toolbox_ipc::call_result(command.clone())
     };
-    match response {
-        Ok(response) => print_response(response),
-        Err(_) if matches!(command, HostCommand::Show(_)) => {
+    #[cfg(not(windows))]
+    let initial = toolbox_ipc::call_result(command.clone());
+
+    match initial {
+        Ok(response) => {
+            #[cfg(windows)]
+            allow_host_foreground(&response);
+            print_response(response)
+        }
+        Err(error) if matches!(command, HostCommand::Show(_)) && error.is_unavailable() => {
             launch_host()?;
             let started = Instant::now();
             loop {
@@ -129,6 +156,19 @@ fn start() -> Result<(), String> {
         Err(error) => Err(format!(
             "宿主未运行或无法连接，请先启动 Sean Toolbox / Host unavailable: {error}"
         )),
+    }
+}
+
+#[cfg(windows)]
+fn allow_host_foreground(response: &Response) {
+    if response.ok
+        && let Some(status) = &response.status
+    {
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
+                status.process_id,
+            );
+        }
     }
 }
 
@@ -254,10 +294,11 @@ fn run_host() -> Result<(), String> {
     let lock_path = std::path::Path::new(&endpoint).with_extension("lock");
     #[cfg(windows)]
     let lock_path = {
-        let directory = std::path::PathBuf::from(
-            std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is unavailable")?,
-        )
-        .join("SeanToolbox");
+        let directory = std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or("LOCALAPPDATA is unavailable or not absolute")?
+            .join("SeanToolbox");
         fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
         directory.join("host.lock")
     };
@@ -282,29 +323,21 @@ fn run_host() -> Result<(), String> {
     result
 }
 
+fn ping_host() -> Result<Response, toolbox_ipc::IpcError> {
+    let endpoint = toolbox_ipc::current_user_endpoint(toolbox_core::HOST_ENDPOINT)?;
+    toolbox_ipc::request::<_, Response>(
+        &endpoint,
+        &toolbox_core::Request::new(HostCommand::Ping),
+        120,
+    )
+}
+
 fn quick_ping() -> bool {
-    toolbox_ipc::current_user_endpoint(toolbox_core::HOST_ENDPOINT)
-        .ok()
-        .is_some_and(|endpoint| {
-            toolbox_ipc::request::<_, Response>(
-                &endpoint,
-                &toolbox_core::Request::new(HostCommand::Ping),
-                120,
-            )
-            .is_ok_and(|response| {
-                #[cfg(windows)]
-                if response.ok
-                    && let Some(status) = &response.status
-                {
-                    unsafe {
-                        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
-                            status.process_id,
-                        );
-                    }
-                }
-                response.ok
-            })
-        })
+    ping_host().is_ok_and(|response| {
+        #[cfg(windows)]
+        allow_host_foreground(&response);
+        response.ok
+    })
 }
 
 #[cfg(test)]
@@ -356,5 +389,24 @@ mod cli_tests {
         ] {
             assert!(parse_skills_command(&invalid).is_err());
         }
+    }
+
+    #[test]
+    fn windows_error_dialog_only_runs_for_gui_launches_without_console() {
+        assert!(should_show_error_dialog(&[], false));
+        assert!(should_show_error_dialog(&args(&["show"]), false));
+        assert!(should_show_error_dialog(
+            &args(&["show", "projects"]),
+            false
+        ));
+        assert!(!should_show_error_dialog(&[], true));
+        assert!(!should_show_error_dialog(&args(&["show"]), true));
+        assert!(!should_show_error_dialog(&args(&["--background"]), false));
+        assert!(!should_show_error_dialog(&args(&["status"]), false));
+        assert!(!should_show_error_dialog(
+            &args(&["toggle", "vscode"]),
+            false
+        ));
+        assert!(!should_show_error_dialog(&args(&["quit"]), false));
     }
 }
