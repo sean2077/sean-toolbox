@@ -130,7 +130,7 @@ mod windows {
     use super::*;
     use std::mem::{size_of, zeroed};
     use windows_sys::Win32::{
-        Foundation::{BOOL, HWND, LPARAM, RECT},
+        Foundation::{HWND, LPARAM, RECT},
         Graphics::{
             Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
             Gdi::{
@@ -150,6 +150,7 @@ mod windows {
             },
         },
     };
+    use windows_sys::core::BOOL;
 
     pub fn query_desktop_layout() -> Result<DesktopLayout, String> {
         let origin_x = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
