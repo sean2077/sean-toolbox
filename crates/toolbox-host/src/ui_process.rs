@@ -278,7 +278,7 @@ fn activate_warm_ui(
             .max(1) as u32;
         match toolbox_ipc::connect(endpoint, slice_ms) {
             Ok(conn) => break conn,
-            Err(error) if error.is_unavailable() => continue,
+            Err(error) if error.is_connect_retryable() => continue,
             Err(_) => {
                 return WarmOutcome::Failed {
                     message: "界面未响应，请关闭界面后重试 / The existing UI is not responding"

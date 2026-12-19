@@ -179,7 +179,7 @@ impl KWinHotkeys {
         let entries = launcher_rule_entries();
         let mut entries_changed = false;
         for (key, expected) in entries {
-            let current = query(
+            let current = query_raw(
                 "kreadconfig6",
                 &[
                     "--file",
@@ -278,6 +278,9 @@ impl KWinHotkeys {
     }
 
     pub fn shutdown(&mut self) {
+        if !self.loaded {
+            return;
+        }
         if let Ok(connection) = session_bus()
             && let Ok(scripting) = Proxy::new(
                 &connection,
@@ -672,13 +675,19 @@ fn launcher_rule_entries() -> [(&'static str, &'static str); 10] {
     ]
 }
 
-fn query(program: &str, arguments: &[&str]) -> Result<String, String> {
+fn strip_line_endings(text: &str) -> &str {
+    text.trim_end_matches(['\r', '\n'])
+}
+
+/// Run a command and preserve significant spaces (e.g. trailing space in KWin
+/// rule titles) while stripping only trailing line endings.
+fn query_raw(program: &str, arguments: &[&str]) -> Result<String, String> {
     let output = Command::new(program)
         .args(arguments)
         .output()
         .map_err(|error| format!("{program}: {error}"))?;
     if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        Ok(strip_line_endings(&String::from_utf8_lossy(&output.stdout)).to_owned())
     } else {
         let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         Err(if error.is_empty() {
@@ -687,6 +696,10 @@ fn query(program: &str, arguments: &[&str]) -> Result<String, String> {
             error
         })
     }
+}
+
+fn query(program: &str, arguments: &[&str]) -> Result<String, String> {
+    query_raw(program, arguments).map(|stdout| stdout.trim().to_owned())
 }
 
 fn systemd_escape(executable: &Path) -> Result<String, String> {
@@ -799,6 +812,11 @@ mod tests {
         assert_eq!(value("title"), Some(LAUNCHER_RULE_TITLE));
         assert_eq!(value("titlematch"), Some("2"));
         assert_eq!(value("wmclass"), Some("sean-toolbox"));
+        assert_eq!(strip_line_endings("Sean Toolbox · \n"), LAUNCHER_RULE_TITLE);
+        assert_eq!(
+            strip_line_endings("Sean Toolbox · \r\n"),
+            LAUNCHER_RULE_TITLE
+        );
     }
 
     #[test]

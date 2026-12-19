@@ -113,11 +113,25 @@ fn start(args: &[String]) -> Result<(), String> {
         _ => return Err("Unknown arguments. Run sean-toolbox --help".into()),
     };
     #[cfg(windows)]
-    if matches!(command, HostCommand::Show(_)) {
-        // Best-effort foreground grant before asking the resident host to present the UI.
-        let _ = quick_ping();
-    }
-    match toolbox_ipc::call_result(command.clone()) {
+    let initial = if matches!(command, HostCommand::Show(_)) {
+        // Best-effort foreground grant before asking a running host to present the UI.
+        // If Ping already sees the endpoint is absent, jump straight to launch_host()
+        // instead of paying a second connect timeout.
+        match ping_host() {
+            Ok(response) => {
+                allow_host_foreground(&response);
+                toolbox_ipc::call_result(command.clone())
+            }
+            Err(error) if error.is_unavailable() => Err(error),
+            Err(_) => toolbox_ipc::call_result(command.clone()),
+        }
+    } else {
+        toolbox_ipc::call_result(command.clone())
+    };
+    #[cfg(not(windows))]
+    let initial = toolbox_ipc::call_result(command.clone());
+
+    match initial {
         Ok(response) => {
             #[cfg(windows)]
             allow_host_foreground(&response);
@@ -309,21 +323,21 @@ fn run_host() -> Result<(), String> {
     result
 }
 
+fn ping_host() -> Result<Response, toolbox_ipc::IpcError> {
+    let endpoint = toolbox_ipc::current_user_endpoint(toolbox_core::HOST_ENDPOINT)?;
+    toolbox_ipc::request::<_, Response>(
+        &endpoint,
+        &toolbox_core::Request::new(HostCommand::Ping),
+        120,
+    )
+}
+
 fn quick_ping() -> bool {
-    toolbox_ipc::current_user_endpoint(toolbox_core::HOST_ENDPOINT)
-        .ok()
-        .is_some_and(|endpoint| {
-            toolbox_ipc::request::<_, Response>(
-                &endpoint,
-                &toolbox_core::Request::new(HostCommand::Ping),
-                120,
-            )
-            .is_ok_and(|response| {
-                #[cfg(windows)]
-                allow_host_foreground(&response);
-                response.ok
-            })
-        })
+    ping_host().is_ok_and(|response| {
+        #[cfg(windows)]
+        allow_host_foreground(&response);
+        response.ok
+    })
 }
 
 #[cfg(test)]

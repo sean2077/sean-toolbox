@@ -59,7 +59,7 @@ impl IpcError {
         }
     }
 
-    /// True when no server was reachable at the endpoint (distinct from an RPC timeout).
+    /// True when no server was listening at the endpoint (distinct from a busy server or RPC timeout).
     pub fn is_unavailable(&self) -> bool {
         match self {
             Self::Io { operation, source }
@@ -67,9 +67,7 @@ impl IpcError {
             {
                 matches!(
                     source.kind(),
-                    std::io::ErrorKind::NotFound
-                        | std::io::ErrorKind::ConnectionRefused
-                        | std::io::ErrorKind::TimedOut
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
                 )
             }
             // ERROR_FILE_NOT_FOUND (2)
@@ -79,6 +77,18 @@ impl IpcError {
             } => true,
             _ => false,
         }
+    }
+
+    /// True when a bounded `connect` attempt failed because the endpoint was
+    /// absent or temporarily busy, so a caller with a larger budget may retry.
+    pub fn is_connect_retryable(&self) -> bool {
+        self.is_unavailable()
+            || matches!(
+                self,
+                Self::Io { operation, source }
+                    if matches!(*operation, "connect" | "connect Unix socket")
+                        && source.kind() == std::io::ErrorKind::TimedOut
+            )
     }
 }
 
@@ -833,12 +843,17 @@ mod platform {
             }
             let remaining = timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
+                let (kind, message) = if code == ERROR_FILE_NOT_FOUND {
+                    (
+                        std::io::ErrorKind::NotFound,
+                        "IPC endpoint is not available",
+                    )
+                } else {
+                    (std::io::ErrorKind::TimedOut, "IPC connection timed out")
+                };
                 return Err(IpcError::Io {
                     operation: "connect",
-                    source: std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "IPC connection timed out",
-                    ),
+                    source: std::io::Error::new(kind, message),
                 });
             }
             if code == ERROR_PIPE_BUSY {
@@ -1299,8 +1314,8 @@ mod platform {
                         return Err(IpcError::Io {
                             operation: "connect Unix socket",
                             source: std::io::Error::new(
-                                std::io::ErrorKind::TimedOut,
-                                "connection timed out",
+                                std::io::ErrorKind::NotFound,
+                                "IPC endpoint is not available",
                             ),
                         });
                     }
@@ -1336,12 +1351,14 @@ mod platform {
                 {
                     let remaining = timeout.saturating_sub(started.elapsed());
                     if remaining.is_zero() {
+                        let (kind, message) = if error.kind() == std::io::ErrorKind::WouldBlock {
+                            (std::io::ErrorKind::TimedOut, "connection timed out")
+                        } else {
+                            (error.kind(), "IPC endpoint is not available")
+                        };
                         return Err(IpcError::Io {
                             operation: "connect Unix socket",
-                            source: std::io::Error::new(
-                                std::io::ErrorKind::TimedOut,
-                                "connection timed out",
-                            ),
+                            source: std::io::Error::new(kind, message),
                         });
                     }
                     thread::sleep(backoff.min(remaining));
@@ -1558,11 +1575,23 @@ pub fn request<Req: Serialize, Resp: DeserializeOwned>(
     request: &Req,
     timeout_ms: u32,
 ) -> Result<Resp, IpcError> {
-    let total = Duration::from_millis(u64::from(timeout_ms));
+    request_with_connect_timeout(name, request, timeout_ms, timeout_ms)
+}
+
+/// Send one request with a shorter connection budget while retaining a longer
+/// overall budget for the RPC round-trip once connected.
+pub fn request_with_connect_timeout<Req: Serialize, Resp: DeserializeOwned>(
+    name: &str,
+    request: &Req,
+    connect_timeout_ms: u32,
+    total_timeout_ms: u32,
+) -> Result<Resp, IpcError> {
+    let total = Duration::from_millis(u64::from(total_timeout_ms));
     let deadline = Instant::now() + total;
-    let mut connection = connect(name, timeout_ms)?;
+    let connect_ms = connect_timeout_ms.min(total_timeout_ms);
+    let mut connection = connect(name, connect_ms)?;
     let remaining = deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() && timeout_ms > 0 {
+    if remaining.is_zero() && total_timeout_ms > 0 {
         return Err(IpcError::Io {
             operation: "IPC request",
             source: std::io::Error::new(std::io::ErrorKind::TimedOut, "IPC request timed out"),
@@ -1571,7 +1600,7 @@ pub fn request<Req: Serialize, Resp: DeserializeOwned>(
     connection.set_timeout(remaining.max(Duration::from_millis(1)));
     connection.send(request)?;
     let remaining = deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() && timeout_ms > 0 {
+    if remaining.is_zero() && total_timeout_ms > 0 {
         return Err(IpcError::Io {
             operation: "IPC request",
             source: std::io::Error::new(std::io::ErrorKind::TimedOut, "IPC request timed out"),
@@ -1582,9 +1611,11 @@ pub fn request<Req: Serialize, Resp: DeserializeOwned>(
 }
 
 /// Make a bounded local request to the resident host, preserving typed IPC errors.
+/// Uses a short connect timeout so stopped-host probes and cold starts do not
+/// stall 5 seconds, while preserving the full 5-second RPC budget once connected.
 pub fn call_result(command: toolbox_core::HostCommand) -> Result<toolbox_core::Response, IpcError> {
     let endpoint = current_user_endpoint(toolbox_core::HOST_ENDPOINT)?;
-    request(&endpoint, &toolbox_core::Request::new(command), 5_000)
+    request_with_connect_timeout(&endpoint, &toolbox_core::Request::new(command), 150, 5_000)
 }
 
 /// Make a bounded local request to the resident host.
@@ -1895,10 +1926,26 @@ mod unix_tests {
     }
 
     #[test]
-    fn unavailable_endpoint_is_distinct_from_rpc_timeout() {
+    fn unavailable_endpoint_is_distinct_from_rpc_timeout_and_fails_promptly() {
         let missing = test_endpoint("missing-unavailable");
-        let err = request::<_, HostResponse>(&missing, &HostCommand::Ping, 40).unwrap_err();
+        let started = Instant::now();
+        let err = request_with_connect_timeout::<_, HostResponse>(
+            &missing,
+            &HostCommand::Ping,
+            150,
+            5_000,
+        )
+        .unwrap_err();
         assert!(err.is_unavailable(), "expected unavailable, got {err:?}");
+        assert!(
+            err.is_connect_retryable(),
+            "missing endpoint should remain retryable for bounded connect loops"
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "missing endpoint stalled for {:?}",
+            started.elapsed()
+        );
 
         let endpoint = test_endpoint("rpc-timeout");
         let server = LocalServer::bind(&endpoint).unwrap();
@@ -1911,6 +1958,7 @@ mod unix_tests {
             !err.is_unavailable(),
             "RPC timeout must not look unavailable: {err:?}"
         );
+        assert!(!err.is_connect_retryable());
         worker.join().unwrap();
     }
 }
