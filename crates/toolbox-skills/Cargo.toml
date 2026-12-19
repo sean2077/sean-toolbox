@@ -11,7 +11,7 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 sha2 = "0.10.9"
-tar = "=0.4.46"
+tar = "=0.4.47"
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

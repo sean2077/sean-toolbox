@@ -110,7 +110,7 @@ jobs:
       - name: Check translation catalogs against UI sources
         if: runner.os == 'Linux'
         run: |
-          cargo install slint-tr-extractor --version 1.18.1 --locked
+          cargo install slint-tr-extractor --version 1.19.1 --locked
           python scripts/translations.py check
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -119,7 +119,9 @@ jobs:
       - name: Windows software repaint smoke
         if: runner.os == 'Windows'
         timeout-minutes: 10
-        run: python scripts/check_windows_repaint.py
+        run: |
+          cargo build --locked -p toolbox-ui --example repaint_probe
+          python scripts/smoke_windows_repaint.py --binary target/debug/examples/repaint_probe.exe
       - name: X11 native window smoke test
         if: runner.os == 'Linux'
         run: bash crates/toolbox-windows/tests/run-x11-smoke.sh

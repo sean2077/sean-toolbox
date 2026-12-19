@@ -23,7 +23,7 @@ winit = { version = "=0.30.13", default-features = false, features = ["x11", "wa
 tray-icon = { version = "=0.26.1", default-features = false, features = ["ksni"] }
 
 [build-dependencies]
-cc = "=1.10.0"
+cc = "=1.15.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "=5.19.0", default-features = false, features = ["async-io", "blocking-api"] }

@@ -6,6 +6,7 @@
 use slint::ComponentHandle;
 
 slint::slint! {
+    #[edition = "1.19"]
     export component RepaintProbe inherits Window {
         in property <bool> dark;
         in property <string> caption;

@@ -433,18 +433,18 @@
         "sha256": "4fe9b5fce8fd028261959d039d19ef66182be088ab48ffa97dbeaef7b35e39c3"
       }
     ],
-    "skia-bindings@0.153.3": [
+    "skia-bindings@0.157.0": [
       {
         "file": "rust-skia-MIT-4b33ed5b329a.txt",
-        "source": "https://raw.githubusercontent.com/rust-skia/rust-skia/b7f043e0b1e2a850e702245de811f01df1f6b0ff/LICENSE",
+        "source": "https://raw.githubusercontent.com/rust-skia/rust-skia/30669978c3f39a73e8a7ac74eead8d414eb1891d/LICENSE",
         "license": "MIT",
         "sha256": "4b33ed5b329a3a79eb1243fd91373c68b0ae0b9df7503bfc50d0c5253adf1b9a"
       }
     ],
-    "skia-safe@0.153.3": [
+    "skia-safe@0.157.0": [
       {
         "file": "rust-skia-MIT-4b33ed5b329a.txt",
-        "source": "https://raw.githubusercontent.com/rust-skia/rust-skia/b7f043e0b1e2a850e702245de811f01df1f6b0ff/LICENSE",
+        "source": "https://raw.githubusercontent.com/rust-skia/rust-skia/30669978c3f39a73e8a7ac74eead8d414eb1891d/LICENSE",
         "license": "MIT",
         "sha256": "4b33ed5b329a3a79eb1243fd91373c68b0ae0b9df7503bfc50d0c5253adf1b9a"
       }
@@ -457,12 +457,12 @@
         "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
       }
     ],
-    "taffy@0.10.1": [
+    "taffy@0.15.1": [
       {
-        "file": "taffy-MIT-a7083ef3dd41.txt",
-        "source": "https://raw.githubusercontent.com/DioxusLabs/taffy/639f0acdd20f914f847abffbeaa903d66cae4882/LICENSE.md",
+        "file": "taffy-MIT-f97daf1a0124.txt",
+        "source": "https://raw.githubusercontent.com/DioxusLabs/taffy/0064bd54cbe38bf1d8bcd6ec6ab0704d45fb048a/LICENSE",
         "license": "MIT",
-        "sha256": "a7083ef3dd41a65eeb2162c2c091b0082e2724fb4c6ed029b363c7840d244ecd"
+        "sha256": "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a"
       }
     ]
   }
