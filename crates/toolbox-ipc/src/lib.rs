@@ -1898,7 +1898,9 @@ mod unix_tests {
     #[test]
     fn macos_prefers_owner_only_tmpdir_and_non_utf8_runtime_dir_is_rejected() {
         let uid = unsafe { libc::geteuid() };
-        let temp = std::env::temp_dir().join(format!("sean-toolbox-macos-tmp-{}", process::id()));
+        // Keep the test dir short so macOS runners (where `std::env::temp_dir()` is
+        // `/var/folders/.../T/`) stay within the Unix `sun_path` limit.
+        let temp = Path::new("/tmp").join(format!("st-mac-{}", process::id()));
         let _ = fs::remove_dir_all(&temp);
         fs::create_dir(&temp).unwrap();
         fs::set_permissions(&temp, fs::Permissions::from_mode(0o700)).unwrap();

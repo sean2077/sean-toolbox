@@ -3,8 +3,8 @@ use std::{fs, path::PathBuf};
 use toolbox_projects::{
     DiagnosticLevel, OpenOutcome, ProjectKind, ProjectTarget, RecentProjectProvider,
     TargetIdentityPolicy, VsCodePlatformLayout, VsCodeRecentProvider, build_launch_request,
-    deduplicate_with_policy, discover_vscode, parse_recent_value, parse_recent_value_with_policy,
-    search_projects, target_key_with_policy,
+    discover_vscode, parse_recent_value, parse_recent_value_with_policy, search_projects,
+    target_key_with_policy,
 };
 use url::Url;
 
@@ -441,7 +441,11 @@ fn unix_backslash_paths_remain_distinct_from_nested_directories() {
         )
         .unwrap();
         assert_eq!(
-            deduplicate_with_policy(projects, TargetIdentityPolicy::CaseSensitive).len(),
+            toolbox_projects::deduplicate_with_policy(
+                projects,
+                TargetIdentityPolicy::CaseSensitive
+            )
+            .len(),
             2
         );
     }
