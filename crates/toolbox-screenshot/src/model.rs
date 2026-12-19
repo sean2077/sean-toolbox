@@ -233,19 +233,12 @@ impl CapturedScreen {
                 })
             })
             .collect();
+        let matched_monitor = self.monitors.iter().find(|m| m.rect == slice);
         let monitors = vec![MonitorInfo {
-            name: String::new(),
+            name: matched_monitor.map_or_else(String::new, |m| m.name.clone()),
             rect: RectI::new(0, 0, clamped.width, clamped.height),
-            scale_factor: self
-                .monitors
-                .iter()
-                .find(|m| m.rect == slice)
-                .map_or(1.0, |m| m.scale_factor),
-            primary: self
-                .monitors
-                .iter()
-                .find(|m| m.rect == slice)
-                .is_some_and(|m| m.primary),
+            scale_factor: matched_monitor.map_or(1.0, |m| m.scale_factor),
+            primary: matched_monitor.is_some_and(|m| m.primary),
         }];
         Self {
             origin_x: self.origin_x + clamped.x,

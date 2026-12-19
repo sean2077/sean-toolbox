@@ -54,6 +54,28 @@ pub fn write_wayland_window_snapshot(snapshot: &WaylandWindowSnapshot) -> Result
     Ok(())
 }
 
+/// Read the KWin window geometry snapshot. Returns `(monitors, fresh_windows)`
+/// where window rects are used only if the snapshot is within 8 seconds, while
+/// monitor topology/scale stays reusable even when triggered from the UI directly.
+pub fn read_wayland_snapshot_parts() -> (Vec<MonitorInfo>, Vec<WindowRect>) {
+    let path = wayland_windows_snapshot_path();
+    let Ok(bytes) = std::fs::read(&path) else {
+        return (Vec::new(), Vec::new());
+    };
+    let Ok(snap) = serde_json::from_slice::<WaylandWindowSnapshot>(&bytes) else {
+        return (Vec::new(), Vec::new());
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let windows = if now_ms.saturating_sub(snap.timestamp_ms) <= 8_000 {
+        snap.windows
+    } else {
+        Vec::new()
+    };
+    (snap.monitors, windows)
+}
+
 /// Read the KWin window geometry snapshot if it is fresh (within 8 seconds).
 pub fn read_fresh_wayland_window_snapshot() -> Option<WaylandWindowSnapshot> {
     let path = wayland_windows_snapshot_path();
@@ -390,30 +412,22 @@ mod linux {
         let w = image.width();
         let h = image.height();
 
-        // Load fresh KWin window & monitor geometry snapshot if available.
-        let (monitors, windows) = if let Some(snap) = read_fresh_wayland_window_snapshot() {
-            let monitors = if snap.monitors.is_empty() {
-                vec![MonitorInfo {
-                    name: "Primary".into(),
-                    rect: RectI::new(0, 0, w, h),
-                    scale_factor: 1.0,
-                    primary: true,
-                }]
-            } else {
-                normalize_wayland_monitors(snap.monitors, w, h)
-            };
-            let windows = normalize_wayland_windows(snap.windows, &monitors, w, h);
-            (monitors, windows)
+        // Load KWin monitor topology and fresh window geometry snapshot if available.
+        let (snap_monitors, snap_windows) = read_wayland_snapshot_parts();
+        let monitors = if snap_monitors.is_empty() {
+            vec![MonitorInfo {
+                name: "Primary".into(),
+                rect: RectI::new(0, 0, w, h),
+                scale_factor: 1.0,
+                primary: true,
+            }]
         } else {
-            (
-                vec![MonitorInfo {
-                    name: "Primary".into(),
-                    rect: RectI::new(0, 0, w, h),
-                    scale_factor: 1.0,
-                    primary: true,
-                }],
-                Vec::new(),
-            )
+            normalize_wayland_monitors(snap_monitors, w, h)
+        };
+        let windows = if snap_windows.is_empty() {
+            Vec::new()
+        } else {
+            normalize_wayland_windows(snap_windows, &monitors, w, h)
         };
 
         Ok(CapturedScreen {
