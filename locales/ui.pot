@@ -2,7 +2,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: toolbox-ui VERSION\n"
-"POT-Creation-Date: 2026-12-19 12:06+0000\n"
+"POT-Creation-Date: 2026-12-19 12:19+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1720,7 +1720,7 @@ msgctxt "ui.skills.local"
 msgid "On this device"
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:400 crates/toolbox-ui/ui/skills.slint:774
+#: crates/toolbox-ui/ui/skills.slint:400 crates/toolbox-ui/ui/skills.slint:790
 msgctxt "ui.skills.repositories"
 msgid "Repositories"
 msgstr ""
@@ -1730,7 +1730,7 @@ msgctxt "ui.skills.daily_update"
 msgid "Daily update"
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:411 crates/toolbox-ui/ui/skills.slint:776
+#: crates/toolbox-ui/ui/skills.slint:411 crates/toolbox-ui/ui/skills.slint:792
 msgctxt "ui.skills.update_all"
 msgid "Update all"
 msgstr ""
@@ -1845,7 +1845,7 @@ msgctxt "ui.skills.attention_details"
 msgid "Needs attention. Open details for the reason and recovery actions."
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:568 crates/toolbox-ui/ui/skills.slint:794
+#: crates/toolbox-ui/ui/skills.slint:568 crates/toolbox-ui/ui/skills.slint:810
 msgctxt "ui.skills.more_actions_for"
 msgid "Actions for {0}"
 msgstr ""
@@ -1912,12 +1912,12 @@ msgid ""
 "removing it."
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:650
+#: crates/toolbox-ui/ui/skills.slint:650 crates/toolbox-ui/ui/skills.slint:718
 msgctxt "ui.skills.deployment_settings"
 msgid "Deployment settings"
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:651 crates/toolbox-ui/ui/skills.slint:759
+#: crates/toolbox-ui/ui/skills.slint:651 crates/toolbox-ui/ui/skills.slint:775
 msgctxt "ui.skills.activity"
 msgid "Activity"
 msgstr ""
@@ -1974,145 +1974,141 @@ msgid ""
 "folders are not overwritten automatically."
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:698 crates/toolbox-ui/ui/skills.slint:704
-msgctxt "ui.skills.import_method"
-msgid "Source handling"
-msgstr ""
-
-#: crates/toolbox-ui/ui/skills.slint:701
-msgctxt "ui.skills.copy_method"
-msgid "Copy into Toolbox"
-msgstr ""
-
-#: crates/toolbox-ui/ui/skills.slint:701
-msgctxt "ui.skills.link_method"
-msgid "Link to the source folder"
-msgstr ""
-
-#: crates/toolbox-ui/ui/skills.slint:707
-msgctxt "ui.skills.link_method_hint"
-msgid ""
-"Source changes stay live. Windows needs Developer Mode or symbolic-link "
-"permission. Removing a managed link keeps its source folder."
-msgstr ""
-
-#: crates/toolbox-ui/ui/skills.slint:707
-msgctxt "ui.skills.copy_method_hint"
-msgid ""
-"Toolbox keeps an independent copy and preserves the original folder. Choose "
-"how applications receive that managed copy under Default deployment mode."
-msgstr ""
-
-#: crates/toolbox-ui/ui/skills.slint:709
+#: crates/toolbox-ui/ui/skills.slint:696
 msgctxt "ui.skills.linked_detail_hint"
 msgid ""
 "This is a linked skill. Its source stays live and is excluded from "
 "repository updates."
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:710
+#: crates/toolbox-ui/ui/skills.slint:697
 msgctxt "ui.skills.local_update_hint"
 msgid "Local imports have no remote update source."
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:711
+#: crates/toolbox-ui/ui/skills.slint:698
 msgctxt "ui.skills.directory_already_managed"
 msgid ""
 "A skill with this directory name is already managed. Open the installed item "
 "to review its source and deployments."
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:715
+#: crates/toolbox-ui/ui/skills.slint:702
 msgctxt "ui.skills.deployment_targets"
 msgid "Application deployments"
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:716
+#: crates/toolbox-ui/ui/skills.slint:703
 msgctxt "ui.skills.link_source_deployment_hint"
 msgid ""
 "Applications always link to this original source, regardless of the default "
 "deployment mode. Windows needs Developer Mode or symbolic-link permission."
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:718
+#: crates/toolbox-ui/ui/skills.slint:709
+msgctxt "ui.skills.local_deploy_mode_symlink"
+msgid ""
+"Copy import deploys with symbolic links by default; link import always links "
+"to this source folder."
+msgstr ""
+
+#: crates/toolbox-ui/ui/skills.slint:710
+msgctxt "ui.skills.local_deploy_mode_copy"
+msgid ""
+"Copy import deploys independent copies by default; link import always links "
+"to this source folder."
+msgstr ""
+
+#: crates/toolbox-ui/ui/skills.slint:712
+msgctxt "ui.skills.current_deploy_mode_symlink"
+msgid "New deployments use symbolic links by default."
+msgstr ""
+
+#: crates/toolbox-ui/ui/skills.slint:713
+msgctxt "ui.skills.current_deploy_mode_copy"
+msgid "New deployments use independent copies by default."
+msgstr ""
+
+#: crates/toolbox-ui/ui/skills.slint:723
 msgctxt "ui.skills.deployment_scope_hint"
 msgid ""
 "These switches manage Toolbox deployments. Applications may also read skills "
 "from shared or project directories."
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:718
+#: crates/toolbox-ui/ui/skills.slint:723
 msgctxt "ui.skills.install_targets_hint"
 msgid ""
 "Choose applications to deploy to. Leaving all unchecked adds the skill to "
 "Toolbox only."
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:724
+#: crates/toolbox-ui/ui/skills.slint:729
 msgctxt "ui.skills.application_directory"
 msgid "{0} deployment directory"
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:728
-msgctxt "ui.skills.import_directory_hint"
+#: crates/toolbox-ui/ui/skills.slint:733
+msgctxt "ui.skills.import_modes_hint"
 msgid ""
-"Source and destination folders are checked before importing. Local "
-"modifications and unrelated folders remain protected."
+"Copy import keeps an independent copy in Toolbox. Link import uses the "
+"original folder directly (requires symbolic-link permission on Windows) and "
+"preserves it on uninstall. Existing unmanaged folders are never overwritten."
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:737
+#: crates/toolbox-ui/ui/skills.slint:742
 msgctxt "ui.action.uninstall"
 msgid "Uninstall"
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:738 crates/toolbox-ui/ui/skills.slint:800
+#: crates/toolbox-ui/ui/skills.slint:743 crates/toolbox-ui/ui/skills.slint:816
 msgctxt "ui.action.update"
 msgid "Update"
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:740
+#: crates/toolbox-ui/ui/skills.slint:745
 msgctxt "ui.skills.view_installed"
 msgid "View installed skill"
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:745
-msgctxt "ui.skills.import_as_link"
-msgid "Import as link"
-msgstr ""
-
-#: crates/toolbox-ui/ui/skills.slint:745
-msgctxt "ui.skills.import_as_copy"
-msgid "Import as copy"
-msgstr ""
-
-#: crates/toolbox-ui/ui/skills.slint:745
+#: crates/toolbox-ui/ui/skills.slint:750
 msgctxt "ui.skills.install_selected"
 msgid "Install selected"
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:758
+#: crates/toolbox-ui/ui/skills.slint:756
+msgctxt "ui.skills.import_as_link"
+msgid "Import as link"
+msgstr ""
+
+#: crates/toolbox-ui/ui/skills.slint:761
+msgctxt "ui.skills.import_as_copy"
+msgid "Import as copy"
+msgstr ""
+
+#: crates/toolbox-ui/ui/skills.slint:774
 msgctxt "ui.skills.back"
 msgid "Back"
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:767
+#: crates/toolbox-ui/ui/skills.slint:783
 msgctxt "ui.skills.background_hint"
 msgid ""
 "Work continues while the toolbox is running in the tray. You can return to "
 "the list."
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:770
+#: crates/toolbox-ui/ui/skills.slint:786
 msgctxt "ui.skills.operation_details"
 msgid "Operation results and individual skill errors"
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:773
+#: crates/toolbox-ui/ui/skills.slint:789
 msgctxt "ui.skills.show_affected"
 msgid "Show affected skills"
 msgstr ""
 
-#: crates/toolbox-ui/ui/skills.slint:801
+#: crates/toolbox-ui/ui/skills.slint:817
 msgctxt "ui.action.confirm_uninstall"
 msgid "Uninstall..."
 msgstr ""

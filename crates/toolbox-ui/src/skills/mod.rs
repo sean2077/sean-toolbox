@@ -1043,28 +1043,46 @@ impl Controller {
         let ui = self.ui();
         let skills = ui.global::<SkillsState>();
         let id = skills.get_selected_id().to_string();
-        if id.is_empty() || skills.get_selected_installed() || !self.skills_editable() {
+        if id.is_empty()
+            || skills.get_selected_installed()
+            || !self.skills_editable()
+            || skills.get_view() != 1
+            || self.state.borrow().skills.pending_import.is_some()
+        {
+            return;
+        }
+        let apps = self.state.borrow().skills.install_apps.clone();
+        self.record_installed_for_reveal();
+        self.submit_skills(SkillsCommand::Install {
+            candidate_id: id,
+            apps,
+        });
+    }
+
+    pub(crate) fn import_selected_skill(&self, link: bool) {
+        let ui = self.ui();
+        let skills = ui.global::<SkillsState>();
+        if skills.get_selected_installed() || !self.skills_editable() {
             return;
         }
         let apps = self.state.borrow().skills.install_apps.clone();
         let pending_import = self.state.borrow().skills.pending_import.clone();
-        let command = match (pending_import, skills.get_view()) {
-            (Some(path), _) => SkillsCommand::ImportLocal {
-                path,
-                apps,
-                link: skills.get_link_import(),
-            },
-            (None, 1) => SkillsCommand::Install {
-                candidate_id: id,
-                apps,
-            },
-            (None, 2) => SkillsCommand::ImportLocal {
-                path: id,
-                apps,
-                link: skills.get_link_import(),
-            },
+        let path = match (pending_import, skills.get_view()) {
+            (Some(path), _) if !path.is_empty() => path,
+            (None, 2) => {
+                let id = skills.get_selected_id().to_string();
+                if id.is_empty() {
+                    return;
+                }
+                id
+            }
             _ => return,
         };
+        self.record_installed_for_reveal();
+        self.submit_skills(SkillsCommand::ImportLocal { path, apps, link });
+    }
+
+    fn record_installed_for_reveal(&self) {
         let installed = self
             .state
             .borrow()
@@ -1079,7 +1097,6 @@ impl Controller {
                     .collect()
             });
         self.state.borrow_mut().skills.reveal_after_install = installed;
-        self.submit_skills(command);
     }
 
     pub(crate) fn update_selected_skill(&self) {
@@ -1196,6 +1213,9 @@ pub(crate) fn connect_callbacks(ui: &crate::AppWindow) {
         with_controller(|controller| controller.batch_set_skill_app(index, enabled));
     });
     skills.on_install(|| with_controller(Controller::install_selected_skill));
+    skills.on_import_local(|link| {
+        with_controller(|controller| controller.import_selected_skill(link));
+    });
     skills.on_update_selected(|| with_controller(Controller::update_selected_skill));
     skills.on_uninstall(|| with_controller(Controller::uninstall_selected_skill));
     skills.on_open_source(|target| {
@@ -1560,9 +1580,8 @@ mod tests {
             controller.import_skill_folder(Ok(Some("/tmp/shared-review".into())));
             assert!(skills.get_apps().iter().all(|target| !target.enabled));
             controller.toggle_skill_app(index, true);
-            skills.set_link_import(true);
             assert!(receive.try_recv().is_err());
-            controller.install_selected_skill();
+            controller.import_selected_skill(true);
             assert!(matches!(
                 receive.try_recv().unwrap(),
                 Work::Skills(SkillsCommand::ImportLocal { path, apps, link: true })
@@ -1742,7 +1761,7 @@ mod tests {
             });
             receive_snapshot(controller, snapshot.clone(), false);
             controller.import_skill_folder(Ok(Some("/tmp/local-skill".into())));
-            controller.install_selected_skill();
+            controller.import_selected_skill(false);
             assert!(matches!(
                 receive.try_recv().unwrap(),
                 Work::Skills(SkillsCommand::ImportLocal { .. })
@@ -1840,7 +1859,8 @@ mod tests {
             assert!(skills.get_import_from_folder());
             assert!(skills.get_selected_installed());
             assert_eq!(skills.get_selected_managed_id(), "alpha");
-            controller.install_selected_skill();
+            controller.import_selected_skill(false);
+            controller.import_selected_skill(true);
             assert!(
                 receive.try_recv().is_err(),
                 "a folder that is already managed is not submitted"
@@ -1908,12 +1928,11 @@ mod tests {
                 "choosing a folder only prepares a review"
             );
             controller.toggle_skill_app(1, true);
-            skills.set_link_import(true);
             assert!(
                 receive.try_recv().is_err(),
                 "target selection is a draft until import"
             );
-            controller.install_selected_skill();
+            controller.import_selected_skill(true);
             assert!(
                 matches!(receive.try_recv().unwrap(), Work::Skills(SkillsCommand::ImportLocal { path, apps, link: true }) if path == "/tmp/local skill" && apps == [SkillApp::Codex])
             );
@@ -1989,13 +2008,12 @@ mod tests {
     }
 
     #[test]
-    fn global_deployment_mode_preserves_import_review_and_the_linked_source_choice() {
+    fn global_deployment_mode_preserves_import_review() {
         crate::tests::with_test_ui(|ui, controller, receive| {
             receive_snapshot(controller, ux_snapshot(), false);
             controller.import_skill_folder(Ok(Some("/tmp/live-source".into())));
             controller.toggle_skill_app(1, true);
             let skills = ui.global::<SkillsState>();
-            skills.set_link_import(true);
             controller.set_skill_deploy_mode(1);
             assert!(matches!(
                 receive.try_recv().unwrap(),
@@ -2009,9 +2027,8 @@ mod tests {
             assert!(skills.get_details_visible());
             assert!(skills.get_import_from_folder());
             assert_eq!(skills.get_import_path(), "/tmp/live-source");
-            assert!(skills.get_link_import());
             assert!(skills.get_apps().row_data(1).unwrap().enabled);
-            controller.install_selected_skill();
+            controller.import_selected_skill(true);
             assert!(
                 matches!(receive.try_recv().unwrap(), Work::Skills(SkillsCommand::ImportLocal { path, apps, link: true }) if path == "/tmp/live-source" && apps == [SkillApp::Codex])
             );

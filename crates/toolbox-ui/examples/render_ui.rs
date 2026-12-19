@@ -472,7 +472,6 @@ fn configure_skills(ui: &AppWindow, locale: Locale, view: i32, scene: &str) {
     if scene == "skills-import" {
         skills.set_import_from_folder(true);
         skills.set_import_path(selected_path.into());
-        skills.set_link_import(false);
     }
     skills.set_apps(model(
         SKILL_APPS
