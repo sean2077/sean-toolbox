@@ -85,7 +85,15 @@ component ClipboardSettingsCard inherits Card {
     in-out property <string> limit;
     in property <string> error;
     in property <bool> editable;
+    private property <int> address-focus-token: 0;
     callback changed();
+    public function focus-field(field: int) {
+        if field == 1 {
+            limit-input.focus();
+        } else {
+            root.address-focus-token += 1;
+        }
+    }
     VerticalLayout {
         spacing: 0px;
         SettingRow {
@@ -114,16 +122,22 @@ component ClipboardSettingsCard inherits Card {
         }
         Divider {}
         if root.role == 0: SettingRow {
+            private property <int> focus-token: root.address-focus-token;
+            changed focus-token => { if self.focus-token > 0 { listen-input.focus(); } }
+            init => { if self.focus-token > 0 { listen-input.focus(); } }
             title: @tr("ui.clipboard.listen_field" => "Listen address");
             description: @tr("ui.clipboard.listen_hint" => "Address and port this PC accepts the other PC on. 0.0.0.0 listens on every network.");
             control-width: 200px;
-            LineEdit { height: 34px; text <=> root.listen; placeholder-text: "0.0.0.0:24802"; accessible-label: @tr("ui.clipboard.listen_field" => "Listen address"); enabled: root.editable; edited => { root.changed(); } }
+            listen-input := LineEdit { height: 34px; text <=> root.listen; placeholder-text: "0.0.0.0:24802"; accessible-label: @tr("ui.clipboard.listen_field" => "Listen address"); enabled: root.editable; edited => { root.changed(); } }
         }
         if root.role == 1: SettingRow {
+            private property <int> focus-token: root.address-focus-token;
+            changed focus-token => { if self.focus-token > 0 { peer-input.focus(); } }
+            init => { if self.focus-token > 0 { peer-input.focus(); } }
             title: @tr("ui.clipboard.peer_field" => "Peer address");
             description: @tr("ui.clipboard.peer_hint" => "IP address or host name of the listening PC, with its port. A host name is resolved again on every reconnect.");
             control-width: 200px;
-            LineEdit { height: 34px; text <=> root.peer; placeholder-text: "192.168.1.10:24802"; accessible-label: @tr("ui.clipboard.peer_field" => "Peer address"); enabled: root.editable; edited => { root.changed(); } }
+            peer-input := LineEdit { height: 34px; text <=> root.peer; placeholder-text: "192.168.1.10:24802"; accessible-label: @tr("ui.clipboard.peer_field" => "Peer address"); enabled: root.editable; edited => { root.changed(); } }
         }
         Divider {}
         SettingRow {
@@ -131,7 +145,7 @@ component ClipboardSettingsCard inherits Card {
             description: @tr("ui.clipboard.limit_hint" => "Text, HTML and images are sent right after a copy. Files up to this size are sent when you paste them on the other PC.");
             HorizontalLayout {
                 spacing: 6px;
-                LineEdit { height: 34px; width: 110px; text <=> root.limit; input-type: number; accessible-label: @tr("ui.clipboard.limit_title" => "Maximum transfer"); enabled: root.editable; edited => { root.changed(); } }
+                limit-input := LineEdit { height: 34px; width: 110px; text <=> root.limit; input-type: number; accessible-label: @tr("ui.clipboard.limit_title" => "Maximum transfer"); enabled: root.editable; edited => { root.changed(); } }
                 Text { text: "MiB"; color: Theme.secondary; font-size: 13px; vertical-alignment: center; }
             }
         }
@@ -221,6 +235,7 @@ export component AppWindow inherits Window {
     in-out property <string> setting-clipboard-peer;
     in-out property <string> setting-clipboard-limit: "1024";
     in-out property <string> clipboard-error;
+    in-out property <bool> clipboard-enabled: false;
     in-out property <bool> clipboard-loaded: false;
     in-out property <bool> clipboard-connected: false;
     in-out property <string> clipboard-role-label;
@@ -307,6 +322,7 @@ export component AppWindow inherits Window {
     private property <bool> narrow-app-list: false;
     private property <bool> wide-skills-layout: true;
     private property <int> settings-focus-request: 0;
+    private property <int> profile-focus-request: 0;
     changed width => {
         root.compact-navigation = root.width < 980px;
         root.narrow-app-list = root.width < 880px;
@@ -341,8 +357,17 @@ export component AppWindow inherits Window {
     public function focus-profile-program() { profile-program.focus(); }
     public function focus-shortcut-recorder() { keys.focus(); }
     public function focus-settings-problem(field: int) {
+        if field >= 2 {
+            if root.page == 5 {
+                clipboard-page-card.focus-field(field - 2);
+                return;
+            }
+            root.settings-query = "";
+            root.settings-category = 5;
+            root.settings-focus-request = field + 1;
+            return;
+        }
         root.settings-query = "";
-        // Both validated fields belong to the recent projects category.
         root.settings-category = 1;
         root.settings-focus-request = field + 1;
     }
@@ -350,15 +375,21 @@ export component AppWindow inherits Window {
         root.settings-query = "";
         root.settings-category = category;
         settings-scroll.content-y = 0px;
+        if category == 5 {
+            root.refresh-status();
+        }
     }
     public function focus-profile-problem(field: int) {
-        if field >= 3 { root.form-advanced = true; }
+        if field >= 3 {
+            root.form-advanced = true;
+            root.profile-focus-request = field;
+            return;
+        }
         if field == 0 { profile-scroll.content-y = 0px; profile-name.focus(); }
         else if field == 1 { profile-scroll.content-y = 0px; profile-program.focus(); }
-        else if field == 2 { profile-scroll.content-y = -profile-shortcut.y; profile-shortcut.focus(); }
-        else {
-            profile-scroll.content-y = -advanced-toggle.y;
-            advanced-toggle.focus();
+        else if field == 2 {
+            profile-scroll.content-y = max(min(0px, profile-scroll.visible-height - profile-scroll.content-height), -profile-shortcut.y);
+            profile-shortcut.focus();
         }
     }
     public function focus-import-actions() { import-merge.focus(); }
@@ -411,20 +442,21 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if !root.blocked && (event.modifiers.control || event.modifiers.meta) {
-                if event.text == "f" {
+                if event.text == "f" || event.text == "F" {
                     if root.page == 0 { search.focus(); }
                     else if root.page == 1 { profile-search.focus(); }
                     else if root.page == 2 { settings-search.focus(); }
+                    else if root.page == 3 { root.diagnostics-expanded = true; diagnostics-details.focus(); }
                     else if root.page == 4 { skills-page.focus-search(); }
-                    else { root.diagnostics-expanded = true; diagnostics-details.focus(); }
+                    else if root.page == 5 { clipboard-page-card.focus-field(0); }
                     return accept;
                 }
-                if event.text == "k" { root.navigate(0); search.focus(); return accept; }
-                if event.text == "n" && root.page == 1 && root.loaded && !root.saving { root.new-profile(); return accept; }
-                if event.text == "s" {
+                if event.text == "k" || event.text == "K" { root.navigate(0); search.focus(); return accept; }
+                if (event.text == "n" || event.text == "N") && root.page == 1 && root.loaded && !root.saving { root.new-profile(); return accept; }
+                if event.text == "s" || event.text == "S" {
                     if root.loaded && !root.saving {
-                        if root.page == 1 && root.editing { root.save-profile(); }
-                        else if root.page == 2 && root.settings-dirty { root.save-settings(); }
+                        if root.page == 1 && root.editing && root.profile-dirty { root.save-profile(); }
+                        else if (root.page == 2 || root.page == 5) && root.settings-dirty { root.save-settings(); }
                     }
                     return accept;
                 }
@@ -809,6 +841,18 @@ export component AppWindow inherits Window {
                                                     clicked => { root.form-advanced = !root.form-advanced; }
                                                 }
                                                 if root.form-advanced: VerticalLayout {
+                                                    private property <int> requested-focus: root.profile-focus-request;
+                                                    function focus-problem() {
+                                                        if self.requested-focus >= 3 {
+                                                            profile-scroll.content-y = max(min(0px, profile-scroll.visible-height - profile-scroll.content-height), -advanced-toggle.y);
+                                                            if self.requested-focus == 3 { profile-matcher.focus(); }
+                                                            else if self.requested-focus == 4 { profile-id.focus(); }
+                                                            else { profile-args.focus(); }
+                                                            root.profile-focus-request = 0;
+                                                        }
+                                                    }
+                                                    changed requested-focus => { self.focus-problem(); }
+                                                    init => { self.focus-problem(); }
                                                     spacing: 8px;
                                                     Caption { text: @tr("ui.profiles.advanced_hint" => "Adjust matching rules and launch alternatives when automatic suggestions do not fit your app."); }
                                                     HorizontalLayout {
@@ -938,8 +982,8 @@ export component AppWindow inherits Window {
                                         if root.show-projects: VerticalLayout {
                                             private property <int> requested-focus: root.settings-focus-request;
                                             function focus-problem() {
-                                                if self.requested-focus > 0 {
-                                                    settings-scroll.content-y = -self.y;
+                                                if self.requested-focus == 1 || self.requested-focus == 2 {
+                                                    settings-scroll.content-y = max(min(0px, settings-scroll.visible-height - settings-scroll.content-height), -self.y);
                                                     if self.requested-focus == 1 { settings-shortcut.focus(); }
                                                     else { settings-idle.focus(); }
                                                     root.settings-focus-request = 0;
@@ -1030,19 +1074,29 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                         if root.show-clipboard-settings: VerticalLayout {
+                                            private property <int> requested-focus: root.settings-focus-request;
+                                            function focus-problem() {
+                                                if self.requested-focus >= 3 {
+                                                    settings-scroll.content-y = max(min(0px, settings-scroll.visible-height - settings-scroll.content-height), -self.y);
+                                                    settings-clipboard-card.focus-field(self.requested-focus - 3);
+                                                    root.settings-focus-request = 0;
+                                                }
+                                            }
+                                            changed requested-focus => { self.focus-problem(); }
+                                            init => { self.focus-problem(); }
                                             spacing: 10px;
-                                            SettingsHeading { title: @tr("ui.navigation.clipboard" => "Cross-machine clipboard"); description: root.clipboard-connected ? (@tr("ui.clipboard.connected" => "Connected")) + " · " + root.clipboard-peer-label : (@tr("ui.clipboard.disconnected" => "Disconnected")) + (root.clipboard-peer-label == "" ? "" : " · " + root.clipboard-peer-label); }
-                                            ClipboardSettingsCard {
-                                            sync-enabled <=> root.setting-clipboard-enabled;
-                                            auto-suspend <=> root.setting-clipboard-auto-suspend;
-                                            role <=> root.setting-clipboard-role;
-                                            listen <=> root.setting-clipboard-listen;
-                                            peer <=> root.setting-clipboard-peer;
-                                            limit <=> root.setting-clipboard-limit;
-                                            error: root.clipboard-error;
-                                            editable: root.loaded && !root.saving;
-                                            changed => { root.settings-changed(); }
-                                        }
+                                            SettingsHeading { title: @tr("ui.navigation.clipboard" => "Cross-machine clipboard"); description: !root.clipboard-enabled ? SharedMessages.disabled : root.clipboard-connected ? (@tr("ui.clipboard.connected" => "Connected")) + " · " + root.clipboard-peer-label : (@tr("ui.clipboard.disconnected" => "Disconnected")) + (root.clipboard-peer-label == "" ? "" : " · " + root.clipboard-peer-label); }
+                                            settings-clipboard-card := ClipboardSettingsCard {
+                                                sync-enabled <=> root.setting-clipboard-enabled;
+                                                auto-suspend <=> root.setting-clipboard-auto-suspend;
+                                                role <=> root.setting-clipboard-role;
+                                                listen <=> root.setting-clipboard-listen;
+                                                peer <=> root.setting-clipboard-peer;
+                                                limit <=> root.setting-clipboard-limit;
+                                                error: root.clipboard-error;
+                                                editable: root.loaded && !root.saving;
+                                                changed => { root.settings-changed(); }
+                                            }
                                             ActionButton { text: @tr("ui.settings.open_clipboard_page" => "Open clipboard status"); subtle: true; enabled: !root.saving; clicked => { root.navigate(5); } }
                                         }
                                         if root.show-configuration: VerticalLayout {
@@ -1089,10 +1143,9 @@ export component AppWindow inherits Window {
                             HorizontalLayout {
                                 height: 34px; spacing: 10px;
                                 SectionLabel { text: @tr("ui.clipboard.connection_section" => "CONNECTION"); }
-                                Caption { text: root.clipboard-connected ? (@tr("ui.clipboard.connected" => "Connected")) : (@tr("ui.clipboard.disconnected" => "Disconnected")); color: root.clipboard-connected ? Theme.success : Theme.muted; }
+                                Caption { text: !root.clipboard-enabled ? SharedMessages.disabled : root.clipboard-connected ? (@tr("ui.clipboard.connected" => "Connected")) : (@tr("ui.clipboard.disconnected" => "Disconnected")); color: root.clipboard-connected ? Theme.success : Theme.muted; }
                                 Rectangle { horizontal-stretch: 1; }
                                 ActionButton { text: @tr("ui.clipboard.refresh" => "Refresh"); with-icon: true; icon: @image-url("icons/refresh.svg"); enabled: !root.diagnostic-loading; clicked => { root.refresh-status(); } }
-                                ActionButton { text: root.saving ? (@tr("ui.status.saving" => "Saving…")) : (@tr("ui.clipboard.save" => "Save clipboard settings")); primary: true; enabled: root.loaded && root.settings-dirty && !root.saving; clicked => { root.save-settings(); } }
                             }
                             ScrollView {
                                 vertical-stretch: 1;
@@ -1100,17 +1153,17 @@ export component AppWindow inherits Window {
                                 VerticalLayout {
                                     padding-right: 8px; spacing: 12px;
                                     if !root.clipboard-loaded: Caption { text: @tr("ui.clipboard.checking_status" => "Checking clipboard status…"); }
-                                    ClipboardSettingsCard {
-                                            sync-enabled <=> root.setting-clipboard-enabled;
-                                            auto-suspend <=> root.setting-clipboard-auto-suspend;
-                                            role <=> root.setting-clipboard-role;
-                                            listen <=> root.setting-clipboard-listen;
-                                            peer <=> root.setting-clipboard-peer;
-                                            limit <=> root.setting-clipboard-limit;
-                                            error: root.clipboard-error;
-                                            editable: root.loaded && !root.saving;
-                                            changed => { root.settings-changed(); }
-                                        }
+                                    clipboard-page-card := ClipboardSettingsCard {
+                                        sync-enabled <=> root.setting-clipboard-enabled;
+                                        auto-suspend <=> root.setting-clipboard-auto-suspend;
+                                        role <=> root.setting-clipboard-role;
+                                        listen <=> root.setting-clipboard-listen;
+                                        peer <=> root.setting-clipboard-peer;
+                                        limit <=> root.setting-clipboard-limit;
+                                        error: root.clipboard-error;
+                                        editable: root.loaded && !root.saving;
+                                        changed => { root.settings-changed(); }
+                                    }
                                     Card {
                                         VerticalLayout {
                                             spacing: 0px;
@@ -1121,7 +1174,7 @@ export component AppWindow inherits Window {
                                                 HorizontalLayout {
                                                     spacing: 8px;
                                                     Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.clipboard-connected ? Theme.success : Theme.muted; }
-                                                    Text { text: root.clipboard-connected ? (@tr("ui.clipboard.connected" => "Connected")) : (@tr("ui.clipboard.disconnected" => "Disconnected")); color: Theme.secondary; font-size: 13px; vertical-alignment: center; }
+                                                    Text { text: !root.clipboard-enabled ? SharedMessages.disabled : root.clipboard-connected ? (@tr("ui.clipboard.connected" => "Connected")) : (@tr("ui.clipboard.disconnected" => "Disconnected")); color: Theme.secondary; font-size: 13px; vertical-alignment: center; }
                                                 }
                                             }
                                             Divider {}
@@ -1137,7 +1190,7 @@ export component AppWindow inherits Window {
                                                     }
                                                     ActionButton {
                                                         text: root.clipboard-suspended ? @tr("ui.clipboard.resume_sync" => "Resume sync") : @tr("ui.clipboard.pause_sync" => "Pause sync");
-                                                        enabled: !root.diagnostic-loading;
+                                                        enabled: !root.diagnostic-loading && root.clipboard-enabled;
                                                         // An automatic pause stays until the remote session ends;
                                                         // turn off "Pause during remote control" to override it.
                                                         visible: !root.clipboard-suspended || root.clipboard-suspend-reason == "manual";

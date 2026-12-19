@@ -53,6 +53,68 @@ pub fn program_suggestion(path: &str, platform: Platform) -> (String, Option<Str
     (name, matcher)
 }
 
+/// Map US-layout shifted digit symbols back to their physical digit keys so
+/// combinations like `Ctrl+Shift+1` can be recorded cleanly.
+fn shifted_digit_key(character: char) -> Option<char> {
+    match character {
+        '!' => Some('1'),
+        '@' => Some('2'),
+        '#' => Some('3'),
+        '$' => Some('4'),
+        '%' => Some('5'),
+        '^' => Some('6'),
+        '&' => Some('7'),
+        '*' => Some('8'),
+        '(' => Some('9'),
+        ')' => Some('0'),
+        _ => None,
+    }
+}
+
+/// Map standard macOS US-layout Option+letter/digit characters back to their
+/// underlying ASCII key so `Alt+T`, `Alt+1`, etc. can be recorded.
+fn macos_option_key(character: char) -> Option<char> {
+    match character {
+        'å' | 'Å' => Some('A'),
+        '∫' => Some('B'),
+        'ç' | 'Ç' => Some('C'),
+        '∂' => Some('D'),
+        '´' => Some('E'),
+        'ƒ' => Some('F'),
+        '©' => Some('G'),
+        '˙' => Some('H'),
+        'ˆ' => Some('I'),
+        '∆' => Some('J'),
+        '˚' => Some('K'),
+        '¬' => Some('L'),
+        'µ' => Some('M'),
+        '˜' => Some('N'),
+        'ø' | 'Ø' => Some('O'),
+        'π' => Some('P'),
+        'œ' | 'Œ' => Some('Q'),
+        '®' => Some('R'),
+        'ß' => Some('S'),
+        '†' => Some('T'),
+        '¨' => Some('U'),
+        '√' => Some('V'),
+        '∑' => Some('W'),
+        '≈' => Some('X'),
+        '¥' => Some('Y'),
+        'Ω' => Some('Z'),
+        '¡' => Some('1'),
+        '™' => Some('2'),
+        '£' => Some('3'),
+        '¢' => Some('4'),
+        '∞' => Some('5'),
+        '§' => Some('6'),
+        '¶' => Some('7'),
+        '•' => Some('8'),
+        'ª' => Some('9'),
+        'º' => Some('0'),
+        _ => None,
+    }
+}
+
 /// Convert Slint's logical key event to the existing configuration syntax.
 /// Slint swaps Control/Meta on macOS for cross-platform UI shortcuts; global
 /// registrations use the physical Control/Command meaning instead.
@@ -89,6 +151,13 @@ pub fn recorded_shortcut(
     }
     let key = if character.is_ascii_alphanumeric() {
         character.to_ascii_uppercase().to_string()
+    } else if shift && let Some(digit) = shifted_digit_key(character) {
+        digit.to_string()
+    } else if platform == Platform::Macos
+        && alt
+        && let Some(base) = macos_option_key(character)
+    {
+        base.to_string()
     } else if character == char::from(Key::Space) {
         "SPACE".to_owned()
     } else if character == char::from(Key::Tab) || character == char::from(Key::Backtab) {
@@ -547,6 +616,19 @@ mod tests {
         );
         assert!(recorded_shortcut("a", false, false, false, false, Platform::Windows).is_err());
         assert!(recorded_shortcut("中", true, false, false, false, Platform::Windows).is_err());
+        assert_eq!(
+            recorded_shortcut("!", true, false, true, false, Platform::Windows).unwrap(),
+            Some("Ctrl+Shift+1".into())
+        );
+        assert_eq!(
+            recorded_shortcut(")", true, false, true, false, Platform::Linux).unwrap(),
+            Some("Ctrl+Shift+0".into())
+        );
+        assert_eq!(
+            recorded_shortcut("†", false, true, false, false, Platform::Macos).unwrap(),
+            Some("Alt+T".into())
+        );
+        assert!(recorded_shortcut("†", false, true, false, false, Platform::Windows).is_err());
     }
 
     #[test]
