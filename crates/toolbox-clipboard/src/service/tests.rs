@@ -834,3 +834,77 @@ fn duplicate_changed_events_with_take_backend_do_not_drop_copies_or_offered_file
         .writes()
         .contains(&text("copied-after-resume"))));
 }
+
+#[test]
+fn sensitive_copy_clears_previously_offered_local_files() {
+    let pair = Pair::start();
+    let source = tempfile::tempdir().unwrap();
+    copy_files(&pair, sample_files(source.path()));
+
+    // User copies a password on the sender: no Offer is sent to the peer,
+    // yet the sender MUST disarm `local_files` so a later Fetch fails.
+    pair.listen_clip.set_sensitive(text("top-secret-password"));
+    thread::sleep(Duration::from_millis(300));
+
+    let result = pair.connect_clip.paste_files(Duration::from_secs(3));
+    assert!(
+        matches!(result, Err(FetchError::Failed(_))),
+        "stale local_files must not be served after a sensitive local copy: {result:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn toctou_symlink_swap_between_copy_and_paste_is_rejected() {
+    let pair = Pair::start();
+    let source = tempfile::tempdir().unwrap();
+    let files = sample_files(source.path());
+    copy_files(&pair, files.clone());
+
+    // Replace the copied file with a symlink to an unrelated secret file
+    // after FileOffer was announced and before the peer pastes.
+    let secret = source.path().join("outside-secret.bin");
+    fs::write(&secret, vec![9u8; 100 * 1024]).unwrap();
+    fs::remove_file(&files[1]).unwrap();
+    std::os::unix::fs::symlink(&secret, &files[1]).unwrap();
+
+    let result = pair.connect_clip.paste_files(Duration::from_secs(5));
+    assert!(
+        matches!(result, Err(FetchError::Failed(_))),
+        "FileSender must refuse to follow a TOCTOU symlink swap: {result:?}"
+    );
+    assert!(pair.connect.status().connected);
+}
+
+#[test]
+fn responder_handshake_enforces_overall_deadline_on_slow_hello() {
+    let key = crypto::generate_key();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let client_thread = thread::spawn(move || {
+        let mut client = TcpStream::connect(addr).unwrap();
+        let _session = Session::initiator(&mut client, &key).unwrap();
+        // Trickle a 2-byte length announcing a 100-byte Hello ciphertext, then
+        // send 1 byte every 50ms to attempt resetting a per-read timeout.
+        let _ = client.write_all(&100u16.to_be_bytes());
+        for _ in 0..100 {
+            if client.write_all(&[0u8]).is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+
+    let (server, _) = listener.accept().unwrap();
+    let started = Instant::now();
+    let result =
+        responder_handshake_with_deadline(server, &key, started + Duration::from_millis(250));
+    let elapsed = started.elapsed();
+    assert!(result.is_err());
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "slow Hello trickle should fail near overall deadline, took {elapsed:?}"
+    );
+    let _ = client_thread.join();
+}

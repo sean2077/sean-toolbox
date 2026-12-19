@@ -19,8 +19,37 @@ const MAX_GIT_STDOUT: u64 = 4 * 1024 * 1024;
 const MAX_GIT_STDERR: u64 = 512 * 1024;
 const STDERR_REPORT_BYTES: u64 = 64 * 1024;
 
+/// Wrapper around `tempfile::TempDir` whose `Drop` falls back to
+/// `files::remove_dir_all_writable` when `TempDir::close` fails (e.g., on
+/// Windows when Git sets `FILE_ATTRIBUTE_READONLY` on `.git/objects/` packfiles).
+pub(crate) struct WritableTempDir(Option<tempfile::TempDir>);
+
+impl WritableTempDir {
+    fn new(temp: tempfile::TempDir) -> Self {
+        Self(Some(temp))
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        self.0
+            .as_ref()
+            .expect("temporary directory lives until drop")
+            .path()
+    }
+}
+
+impl Drop for WritableTempDir {
+    fn drop(&mut self) {
+        if let Some(temp) = self.0.take() {
+            let path = temp.path().to_path_buf();
+            if temp.close().is_err() {
+                let _ = files::remove_dir_all_writable(&path);
+            }
+        }
+    }
+}
+
 pub(crate) struct Checkout {
-    pub _temporary: tempfile::TempDir,
+    pub _temporary: WritableTempDir,
     pub tree: PathBuf,
     pub revision: String,
     pub blocked: Vec<String>,
@@ -44,10 +73,12 @@ impl Fetcher for GitFetcher {
         root: &Path,
         cancel: &AtomicBool,
     ) -> Result<Checkout, String> {
-        let temporary = tempfile::Builder::new()
-            .prefix("checkout-")
-            .tempdir_in(root)
-            .map_err(|e| e.to_string())?;
+        let temporary = WritableTempDir::new(
+            tempfile::Builder::new()
+                .prefix("checkout-")
+                .tempdir_in(root)
+                .map_err(|e| e.to_string())?,
+        );
         // Git for Windows does not accept verbatim Win32 paths consistently.
         // Keep Git's paths relative to this controlled temporary working
         // directory; Rust can retain canonical paths for filesystem access.
@@ -93,11 +124,12 @@ impl Fetcher for GitFetcher {
 }
 
 pub(crate) fn archive_repository(
-    temporary: tempfile::TempDir,
+    temporary: impl Into<WritableTempDir>,
     bare: &Path,
     revision: String,
     cancel: &AtomicBool,
 ) -> Result<Checkout, String> {
+    let temporary = temporary.into();
     let modes = run(
         temporary.path(),
         [
@@ -134,21 +166,30 @@ pub(crate) fn archive_repository(
     let mut checkout = read_archive(temporary, archive, revision, cancel)?;
     // Only the extracted tree is needed for later installs and updates. Drop
     // the shallow bare repository and archive so cached checkouts do not pin
-    // their full clone and archive for the life of the tray host.
-    let _ = fs::remove_dir_all(checkout._temporary.path().join("repository.git"));
+    // their full clone and archive for the life of the tray host. Use
+    // `remove_dir_all_writable` because Windows Git marks `.git` packfiles
+    // read-only.
+    let _ = files::remove_dir_all_writable(&checkout._temporary.path().join("repository.git"));
     let _ = fs::remove_file(checkout._temporary.path().join("source.tar"));
     checkout.blocked.extend(submodules);
     Ok(checkout)
 }
 
+impl From<tempfile::TempDir> for WritableTempDir {
+    fn from(temp: tempfile::TempDir) -> Self {
+        Self::new(temp)
+    }
+}
+
 /// `git archive` does not invoke checkout filters, hooks, or submodule commands.
 /// Extract each member ourselves; tar's path/link restoration APIs are not used.
 pub(crate) fn read_archive(
-    temporary: tempfile::TempDir,
+    temporary: impl Into<WritableTempDir>,
     archive_path: PathBuf,
     revision: String,
     cancel: &AtomicBool,
 ) -> Result<Checkout, String> {
+    let temporary = temporary.into();
     if fs::metadata(&archive_path)
         .map_err(|e| e.to_string())?
         .len()
