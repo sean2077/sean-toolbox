@@ -210,7 +210,6 @@ export global SkillsState {
     in-out property <[bool]> batch-partial: [];
     in-out property <[string]> batch-hints: [];
     in-out property <[bool]> batch-enabled: [];
-    in-out property <bool> link-import: false;
     in-out property <string> repository-url;
     in-out property <string> repository-branch;
     in-out property <string> schedule-text;
@@ -250,6 +249,7 @@ export global SkillsState {
     callback toggle-select-all(bool);
     callback batch-app(int, bool);
     callback install;
+    callback import-local(bool);
     callback update-selected;
     callback uninstall;
     callback show-details;
@@ -320,7 +320,7 @@ export component SkillsPage inherits Rectangle {
         }
     }
     function restore-list-focus() {
-        if SkillsState.view == 3 { repository-url.focus(); }
+        if SkillsState.view == 3 { deployment-settings.focus(); }
         else if SkillsState.rows.length > 0 { list-keys.focus(); }
         else { search.focus(); }
     }
@@ -671,7 +671,7 @@ export component SkillsPage inherits Rectangle {
                     padding: 18px; spacing: 14px;
                     Text { text: SkillsState.selected-name; color: Theme.text; font-size: 20px; font-weight: 600; wrap: word-wrap; }
                     if SkillsState.selected-description != "": Caption { text: SkillsState.selected-description; font-size: 13px; color: Theme.secondary; }
-                    Caption { text: SkillsState.selected-source; }
+                    if SkillsState.selected-source != "" && SkillsState.selected-source != SkillsState.selected-master-path: Caption { text: SkillsState.selected-source; }
                     if SkillsState.selected-summary != "": Caption { text: SkillsState.selected-summary; }
                     HorizontalLayout {
                         spacing: 8px;
@@ -693,19 +693,6 @@ export component SkillsPage inherits Rectangle {
                             Caption { text: @tr("ui.skills.conflict_recovery" => "Check the reported cause before retrying. Local modifications and unrelated folders are not overwritten automatically."); }
                         }
                     }
-                    if SkillsState.view == 2 && !SkillsState.selected-installed: VerticalLayout {
-                        spacing: 8px;
-                        FieldLabel { text: @tr("ui.skills.import_method" => "Source handling"); }
-                        ComboBox {
-                            height: 34px;
-                            model: [@tr("ui.skills.copy_method" => "Copy into Toolbox"), @tr("ui.skills.link_method" => "Link to the source folder")];
-                            current-index: SkillsState.link-import ? 1 : 0;
-                            enabled: root.editable;
-                            accessible-label: @tr("ui.skills.import_method" => "Source handling");
-                            selected => { SkillsState.link-import = self.current-index == 1; }
-                        }
-                        Caption { text: SkillsState.link-import ? @tr("ui.skills.link_method_hint" => "Source changes stay live. Windows needs Developer Mode or symbolic-link permission. Removing a managed link keeps its source folder.") : @tr("ui.skills.copy_method_hint" => "Toolbox keeps an independent copy and preserves the original folder. Choose how applications receive that managed copy under Default deployment mode."); }
-                    }
                     if SkillsState.view == 0 && SkillsState.selected-linked: Caption { text: @tr("ui.skills.linked_detail_hint" => "This is a linked skill. Its source stays live and is excluded from repository updates."); }
                     if SkillsState.view == 0 && !SkillsState.selected-linked && !SkillsState.selected-updatable: Caption { text: @tr("ui.skills.local_update_hint" => "Local imports have no remote update source."); }
                     if SkillsState.view != 0 && SkillsState.selected-installed: Caption { text: @tr("ui.skills.directory_already_managed" => "A skill with this directory name is already managed. Open the installed item to review its source and deployments."); }
@@ -713,8 +700,26 @@ export component SkillsPage inherits Rectangle {
                         spacing: 10px;
                         Divider {}
                         FieldLabel { text: @tr("ui.skills.deployment_targets" => "Application deployments"); }
-                        if (SkillsState.view == 0 && SkillsState.selected-linked) || (SkillsState.view == 2 && SkillsState.link-import): Caption { text: @tr("ui.skills.link_source_deployment_hint" => "Applications always link to this original source, regardless of the default deployment mode. Windows needs Developer Mode or symbolic-link permission."); }
-                        if !((SkillsState.view == 0 && SkillsState.selected-linked) || (SkillsState.view == 2 && SkillsState.link-import)): DeploymentSettings { enabled: root.editable; }
+                        if SkillsState.view == 0 && SkillsState.selected-linked: Caption { text: @tr("ui.skills.link_source_deployment_hint" => "Applications always link to this original source, regardless of the default deployment mode. Windows needs Developer Mode or symbolic-link permission."); }
+                        if !(SkillsState.view == 0 && SkillsState.selected-linked): HorizontalLayout {
+                            spacing: 8px;
+                            Caption {
+                                text: SkillsState.view == 2
+                                    ? (SkillsState.deploy-mode == 0
+                                        ? @tr("ui.skills.local_deploy_mode_symlink" => "Copy import deploys with symbolic links by default; link import always links to this source folder.")
+                                        : @tr("ui.skills.local_deploy_mode_copy" => "Copy import deploys independent copies by default; link import always links to this source folder."))
+                                    : (SkillsState.deploy-mode == 0
+                                        ? @tr("ui.skills.current_deploy_mode_symlink" => "New deployments use symbolic links by default.")
+                                        : @tr("ui.skills.current_deploy_mode_copy" => "New deployments use independent copies by default."));
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                            }
+                            ActionButton {
+                                text: @tr("ui.skills.deployment_settings" => "Deployment settings");
+                                subtle: true;
+                                clicked => { root.open-deployment-settings(); }
+                            }
+                        }
                         Caption { text: SkillsState.view == 0 ? @tr("ui.skills.deployment_scope_hint" => "These switches manage Toolbox deployments. Applications may also read skills from shared or project directories.") : @tr("ui.skills.install_targets_hint" => "Choose applications to deploy to. Leaving all unchecked adds the skill to Toolbox only."); }
                         for app in SkillsState.apps: Rectangle {
                             min-height: 62px;
@@ -725,7 +730,7 @@ export component SkillsPage inherits Rectangle {
                             }
                         }
                     }
-                    if SkillsState.view == 2: Caption { text: @tr("ui.skills.import_directory_hint" => "Source and destination folders are checked before importing. Local modifications and unrelated folders remain protected."); }
+                    if SkillsState.view == 2 && !SkillsState.selected-installed: Caption { text: @tr("ui.skills.import_modes_hint" => "Copy import keeps an independent copy in Toolbox. Link import uses the original folder directly (requires symbolic-link permission on Windows) and preserves it on uninstall. Existing unmanaged folders are never overwritten."); }
                     Rectangle { vertical-stretch: 1; min-height: 0px; }
                 }
             }
@@ -741,11 +746,22 @@ export component SkillsPage inherits Rectangle {
                 enabled: SkillsState.selected-managed-id != "";
                 clicked => { SkillsState.show-managed(); }
             }
-            if SkillsState.view != 0 && !SkillsState.selected-installed: ActionButton {
-                text: SkillsState.view == 2 ? (SkillsState.link-import ? @tr("ui.skills.import_as_link" => "Import as link") : @tr("ui.skills.import_as_copy" => "Import as copy")) : @tr("ui.skills.install_selected" => "Install selected");
+            if SkillsState.view == 1 && !SkillsState.selected-installed: ActionButton {
+                text: @tr("ui.skills.install_selected" => "Install selected");
                 primary: true;
-                enabled: root.editable && !SkillsState.selected-installed;
+                enabled: root.editable;
                 clicked => { SkillsState.install(); }
+            }
+            if SkillsState.view == 2 && !SkillsState.selected-installed: ActionButton {
+                text: @tr("ui.skills.import_as_link" => "Import as link");
+                enabled: root.editable;
+                clicked => { SkillsState.import-local(true); }
+            }
+            if SkillsState.view == 2 && !SkillsState.selected-installed: ActionButton {
+                text: @tr("ui.skills.import_as_copy" => "Import as copy");
+                primary: true;
+                enabled: root.editable;
+                clicked => { SkillsState.import-local(false); }
             }
         }
     }

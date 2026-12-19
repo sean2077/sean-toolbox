@@ -2851,7 +2851,7 @@ mod tests {
             assert!(ui.global::<SkillsState>().get_details_visible());
             assert!(ui.global::<SkillsState>().get_import_from_folder());
             assert!(receive.try_recv().is_err());
-            controller.install_selected_skill();
+            controller.import_selected_skill(false);
             assert!(matches!(
                 receive.try_recv().unwrap(),
                 Work::Skills(SkillsCommand::ImportLocal { path, apps, link: false })
@@ -2928,8 +2928,7 @@ mod tests {
             let skills = ui.global::<SkillsState>();
             assert!(skills.get_selected_linked());
             assert!(skills.get_rows().row_data(0).unwrap().linked);
-            skills.set_link_import(true);
-            controller.install_selected_skill();
+            controller.import_selected_skill(true);
             assert!(matches!(
                 receive.try_recv().unwrap(),
                 Work::Skills(SkillsCommand::ImportLocal { path, apps, link: true })
