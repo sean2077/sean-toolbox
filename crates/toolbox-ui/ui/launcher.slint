@@ -133,8 +133,13 @@ export component LauncherWindow inherits Window {
                 }
             }
             if event.modifiers.control || event.modifiers.meta {
-                if event.text == "k" || event.text == "f" { search.focus(); search.select-all(); return accept; }
-                if event.text == "r" { root.refresh-projects(); return accept; }
+                if event.text == "k" || event.text == "K" || event.text == "f" || event.text == "F" { search.focus(); search.select-all(); return accept; }
+                if event.text == "r" || event.text == "R" {
+                    if root.loaded && root.projects-enabled && !root.project-loading && !root.project-opening {
+                        root.refresh-projects();
+                    }
+                    return accept;
+                }
                 if event.text == "," { root.open-settings(); return accept; }
             }
             reject
@@ -194,7 +199,7 @@ export component LauncherWindow inherits Window {
                             width: 32px;
                             alignment: center;
                             PanelAction {
-                                label: @tr("ui.launcher.settings_ctrl" => "Settings · Ctrl+,");
+                                label: SharedMessages.settings + " · " + Theme.command-key + ",";
                                 icon: @image-url("icons/settings.svg");
                                 clicked => { root.open-settings(); }
                             }
@@ -380,7 +385,7 @@ export component LauncherWindow inherits Window {
                             width: 32px;
                             alignment: center;
                             PanelAction {
-                                label: @tr("ui.launcher.refresh_projects_ctrl_r" => "Refresh projects · Ctrl+R");
+                                label: @tr("ui.action.refresh_projects" => "Refresh projects") + " · " + Theme.command-key + "R";
                                 icon: @image-url("icons/refresh.svg");
                                 enabled: root.loaded && root.projects-enabled && !root.project-loading && !root.project-opening;
                                 clicked => { root.refresh-projects(); search.focus(); }

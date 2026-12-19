@@ -1,21 +1,29 @@
 //! Presentation and request ordering for the host-owned skills manager.
+mod view_model;
+
 use crate::{
-    ConfirmAction, Controller, SkillAppRow, SkillListRow, SkillRepositoryRow, SkillsState, UiPage,
+    ConfirmAction, Controller, SkillAppRow, SkillRepositoryRow, SkillsState, UiPage,
     i18n::UiText,
+    profiles::update_vec_model_in_place,
     with_controller,
     worker::{DialogKind, Work},
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, TimerMode, VecModel};
-use std::collections::BTreeSet;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{collections::BTreeSet, time::Duration};
 use toolbox_core::{
     Response,
-    skills::{InstalledSkill, SkillApp, SkillDeployMode, SkillsCommand, SkillsSnapshot},
+    skills::{SkillApp, SkillDeployMode, SkillsCommand, SkillsSnapshot},
 };
-use toolbox_i18n::{Locale, messages};
+use toolbox_i18n::messages;
+use view_model::{
+    app_counts_text, app_label, candidate_source_target, deployment_path, filtered_rows,
+    managed_path, managed_skill_for_directory, now_seconds, operation_targets_selection,
+    relative_time, remap_source_filter, repository_identity, repository_label, schedule_text,
+    select_visible, selection_summary, source_options, source_target, sync_skill_rows_model,
+};
 
 #[derive(Default)]
-pub(super) struct SkillsUiState {
+pub(crate) struct SkillsUiState {
     pub snapshot: Option<SkillsSnapshot>,
     pub loading: bool,
     pub submitting: bool,
@@ -32,509 +40,14 @@ pub(super) struct SkillsUiState {
     source_repository_ids: Vec<String>,
 }
 
-/// Source filter entries are `[All, Local, Linked, repositories…]`. Follow a
-/// repository choice by id when the list changes, falling back to All when it
-/// is gone, so a removal never silently filters by another repository.
-fn remap_source_filter(filter: i32, previous: &[String], current: &[String]) -> i32 {
-    let Some(index) = usize::try_from(filter)
-        .ok()
-        .and_then(|index| index.checked_sub(3))
-    else {
-        return filter;
-    };
-    if previous.is_empty() || previous == current {
-        return filter;
+impl SkillsUiState {
+    pub(crate) fn has_pending_import(&self) -> bool {
+        self.pending_import.is_some()
     }
-    previous
-        .get(index)
-        .and_then(|id| current.iter().position(|current| current == id))
-        .map_or(0, |position| position as i32 + 3)
-}
-
-/// A batch always targets the explicit selection, including filtered-out rows.
-/// Keep its visible scope separate from the per-application deployment state.
-#[derive(Debug, PartialEq, Eq)]
-struct SelectionSummary {
-    total: usize,
-    visible: usize,
-    deployed: [usize; SkillApp::ALL.len()],
-}
-
-fn selection_summary(
-    snapshot: &SkillsSnapshot,
-    selected: &BTreeSet<String>,
-    rows: &[SkillListRow],
-) -> SelectionSummary {
-    let selected_skills = snapshot
-        .installed
-        .iter()
-        .filter(|skill| selected.contains(&skill.id))
-        .collect::<Vec<_>>();
-    SelectionSummary {
-        total: selected_skills.len(),
-        visible: rows
-            .iter()
-            .filter(|row| selected.contains(row.id.as_str()))
-            .count(),
-        deployed: std::array::from_fn(|index| {
-            selected_skills
-                .iter()
-                .filter(|skill| skill.apps.contains(&SkillApp::ALL[index]))
-                .count()
-        }),
-    }
-}
-
-fn select_visible(selected: &mut BTreeSet<String>, visible: &[String], checked: bool) {
-    if checked {
-        selected.extend(visible.iter().cloned());
-    } else {
-        for id in visible {
-            selected.remove(id);
-        }
-    }
-}
-
-fn repository_identity(url: &str) -> String {
-    url.trim()
-        .trim_start_matches("https://github.com/")
-        .trim_end_matches('/')
-        .trim_end_matches(".git")
-        .to_lowercase()
-}
-
-fn managed_path(snapshot: &SkillsSnapshot, skill: &InstalledSkill) -> String {
-    if let Some(target) = skill.target.as_ref().filter(|_| skill.linked) {
-        target.clone()
-    } else {
-        std::path::Path::new(&snapshot.storage_path)
-            .join(&skill.directory)
-            .display()
-            .to_string()
-    }
-}
-
-fn deployment_path(snapshot: &SkillsSnapshot, app: SkillApp, directory: &str) -> String {
-    snapshot
-        .app_paths
-        .iter()
-        .find(|item| item.app == app)
-        .map(|item| {
-            if directory.is_empty() {
-                item.path.clone()
-            } else {
-                std::path::Path::new(&item.path)
-                    .join(directory)
-                    .display()
-                    .to_string()
-            }
-        })
-        .unwrap_or_default()
-}
-
-fn now_seconds() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
-fn relative_time(timestamp: u64, now: u64, locale: Locale) -> String {
-    let seconds = timestamp.abs_diff(now);
-    match (seconds, timestamp > now) {
-        (0..=59, _) => messages::skills_time_now(),
-        (60..=3599, true) => messages::skills_time_minutes_future(seconds / 60),
-        (60..=3599, false) => messages::skills_time_minutes_past(seconds / 60),
-        (3600..=86399, true) => messages::skills_time_hours_future(seconds / 3600),
-        (3600..=86399, false) => messages::skills_time_hours_past(seconds / 3600),
-        (_, true) => messages::skills_time_days_future(seconds / 86400),
-        (_, false) => messages::skills_time_days_past(seconds / 86400),
-    }
-    .render(locale)
-}
-
-fn schedule_text(snapshot: &SkillsSnapshot, now: u64, locale: Locale) -> String {
-    let attempt = snapshot
-        .last_attempt_at
-        .map(|time| relative_time(time, now, locale))
-        .unwrap_or_else(|| messages::skills_schedule_never().render(locale));
-    let success = snapshot
-        .last_success_at
-        .map(|time| relative_time(time, now, locale))
-        .unwrap_or_else(|| messages::skills_schedule_never().render(locale));
-    let next = if !snapshot.daily_update {
-        messages::skills_schedule_off().render(locale)
-    } else {
-        snapshot
-            .next_update_at
-            .map(|time| {
-                if time <= now {
-                    messages::skills_schedule_due().render(locale)
-                } else {
-                    relative_time(time, now, locale)
-                }
-            })
-            .unwrap_or_else(|| messages::skills_schedule_waiting().render(locale))
-    };
-    messages::skills_schedule(attempt, next, success).render(locale)
-}
-
-fn repository_label(snapshot: &SkillsSnapshot, id: &str) -> String {
-    snapshot
-        .repositories
-        .iter()
-        .find(|repository| repository.id == id)
-        .map(|repository| {
-            repository
-                .url
-                .strip_prefix("https://github.com/")
-                .unwrap_or(&repository.url)
-                .trim_end_matches(".git")
-                .to_owned()
-        })
-        .unwrap_or_else(|| id.into())
-}
-
-fn short_revision(revision: &str) -> &str {
-    revision.get(..7).unwrap_or(revision)
-}
-
-/// Where a source chip leads: the repository page for the skill's folder,
-/// the live source of a link, or the managed copy of a local import.
-fn source_target(snapshot: &SkillsSnapshot, skill: &InstalledSkill) -> String {
-    if let Some(id) = skill.repository_id.as_deref() {
-        let Some(repository) = snapshot.repositories.iter().find(|repo| repo.id == id) else {
-            return String::new();
-        };
-        if !repository.url.starts_with("https://") {
-            return String::new();
-        }
-        let base = repository
-            .url
-            .trim_end_matches('/')
-            .trim_end_matches(".git");
-        let path = skill.source_path.as_deref().unwrap_or("").trim_matches('/');
-        if path.is_empty() || !base.starts_with("https://github.com/") {
-            return base.into();
-        }
-        // Open the installed commit so the page matches the "@sha" label.
-        let reference = skill
-            .revision
-            .as_deref()
-            .filter(|revision| !revision.is_empty())
-            .or(repository.branch.as_deref())
-            .unwrap_or("HEAD");
-        return format!("{base}/tree/{reference}/{path}");
-    }
-    if skill.linked
-        && let Some(target) = skill.target.as_deref()
-    {
-        return target.into();
-    }
-    if snapshot.storage_path.is_empty() {
-        return String::new();
-    }
-    std::path::Path::new(&snapshot.storage_path)
-        .join(&skill.directory)
-        .display()
-        .to_string()
-}
-
-fn directory_is_managed(snapshot: &SkillsSnapshot, directory: &str) -> bool {
-    managed_skill_for_directory(snapshot, directory).is_some()
-}
-
-fn managed_skill_for_directory<'a>(
-    snapshot: &'a SkillsSnapshot,
-    directory: &str,
-) -> Option<&'a InstalledSkill> {
-    let directory = directory.to_lowercase();
-    snapshot
-        .installed
-        .iter()
-        .find(|skill| skill.directory.to_lowercase() == directory)
-}
-
-fn operation_targets_selection(operation: &SkillsCommand, view: i32, id: &str) -> bool {
-    match (view, operation) {
-        (
-            0,
-            SkillsCommand::SetEnabled { skill_id, .. }
-            | SkillsCommand::Uninstall { skill_id }
-            | SkillsCommand::Update {
-                skill_id: Some(skill_id),
-            },
-        ) => skill_id == id,
-        (1, SkillsCommand::Install { candidate_id, .. }) => candidate_id == id,
-        (2, SkillsCommand::ImportLocal { path, .. }) => path == id,
-        _ => false,
-    }
-}
-
-fn installed_matches(
-    skill: &InstalledSkill,
-    snapshot: &SkillsSnapshot,
-    status_filter: i32,
-    source_filter: i32,
-) -> bool {
-    let enabled = !skill.apps.is_empty();
-    match status_filter {
-        1 if !enabled => return false,
-        2 if enabled => return false,
-        3 if skill.last_error.is_none() => return false,
-        _ => {}
-    }
-    match source_filter {
-        0 => true,
-        1 => skill.repository_id.is_none() && !skill.linked,
-        2 => skill.linked,
-        _ => {
-            let repository = usize::try_from(source_filter)
-                .ok()
-                .and_then(|index| index.checked_sub(3))
-                .and_then(|index| snapshot.repositories.get(index));
-            repository.is_some_and(|repository| {
-                skill.repository_id.as_deref() == Some(repository.id.as_str())
-            })
-        }
-    }
-}
-
-fn source_options(snapshot: &SkillsSnapshot, locale: Locale) -> Vec<String> {
-    let mut options = vec![
-        messages::common_all().render(locale),
-        messages::common_local().render(locale),
-        messages::skills_source_linked().render(locale),
-    ];
-    options.extend(
-        snapshot
-            .repositories
-            .iter()
-            .map(|repository| repository_label(snapshot, &repository.id)),
-    );
-    options
-}
-
-fn app_label(app: SkillApp, locale: Locale) -> String {
-    match app {
-        SkillApp::SharedAgents => messages::skills_shared_agents().render(locale),
-        _ => app.label().to_owned(),
-    }
-}
-
-fn app_counts_text(snapshot: &SkillsSnapshot, locale: Locale) -> String {
-    let counts = SkillApp::ALL
-        .iter()
-        .filter_map(|app| {
-            let count = snapshot
-                .installed
-                .iter()
-                .filter(|skill| skill.apps.contains(app))
-                .count();
-            (count > 0)
-                .then(|| messages::skills_app_count(app_label(*app, locale), count).render(locale))
-        })
-        .collect::<Vec<_>>();
-    if counts.is_empty() {
-        messages::skills_no_deployments().render(locale)
-    } else {
-        counts.join(" · ")
-    }
-}
-
-fn filtered_rows(
-    snapshot: &SkillsSnapshot,
-    view: i32,
-    query: &str,
-    locale: Locale,
-    status_filter: i32,
-    source_filter: i32,
-) -> Vec<SkillListRow> {
-    let mut rows = match view {
-        0 => snapshot
-            .installed
-            .iter()
-            .filter(|skill| installed_matches(skill, snapshot, status_filter, source_filter))
-            .map(|skill| {
-                let source = if skill.linked {
-                    messages::skills_source_linked().render(locale)
-                } else {
-                    skill
-                        .repository_id
-                        .as_deref()
-                        .map(|id| {
-                            // The installed commit makes drift from upstream visible.
-                            let label = repository_label(snapshot, id);
-                            match skill.revision.as_deref() {
-                                Some(revision) if !revision.is_empty() => {
-                                    messages::skills_repository_revision(
-                                        label,
-                                        short_revision(revision),
-                                    )
-                                    .render(locale)
-                                }
-                                _ => label,
-                            }
-                        })
-                        .unwrap_or_else(|| messages::common_local().render(locale))
-                };
-                let apps = skill
-                    .apps
-                    .iter()
-                    .map(|app| app_label(*app, locale))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let apps = if apps.is_empty() {
-                    messages::skills_not_deployed().render(locale)
-                } else {
-                    apps
-                };
-                let enabled = !skill.apps.is_empty();
-                let app_hint = |app: SkillApp| -> SharedString {
-                    let path = deployment_path(snapshot, app, &skill.directory);
-                    if skill.apps.contains(&app) {
-                        messages::skills_app_deployed(app_label(app, locale), path)
-                    } else {
-                        messages::skills_app_not_deployed(app_label(app, locale), path)
-                    }
-                    .render(locale)
-                    .into()
-                };
-                SkillListRow {
-                    id: skill.id.clone().into(),
-                    name: skill.name.clone().into(),
-                    description: skill.description.clone().into(),
-                    detail: messages::skills_source_apps(apps, &source)
-                        .render(locale)
-                        .into(),
-                    installed: true,
-                    problem: skill.last_error.is_some(),
-                    linked: skill.linked,
-                    selected: false,
-                    updatable: skill.repository_id.is_some(),
-                    source: source.into(),
-                    source_target: source_target(snapshot, skill).into(),
-                    status: if enabled {
-                        messages::common_enabled()
-                    } else {
-                        messages::common_disabled()
-                    }
-                    .render(locale)
-                    .into(),
-                    enabled,
-                    app_states: ModelRc::new(VecModel::from(
-                        SkillApp::ALL
-                            .iter()
-                            .map(|app| skill.apps.contains(app))
-                            .collect::<Vec<_>>(),
-                    )),
-                    app_hints: ModelRc::new(VecModel::from(
-                        SkillApp::ALL
-                            .iter()
-                            .map(|app| app_hint(*app))
-                            .collect::<Vec<_>>(),
-                    )),
-                    deployment_count: skill.apps.len() as i32,
-                }
-            })
-            .collect::<Vec<_>>(),
-        1 => snapshot
-            .available
-            .iter()
-            .map(|skill| SkillListRow {
-                id: skill.id.clone().into(),
-                name: skill.name.clone().into(),
-                description: skill.description.clone().into(),
-                detail: messages::skills_repository_path(
-                    &skill.path,
-                    repository_label(snapshot, &skill.repository_id),
-                )
-                .render(locale)
-                .into(),
-                installed: skill.installed || directory_is_managed(snapshot, &skill.directory),
-                problem: false,
-                linked: false,
-                selected: false,
-                updatable: false,
-                source: "".into(),
-                source_target: "".into(),
-                status: "".into(),
-                enabled: false,
-                ..SkillListRow::default()
-            })
-            .collect(),
-        2 => snapshot
-            .local
-            .iter()
-            .map(|skill| {
-                let app = skill
-                    .app
-                    .map(|app| app_label(app, locale))
-                    .unwrap_or_else(|| messages::skills_shared().render(locale));
-                let detail = match (&skill.target, skill.linked) {
-                    (Some(target), true) => messages::skills_local_link(app, &skill.path, target),
-                    _ => messages::skills_local_path(app, &skill.path),
-                }
-                .render(locale);
-                SkillListRow {
-                    id: skill.path.clone().into(),
-                    name: skill.name.clone().into(),
-                    description: skill.description.clone().into(),
-                    detail: detail.into(),
-                    installed: directory_is_managed(snapshot, &skill.directory),
-                    problem: false,
-                    linked: skill.linked,
-                    selected: false,
-                    updatable: false,
-                    source: "".into(),
-                    source_target: "".into(),
-                    status: "".into(),
-                    enabled: false,
-                    ..SkillListRow::default()
-                }
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    let query = query.trim().to_lowercase();
-    rows.retain(|row| {
-        query.is_empty()
-            || [&row.name, &row.description, &row.detail, &row.id]
-                .iter()
-                .any(|value| value.to_lowercase().contains(&query))
-    });
-    rows.sort_by(|left, right| {
-        left.name
-            .to_lowercase()
-            .cmp(&right.name.to_lowercase())
-            .then_with(|| left.id.cmp(&right.id))
-    });
-    rows
-}
-
-/// Compare rows without treating model identity as a content change. Slint's
-/// `ModelRc` equality is pointer-based, while rows are rebuilt each render.
-fn same_skill_row(left: &SkillListRow, right: &SkillListRow) -> bool {
-    left.id == right.id
-        && left.name == right.name
-        && left.detail == right.detail
-        && left.description == right.description
-        && left.installed == right.installed
-        && left.problem == right.problem
-        && left.linked == right.linked
-        && left.selected == right.selected
-        && left.updatable == right.updatable
-        && left.source == right.source
-        && left.source_target == right.source_target
-        && left.status == right.status
-        && left.enabled == right.enabled
-        && left.deployment_count == right.deployment_count
-        && left.app_states.iter().eq(right.app_states.iter())
-        && left.app_hints.iter().eq(right.app_hints.iter())
 }
 
 impl Controller {
-    pub(super) fn skills_editable(&self) -> bool {
+    pub(crate) fn skills_editable(&self) -> bool {
         let state = self.state.borrow();
         !state.skills.submitting
             && !state.dialog_open
@@ -545,7 +58,7 @@ impl Controller {
                 .is_some_and(|snapshot| !snapshot.busy)
     }
 
-    pub(super) fn refresh_skills(&self) {
+    pub(crate) fn refresh_skills(&self) {
         {
             let mut state = self.state.borrow_mut();
             if state.skills.loading || state.skills.submitting || state.dialog_open {
@@ -557,10 +70,10 @@ impl Controller {
         self.send(Work::GetSkills);
     }
 
-    pub(super) fn schedule_skills_poll(&self) {
+    pub(crate) fn schedule_skills_poll(&self) {
         self.skills_timer.stop();
         let state = self.state.borrow();
-        if !state.visible || self.ui().get_page() != crate::page_index(UiPage::Skills) {
+        if !state.visible || self.ui().get_page() != crate::model::page_index(UiPage::Skills) {
             return;
         }
         let busy = state.skills.submitting
@@ -581,7 +94,7 @@ impl Controller {
         );
     }
 
-    pub(super) fn submit_skills(&self, command: SkillsCommand) {
+    pub(crate) fn submit_skills(&self, command: SkillsCommand) {
         if !self.skills_editable() {
             self.render_skills();
             self.say(messages::skills_wait_for_operation());
@@ -600,24 +113,39 @@ impl Controller {
         let skills = ui.global::<SkillsState>();
         skills.set_submitting(true);
         skills.set_error_text("".into());
-        self.render_skills();
+        skills.set_result_title(
+            messages::skills_request_sending()
+                .render(self.locale())
+                .into(),
+        );
+        // Do not call render_skills() here: re-applying the stale pre-command
+        // snapshot would snap two-way controls (Switch/ComboBox/CheckBox) back
+        // until the host's optimistic preview returns moments later.
         self.say(messages::skills_submitting());
         self.send(Work::Skills(command));
     }
 
-    pub(super) fn receive_skills(&self, result: Result<Response, String>, submitted: bool) {
-        {
+    pub(crate) fn receive_skills(&self, result: Result<Response, String>, submitted: bool) {
+        let stale_poll = {
             let mut state = self.state.borrow_mut();
             if submitted {
                 state.skills.submitting = false;
+                false
             } else {
                 state.skills.loading = false;
+                // A poll that raced a user submission carries pre-command state;
+                // ignore it so it cannot overwrite the submission or wipe workflows.
+                state.skills.submitting
             }
-        }
+        };
         let ui = self.ui();
         let skills = ui.global::<SkillsState>();
         skills.set_loading(self.state.borrow().skills.loading);
         skills.set_submitting(self.state.borrow().skills.submitting);
+        if stale_poll {
+            self.schedule_skills_poll();
+            return;
+        }
         match result.map_err(UiText::from).and_then(|response| {
             response
                 .skills
@@ -678,9 +206,12 @@ impl Controller {
                 if submitted {
                     state.skills.operation_error = Some(error.clone());
                     state.skills.operation_pending = false;
+                    // Only a failed submission aborts its follow-up workflow;
+                    // a transient GetSkills poll failure while the host job
+                    // runs must preserve discover_after_add / reveal_after_install.
+                    state.skills.discover_after_add = None;
+                    state.skills.reveal_after_install = None;
                 }
-                state.skills.discover_after_add = None;
-                state.skills.reveal_after_install = None;
                 drop(state);
                 self.render_skills();
                 self.error(error);
@@ -747,21 +278,21 @@ impl Controller {
             self.render_skills();
         }
         if let Some(query) = added {
-            // Do not pull the user away from a different view chosen while the
-            // request was running. Discovery itself is still the promised follow-up.
+            // Do not pull the user away from a different view or close details
+            // opened elsewhere while the request was running.
             if skills.get_view() == 3 {
                 skills.set_view(1);
                 skills.set_query(query.into());
+                skills.set_details_visible(false);
             }
             skills.set_repository_url("".into());
             skills.set_repository_branch("".into());
-            skills.set_details_visible(false);
             self.render_skills();
             self.submit_skills(SkillsCommand::Discover);
         }
     }
 
-    pub(super) fn render_skills(&self) {
+    pub(crate) fn render_skills(&self) {
         let ui = self.ui();
         let skills = ui.global::<SkillsState>();
         let locale = self.locale();
@@ -994,12 +525,26 @@ impl Controller {
                 SharedString::from(hint)
             })
             .collect::<Vec<_>>();
-        skills.set_batch_partial(ModelRc::new(VecModel::from(partial)));
-        skills.set_batch_hints(ModelRc::new(VecModel::from(hints)));
         let enabled = (0..SkillApp::ALL.len())
             .map(fully_deployed)
             .collect::<Vec<_>>();
-        skills.set_batch_enabled(ModelRc::new(VecModel::from(enabled)));
+        if !skills
+            .get_batch_partial()
+            .iter()
+            .eq(partial.iter().copied())
+        {
+            skills.set_batch_partial(ModelRc::new(VecModel::from(partial)));
+        }
+        if !skills.get_batch_hints().iter().eq(hints.iter().cloned()) {
+            skills.set_batch_hints(ModelRc::new(VecModel::from(hints)));
+        }
+        if !skills
+            .get_batch_enabled()
+            .iter()
+            .eq(enabled.iter().copied())
+        {
+            skills.set_batch_enabled(ModelRc::new(VecModel::from(enabled)));
+        }
         let previous_id = skills.get_selected_id();
         // An open detail page keeps its skill when an edit made there moves it
         // out of the current filter; it closes only once the skill is gone.
@@ -1104,26 +649,9 @@ impl Controller {
                 if let Some(managed) = managed_skill_for_directory(snapshot, &directory) {
                     skills.set_selected_managed_id(managed.id.clone().into());
                 }
-                if let Some(repository) = snapshot
-                    .repositories
-                    .iter()
-                    .find(|repo| repo.id == candidate.repository_id)
-                {
-                    let reference = repository
-                        .revision
-                        .as_deref()
-                        .or(repository.branch.as_deref())
-                        .unwrap_or("HEAD");
-                    skills.set_selected_source_target(
-                        format!(
-                            "{}/tree/{}/{}",
-                            repository.url.trim_end_matches(".git"),
-                            reference,
-                            candidate.path.trim_matches('/')
-                        )
-                        .into(),
-                    );
-                }
+                skills.set_selected_source_target(
+                    candidate_source_target(snapshot, candidate).into(),
+                );
             }
         } else if view == 2
             && let Some(local) = snapshot
@@ -1169,21 +697,8 @@ impl Controller {
                 },
             })
             .collect::<Vec<_>>();
-        if !skills.get_apps().iter().eq(apps.iter().cloned()) {
-            skills.set_apps(ModelRc::new(VecModel::from(apps)));
-        }
-        let current_rows = skills.get_rows().iter().collect::<Vec<_>>();
-        let rows_changed = current_rows.len() != rows.len()
-            || !current_rows
-                .iter()
-                .zip(rows.iter())
-                .all(|(current, next)| same_skill_row(current, next));
-        if rows_changed {
-            skills.set_rows(ModelRc::new(VecModel::from(rows)));
-        }
         let filtered = !skills.get_query().trim().is_empty()
             || (view == 0 && (status_filter != 0 || source_filter != 0));
-        skills.set_filtered(filtered);
         let empty = match (filtered, view) {
             (true, _) => messages::skills_empty_matches(),
             (false, 0) => messages::skills_empty_managed(),
@@ -1191,10 +706,14 @@ impl Controller {
             (false, 1) => messages::skills_empty_discovery(),
             (false, _) => messages::skills_empty_local(),
         };
+        drop(state);
+        update_vec_model_in_place(&self.skills_apps_model, apps);
+        sync_skill_rows_model(&self.skills_rows_model, rows);
+        skills.set_filtered(filtered);
         skills.set_empty_text(empty.render(locale).into());
     }
 
-    pub(super) fn skills_view(&self, view: i32) {
+    pub(crate) fn skills_view(&self, view: i32) {
         let ui = self.ui();
         let skills = ui.global::<SkillsState>();
         if !(0..=3).contains(&view) || skills.get_view() == view {
@@ -1212,7 +731,7 @@ impl Controller {
         self.render_skills();
     }
 
-    pub(super) fn set_skill_deploy_mode(&self, index: i32) {
+    pub(crate) fn set_skill_deploy_mode(&self, index: i32) {
         let mode = match index {
             0 => SkillDeployMode::Symlink,
             1 => SkillDeployMode::Copy,
@@ -1240,12 +759,12 @@ impl Controller {
         self.submit_skills(SkillsCommand::SetDeployMode { mode });
     }
 
-    pub(super) fn select_skill(&self, id: String) {
+    pub(crate) fn select_skill(&self, id: String) {
         self.ui().global::<SkillsState>().set_selected_id(id.into());
         self.render_skills();
     }
 
-    pub(super) fn open_skill_details(&self, id: String) {
+    pub(crate) fn open_skill_details(&self, id: String) {
         if !self
             .ui()
             .global::<SkillsState>()
@@ -1267,7 +786,7 @@ impl Controller {
         skills.set_activity_visible(false);
     }
 
-    pub(super) fn show_managed_skill(&self) {
+    pub(crate) fn show_managed_skill(&self) {
         let ui = self.ui();
         let skills = ui.global::<SkillsState>();
         let id = skills.get_selected_managed_id().to_string();
@@ -1297,7 +816,7 @@ impl Controller {
         self.render_skills();
     }
 
-    pub(super) fn close_skill_details(&self) {
+    pub(crate) fn close_skill_details(&self) {
         let ui = self.ui();
         let skills = ui.global::<SkillsState>();
         skills.set_details_visible(false);
@@ -1309,7 +828,7 @@ impl Controller {
         self.render_skills();
     }
 
-    pub(super) fn move_skill_selection(&self, delta: i32) {
+    pub(crate) fn move_skill_selection(&self, delta: i32) {
         let ui = self.ui();
         let skills = ui.global::<SkillsState>();
         let rows = skills.get_rows();
@@ -1328,7 +847,7 @@ impl Controller {
         }
     }
 
-    pub(super) fn clear_skill_selection(&self) {
+    pub(crate) fn clear_skill_selection(&self) {
         self.state.borrow_mut().skills.selected_ids.clear();
         self.render_skills();
     }
@@ -1375,7 +894,7 @@ impl Controller {
         }
     }
 
-    pub(super) fn refresh_skill_view(&self) {
+    pub(crate) fn refresh_skill_view(&self) {
         match self.ui().global::<SkillsState>().get_view() {
             1 | 3 => self.submit_skills(SkillsCommand::Discover),
             2 => self.submit_skills(SkillsCommand::ScanLocal),
@@ -1383,7 +902,7 @@ impl Controller {
         }
     }
 
-    pub(super) fn add_skill_repository(&self) {
+    pub(crate) fn add_skill_repository(&self) {
         let ui = self.ui();
         let skills = ui.global::<SkillsState>();
         let url = skills.get_repository_url().trim().to_owned();
@@ -1400,7 +919,7 @@ impl Controller {
         self.submit_skills(SkillsCommand::AddRepository { url, branch });
     }
 
-    pub(super) fn toggle_skill_app(&self, index: i32, enabled: bool) {
+    pub(crate) fn toggle_skill_app(&self, index: i32, enabled: bool) {
         let Some(app) = usize::try_from(index)
             .ok()
             .and_then(|index| SkillApp::ALL.get(index))
@@ -1434,7 +953,7 @@ impl Controller {
         }
     }
 
-    pub(super) fn toggle_skill_row_app(&self, id: String, index: i32, enabled: bool) {
+    pub(crate) fn toggle_skill_row_app(&self, id: String, index: i32, enabled: bool) {
         let Some(app) = usize::try_from(index)
             .ok()
             .and_then(|index| SkillApp::ALL.get(index))
@@ -1465,7 +984,7 @@ impl Controller {
         });
     }
 
-    pub(super) fn toggle_skill_selection(&self, id: String, selected: bool) {
+    pub(crate) fn toggle_skill_selection(&self, id: String, selected: bool) {
         let mut state = self.state.borrow_mut();
         if selected {
             state.skills.selected_ids.insert(id);
@@ -1476,7 +995,7 @@ impl Controller {
         self.render_skills();
     }
 
-    pub(super) fn toggle_skill_selection_all(&self, selected: bool) {
+    pub(crate) fn toggle_skill_selection_all(&self, selected: bool) {
         let ids = self
             .ui()
             .global::<SkillsState>()
@@ -1490,7 +1009,7 @@ impl Controller {
         self.render_skills();
     }
 
-    pub(super) fn batch_set_skill_app(&self, index: i32, enabled: bool) {
+    pub(crate) fn batch_set_skill_app(&self, index: i32, enabled: bool) {
         let Some(app) = usize::try_from(index)
             .ok()
             .and_then(|index| SkillApp::ALL.get(index))
@@ -1520,7 +1039,7 @@ impl Controller {
         });
     }
 
-    pub(super) fn install_selected_skill(&self) {
+    pub(crate) fn install_selected_skill(&self) {
         let ui = self.ui();
         let skills = ui.global::<SkillsState>();
         let id = skills.get_selected_id().to_string();
@@ -1563,7 +1082,7 @@ impl Controller {
         self.submit_skills(command);
     }
 
-    pub(super) fn update_selected_skill(&self) {
+    pub(crate) fn update_selected_skill(&self) {
         let ui = self.ui();
         let skills = ui.global::<SkillsState>();
         if skills.get_view() == 0 && skills.get_selected_updatable() {
@@ -1573,7 +1092,7 @@ impl Controller {
         }
     }
 
-    pub(super) fn uninstall_selected_skill(&self) {
+    pub(crate) fn uninstall_selected_skill(&self) {
         let ui = self.ui();
         let skills = ui.global::<SkillsState>();
         if !self.skills_editable() || skills.get_view() != 0 || skills.get_selected_id().is_empty()
@@ -1587,7 +1106,7 @@ impl Controller {
         );
     }
 
-    pub(super) fn import_skill_folder(&self, path: Result<Option<String>, UiText>) {
+    pub(crate) fn import_skill_folder(&self, path: Result<Option<String>, UiText>) {
         self.state.borrow_mut().dialog_open = false;
         self.ui().set_dialog_busy(false);
         match path {
@@ -1609,7 +1128,7 @@ impl Controller {
     }
 }
 
-pub(super) fn connect_callbacks(ui: &crate::AppWindow) {
+pub(crate) fn connect_callbacks(ui: &crate::AppWindow) {
     let skills = ui.global::<SkillsState>();
     skills.on_change_view(|view| with_controller(|controller| controller.skills_view(view)));
     skills.on_search(|query| {
@@ -1695,6 +1214,10 @@ pub(super) fn connect_callbacks(ui: &crate::AppWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SkillListRow;
+    use toolbox_core::skills::{
+        InstalledSkill, LocalSkill, SkillAppPath, SkillCandidate, SkillRepository,
+    };
 
     fn row_app(row: &SkillListRow, index: usize) -> bool {
         row.app_states.row_data(index).unwrap_or(false)
@@ -1706,200 +1229,6 @@ mod tests {
 
     fn batch_app(skills: &SkillsState, index: usize) -> bool {
         skills.get_batch_enabled().row_data(index).unwrap_or(false)
-    }
-
-    #[test]
-    fn source_chips_lead_to_the_repository_folder_link_or_managed_copy() {
-        use toolbox_core::skills::SkillRepository;
-        let repository = |id: &str, url: &str, branch: Option<&str>| SkillRepository {
-            id: id.into(),
-            url: url.into(),
-            branch: branch.map(Into::into),
-            revision: None,
-            last_error: None,
-        };
-        let snapshot = SkillsSnapshot {
-            storage_path: "C:\\Users\\me\\skills\\managed".into(),
-            repositories: vec![
-                repository("main", "https://github.com/owner/skills.git", None),
-                repository("pinned", "https://github.com/owner/other", Some("dev")),
-            ],
-            ..SkillsSnapshot::default()
-        };
-        let skill = |repository: Option<&str>, path: Option<&str>, linked: bool| InstalledSkill {
-            id: "id".into(),
-            directory: "review".into(),
-            name: "review".into(),
-            description: String::new(),
-            repository_id: repository.map(Into::into),
-            source_path: path.map(Into::into),
-            revision: None,
-            apps: vec![],
-            updated_at: 0,
-            last_error: None,
-            linked,
-            target: linked.then(|| "D:\\vault\\review".into()),
-        };
-        assert_eq!(
-            source_target(
-                &snapshot,
-                &skill(Some("main"), Some("skills/review"), false)
-            ),
-            "https://github.com/owner/skills/tree/HEAD/skills/review"
-        );
-        assert_eq!(
-            source_target(&snapshot, &skill(Some("pinned"), Some("review"), false)),
-            "https://github.com/owner/other/tree/dev/review"
-        );
-        assert_eq!(
-            source_target(&snapshot, &skill(Some("main"), Some(""), false)),
-            "https://github.com/owner/skills"
-        );
-        let mut installed = skill(Some("pinned"), Some("review"), false);
-        installed.revision = Some("0123456789abcdef".into());
-        assert_eq!(
-            source_target(&snapshot, &installed),
-            "https://github.com/owner/other/tree/0123456789abcdef/review",
-            "the page matches the installed commit shown as @sha"
-        );
-        assert_eq!(
-            source_target(&snapshot, &skill(Some("gone"), None, false)),
-            ""
-        );
-        assert_eq!(
-            source_target(&snapshot, &skill(None, None, true)),
-            "D:\\vault\\review"
-        );
-        assert!(
-            source_target(&snapshot, &skill(None, None, false)).ends_with("review"),
-            "a local copy opens its managed folder"
-        );
-    }
-
-    #[test]
-    fn schedule_distinguishes_failure_attempt_success_and_next_due() {
-        let snapshot = SkillsSnapshot {
-            daily_update: true,
-            last_attempt_at: Some(7_200),
-            last_success_at: Some(3_600),
-            next_update_at: Some(10_800),
-            ..SkillsSnapshot::default()
-        };
-        assert_eq!(
-            schedule_text(&snapshot, 7_260, Locale::from_tag("en")),
-            "Last attempt: 1 min ago · Last success: 1 h ago · Next: in 59 min"
-        );
-        assert!(
-            schedule_text(&snapshot, 10_800, Locale::from_tag("zh-CN"))
-                .ends_with("下次更新：已到期")
-        );
-        assert_eq!(
-            relative_time(u64::MAX, 0, Locale::from_tag("en")),
-            "in 213503982334601 d"
-        );
-    }
-
-    #[test]
-    fn relative_times_localize_complete_phrases_in_both_directions() {
-        for (timestamp, english, chinese) in [
-            (172_800, "now", "现在"),
-            (172_859, "now", "现在"),
-            (172_740, "1 min ago", "1 分钟前"),
-            (172_860, "in 1 min", "1 分钟后"),
-            (169_200, "1 h ago", "1 小时前"),
-            (176_400, "in 1 h", "1 小时后"),
-            (86_400, "1 d ago", "1 天前"),
-            (259_200, "in 1 d", "1 天后"),
-        ] {
-            assert_eq!(
-                relative_time(timestamp, 172_800, Locale::from_tag("en")),
-                english
-            );
-            assert_eq!(
-                relative_time(timestamp, 172_800, Locale::from_tag("zh-CN")),
-                chinese
-            );
-        }
-    }
-
-    #[test]
-    fn repository_labels_hide_the_canonical_git_suffix() {
-        use toolbox_core::skills::SkillRepository;
-        let snapshot = SkillsSnapshot {
-            repositories: vec![SkillRepository {
-                id: "source".into(),
-                url: "https://github.com/sean2077/skills.git".into(),
-                branch: None,
-                revision: None,
-                last_error: None,
-            }],
-            ..SkillsSnapshot::default()
-        };
-        assert_eq!(repository_label(&snapshot, "source"), "sean2077/skills");
-        assert_eq!(repository_label(&snapshot, "missing"), "missing");
-    }
-
-    #[test]
-    fn linked_local_folders_show_their_target_in_the_list() {
-        use toolbox_core::skills::LocalSkill;
-        let snapshot = SkillsSnapshot {
-            local: vec![LocalSkill {
-                path: "/home/.claude/skills/ob".into(),
-                directory: "ob".into(),
-                name: "ob".into(),
-                description: String::new(),
-                app: Some(SkillApp::Claude),
-                linked: true,
-                target: Some("/vault/ob".into()),
-            }],
-            ..SkillsSnapshot::default()
-        };
-        let rows = filtered_rows(&snapshot, 2, "", Locale::from_tag("en"), 0, 0);
-        assert!(rows[0].linked);
-        assert!(rows[0].detail.contains("→ /vault/ob"));
-        assert!(!rows[0].installed);
-    }
-
-    #[test]
-    fn shadowed_directory_names_are_not_offered_for_import_or_install() {
-        use toolbox_core::skills::{InstalledSkill, LocalSkill, SkillCandidate};
-        let snapshot = SkillsSnapshot {
-            installed: vec![InstalledSkill {
-                id: "alpha".into(),
-                directory: "alpha".into(),
-                name: "Alpha".into(),
-                description: String::new(),
-                repository_id: Some("source".into()),
-                source_path: Some("alpha".into()),
-                revision: Some("a".repeat(40)),
-                apps: Vec::new(),
-                updated_at: 0,
-                last_error: None,
-                linked: false,
-                target: None,
-            }],
-            available: vec![SkillCandidate {
-                id: "other:alpha".into(),
-                repository_id: "other".into(),
-                path: "alpha".into(),
-                directory: "alpha".into(),
-                name: "Alpha".into(),
-                description: String::new(),
-                installed: false,
-            }],
-            local: vec![LocalSkill {
-                path: "/tmp/alpha".into(),
-                directory: "ALPHA".into(),
-                name: "Alpha".into(),
-                description: String::new(),
-                app: None,
-                linked: false,
-                target: None,
-            }],
-            ..SkillsSnapshot::default()
-        };
-        assert!(filtered_rows(&snapshot, 1, "", Locale::from_tag("zh-CN"), 0, 0)[0].installed);
-        assert!(filtered_rows(&snapshot, 2, "", Locale::from_tag("zh-CN"), 0, 0)[0].installed);
     }
 
     fn installed_skill(
@@ -1924,101 +1253,7 @@ mod tests {
         }
     }
 
-    fn filter_ids(snapshot: &SkillsSnapshot, status: i32, source: i32) -> Vec<String> {
-        filtered_rows(snapshot, 0, "", Locale::from_tag("zh-CN"), status, source)
-            .into_iter()
-            .map(|row| row.id.to_string())
-            .collect()
-    }
-
-    #[test]
-    fn installed_rows_filter_by_status_and_source() {
-        use toolbox_core::skills::SkillRepository;
-        let snapshot = SkillsSnapshot {
-            repositories: vec![SkillRepository {
-                id: "repo".into(),
-                url: "https://github.com/sean2077/skills.git".into(),
-                branch: None,
-                revision: None,
-                last_error: None,
-            }],
-            installed: vec![
-                installed_skill("alpha", Some("repo"), &[SkillApp::Claude], false),
-                installed_skill("beta", Some("repo"), &[], false),
-                installed_skill("gamma", None, &[SkillApp::Codex], true),
-                installed_skill("delta", None, &[], false),
-            ],
-            ..SkillsSnapshot::default()
-        };
-        assert_eq!(
-            filter_ids(&snapshot, 0, 0),
-            ["alpha", "beta", "delta", "gamma"]
-        );
-        assert_eq!(filter_ids(&snapshot, 1, 0), ["alpha", "gamma"]);
-        assert_eq!(filter_ids(&snapshot, 2, 0), ["beta", "delta"]);
-        assert_eq!(filter_ids(&snapshot, 0, 1), ["delta"]);
-        assert_eq!(filter_ids(&snapshot, 0, 2), ["gamma"]);
-        assert_eq!(filter_ids(&snapshot, 0, 3), ["alpha", "beta"]);
-        assert_eq!(filter_ids(&snapshot, 1, 3), ["alpha"]);
-        assert_eq!(
-            source_options(&snapshot, Locale::from_tag("zh-CN")),
-            ["全部", "本地", "链接", "sean2077/skills"]
-        );
-        assert_eq!(
-            app_counts_text(&snapshot, Locale::from_tag("zh-CN")),
-            "Claude Code 1 · Codex 1"
-        );
-    }
-
-    #[test]
-    fn installed_rows_expose_source_status_and_app_flags() {
-        use toolbox_core::skills::SkillRepository;
-        let snapshot = SkillsSnapshot {
-            repositories: vec![SkillRepository {
-                id: "repo".into(),
-                url: "https://github.com/sean2077/skills.git".into(),
-                branch: None,
-                revision: None,
-                last_error: None,
-            }],
-            installed: vec![installed_skill(
-                "alpha",
-                Some("repo"),
-                &[SkillApp::Claude],
-                false,
-            )],
-            ..SkillsSnapshot::default()
-        };
-        let rows = filtered_rows(&snapshot, 0, "", Locale::from_tag("en"), 0, 0);
-        assert_eq!(rows[0].source, "sean2077/skills");
-        assert_eq!(rows[0].status, "Enabled");
-        assert!(rows[0].enabled);
-        assert!(row_app(&rows[0], 0));
-        assert!(!row_app(&rows[0], 4));
-    }
-
-    #[test]
-    fn localization_preserves_external_skill_metadata() {
-        let mut skill = installed_skill("review", None, &[], false);
-        skill.name = "用户名称 / custom name".into();
-        skill.description = "External description / 原文 {path}".into();
-        let snapshot = SkillsSnapshot {
-            installed: vec![skill],
-            ..SkillsSnapshot::default()
-        };
-        for (language, source, status) in [("en", "Local", "Disabled"), ("zh-CN", "本地", "未启用")]
-        {
-            let rows = filtered_rows(&snapshot, 0, "", Locale::from_tag(language), 0, 0);
-            assert_eq!(rows[0].id, "review");
-            assert_eq!(rows[0].name, "用户名称 / custom name");
-            assert_eq!(rows[0].description, "External description / 原文 {path}");
-            assert_eq!(rows[0].source, source);
-            assert_eq!(rows[0].status, status);
-        }
-    }
-
     fn ux_snapshot() -> SkillsSnapshot {
-        use toolbox_core::skills::{SkillAppPath, SkillRepository};
         SkillsSnapshot {
             storage_path: "/toolbox/managed".into(),
             app_paths: SkillApp::ALL
@@ -2044,7 +1279,6 @@ mod tests {
     }
 
     fn assert_path_eq(actual: &str, expected: &str) {
-        // Compare the complete location using the platform's separator rules.
         assert_eq!(std::path::Path::new(actual), std::path::Path::new(expected));
     }
 
@@ -2151,8 +1385,6 @@ mod tests {
             let dismissals = dismissed.clone();
             ui.on_dismiss(move || dismissals.set(dismissals.get() + 1));
 
-            // Real WindowEvent routing moves focus from search to the list and
-            // then through the popup. No callback is invoked by the test itself.
             press_key(ui, Key::DownArrow);
             open_keyboard_menu(ui);
             press_key(ui, Key::DownArrow);
@@ -2217,21 +1449,6 @@ mod tests {
             press_key(ui, " ");
             assert_eq!(*selection.borrow(), [("alpha".to_owned(), true)]);
         });
-    }
-
-    #[test]
-    fn batch_summary_keeps_hidden_scope_and_mixed_deployments_distinct() {
-        let snapshot = ux_snapshot();
-        let rows = filtered_rows(&snapshot, 0, "beta", Locale::En, 0, 0);
-        let selected = ["alpha".into(), "beta".into()].into_iter().collect();
-        assert_eq!(
-            selection_summary(&snapshot, &selected, &rows),
-            SelectionSummary {
-                total: 2,
-                visible: 1,
-                deployed: [1, 0, 0, 0, 0, 0],
-            }
-        );
     }
 
     #[test]
@@ -2313,7 +1530,6 @@ mod tests {
 
     #[test]
     fn shared_target_is_an_explicit_install_and_local_import_choice() {
-        use toolbox_core::skills::SkillCandidate;
         let (index, app) = (5, SkillApp::SharedAgents);
         crate::tests::with_test_ui(move |ui, controller, receive| {
             let mut snapshot = shared_target_snapshot();
@@ -2368,15 +1584,12 @@ mod tests {
             assert_eq!(skills.get_selected_count(), 2);
             assert_eq!(skills.get_hidden_selected_count(), 1);
             assert_eq!(skills.get_visible_selected_count(), 1);
-            // alpha uses Claude Code and beta does not: the icon is partial,
-            // and its tooltip names the counts and the enabling action.
             assert!(!batch_app(&skills, 0));
             assert!(skills.get_batch_partial().row_data(0).unwrap());
             assert!(!skills.get_batch_partial().row_data(1).unwrap());
             assert_eq!(
                 skills.get_batch_hints().row_data(0).unwrap(),
-                "Claude Code：所选 2 项中已有 1 项部署
-点击为所选技能全部启用。"
+                "Claude Code：所选 2 项中已有 1 项部署\n点击为所选技能全部启用。"
             );
             controller.toggle_skill_selection("beta".into(), false);
             assert!(batch_app(&skills, 0));
@@ -2480,7 +1693,6 @@ mod tests {
 
     #[test]
     fn already_managed_candidates_open_the_actual_installed_source_and_deployments() {
-        use toolbox_core::skills::SkillCandidate;
         crate::tests::with_test_ui(|ui, controller, receive| {
             let mut snapshot = ux_snapshot();
             snapshot.available.push(SkillCandidate {
@@ -2517,7 +1729,6 @@ mod tests {
 
     #[test]
     fn navigating_to_another_detail_during_import_preserves_the_new_selection() {
-        use toolbox_core::skills::LocalSkill;
         crate::tests::with_test_ui(|ui, controller, receive| {
             let mut snapshot = ux_snapshot();
             snapshot.local.push(LocalSkill {
@@ -2556,7 +1767,6 @@ mod tests {
     fn attention_filter_reports_failed_items_without_hiding_their_error_details() {
         let mut snapshot = ux_snapshot();
         snapshot.installed[1].last_error = Some("Local copy modified".into());
-        assert_eq!(filter_ids(&snapshot, 3, 0), ["beta"]);
         crate::tests::with_test_ui(move |ui, controller, _| {
             receive_snapshot(controller, snapshot, false);
             let skills = ui.global::<SkillsState>();
@@ -2579,7 +1789,6 @@ mod tests {
 
     #[test]
     fn source_filter_follows_its_repository_when_the_list_changes() {
-        use toolbox_core::skills::SkillRepository;
         let repository = |id: &str| SkillRepository {
             id: id.into(),
             url: format!("https://github.com/example/{id}.git"),
@@ -2601,7 +1810,6 @@ mod tests {
             controller.render_skills();
             assert_eq!(skills.get_rows().row_data(0).unwrap().id, "from-c");
 
-            // Removing an earlier repository shifts c, but the filter still means c.
             let mut without_b = snapshot.clone();
             without_b
                 .repositories
@@ -2612,7 +1820,6 @@ mod tests {
             assert_eq!(skills.get_rows().row_count(), 1);
             assert_eq!(skills.get_rows().row_data(0).unwrap().id, "from-c");
 
-            // Once c itself is gone, the filter returns to All instead of picking a.
             let mut without_c = without_b;
             without_c
                 .repositories
@@ -2656,7 +1863,6 @@ mod tests {
             let skills = ui.global::<SkillsState>();
             assert!(skills.get_details_visible());
 
-            // A successful repair clears the error, so beta leaves the attention filter.
             receive_snapshot(controller, ux_snapshot(), true);
             assert_eq!(skills.get_rows().row_count(), 0);
             assert!(skills.get_details_visible());
@@ -2829,7 +2035,6 @@ mod tests {
 
     #[test]
     fn repository_add_starts_discovery_only_after_successful_host_completion() {
-        use toolbox_core::skills::SkillRepository;
         crate::tests::with_test_ui(|ui, controller, receive| {
             receive_snapshot(controller, ux_snapshot(), false);
             let skills = ui.global::<SkillsState>();
@@ -2866,6 +2071,74 @@ mod tests {
                 receive.try_recv().is_err(),
                 "follow-up discovery is enqueued exactly once"
             );
+        });
+    }
+
+    #[test]
+    fn transient_poll_error_and_stale_poll_do_not_abort_pending_skills_workflow() {
+        crate::tests::with_test_ui(|ui, controller, receive| {
+            receive_snapshot(controller, ux_snapshot(), false);
+            let skills = ui.global::<SkillsState>();
+            controller.skills_view(3);
+            skills.set_repository_url("owner/new-skills".into());
+
+            // Simulate a 15s poll in flight when the user submits AddRepository.
+            controller.refresh_skills();
+            assert!(matches!(receive.try_recv().unwrap(), Work::GetSkills));
+            controller.add_skill_repository();
+            assert!(matches!(
+                receive.try_recv().unwrap(),
+                Work::Skills(SkillsCommand::AddRepository { .. })
+            ));
+
+            // Stale GetSkills fails while submission is still in flight: must be ignored.
+            controller.receive_skills(Err("transient timeout".into()), false);
+            assert!(controller.state.borrow().skills.submitting);
+            assert!(
+                controller
+                    .state
+                    .borrow()
+                    .skills
+                    .discover_after_add
+                    .is_some()
+            );
+
+            // Host accepts submission (busy = true), then a subsequent poll fails transiently.
+            let mut running = ux_snapshot();
+            running.busy = true;
+            receive_snapshot(controller, running, true);
+            controller.receive_skills(Err("temporary IPC hiccup".into()), false);
+            assert!(
+                controller
+                    .state
+                    .borrow()
+                    .skills
+                    .discover_after_add
+                    .is_some(),
+                "transient poll failure must not abort discover_after_add"
+            );
+
+            // User opens an unrelated skill's details on view 0 before completion.
+            controller.skills_view(0);
+            controller.open_skill_details("alpha".into());
+            assert!(skills.get_details_visible());
+
+            // Host completes AddRepository: follow-up Discover runs, and view 0 details stay open.
+            let mut finished = ux_snapshot();
+            finished.repositories.push(SkillRepository {
+                id: "new".into(),
+                url: "https://github.com/owner/new-skills.git".into(),
+                branch: None,
+                revision: None,
+                last_error: None,
+            });
+            receive_snapshot(controller, finished, false);
+            assert_eq!(skills.get_view(), 0);
+            assert!(skills.get_details_visible());
+            assert!(matches!(
+                receive.try_recv().unwrap(),
+                Work::Skills(SkillsCommand::Discover)
+            ));
         });
     }
 

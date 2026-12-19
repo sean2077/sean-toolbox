@@ -1,4 +1,5 @@
-//! A blocking worker keeps SQLite, filesystem access, dialogs and IPC off the UI thread.
+//! Isolated background workers keep SQLite, filesystem access, external
+//! launchers, dialogs and IPC off the UI thread without head-of-line blocking.
 use crate::{
     i18n::UiText,
     model::{ImportedConfig, MAX_IMPORT_BYTES},
@@ -6,13 +7,14 @@ use crate::{
 use std::{
     fs::File,
     io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::Receiver,
+        mpsc::{self, Receiver},
     },
+    thread,
 };
 use toolbox_core::{
     ClipboardCommand, Config, HostCommand, Response, ShortcutCaptureAction, UiPage, UiRequest,
@@ -39,22 +41,21 @@ impl log::Log for DialogLogger {
     }
     fn flush(&self) {}
 }
+
 pub fn init_dialog_logging() {
     if log::set_logger(&DIALOG_LOGGER).is_ok() {
         log::set_max_level(log::LevelFilter::Error);
     }
 }
-fn native_dialog<T>(show: impl FnOnce() -> Option<T>) -> Result<Option<T>, UiText> {
+
+pub fn clear_dialog_error() {
     if let Ok(mut error) = DIALOG_ERROR.lock() {
         *error = None;
     }
-    let result = show();
-    if result.is_none()
-        && let Some(error) = DIALOG_ERROR.lock().ok().and_then(|mut error| error.take())
-    {
-        return Err(messages::file_dialog_failed(error).into());
-    }
-    Ok(result)
+}
+
+pub fn take_dialog_error() -> Option<String> {
+    DIALOG_ERROR.lock().ok().and_then(|mut error| error.take())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +66,7 @@ pub enum SaveKind {
     Import,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DialogKind {
     Browse(i32),
     Import,
@@ -77,7 +79,7 @@ pub enum Work {
         force: bool,
     },
     Save {
-        config: Config,
+        config: Box<Config>,
         revision: u64,
         kind: SaveKind,
     },
@@ -104,7 +106,8 @@ pub enum Work {
         token: u64,
         action: ShortcutCaptureAction,
     },
-    Dialog(DialogKind, rfd::FileDialog),
+    ImportFile(PathBuf),
+    ExportFile(PathBuf),
     Link(i32),
     /// Opens a skill source: an HTTPS page in the browser or a local folder.
     OpenTarget(String),
@@ -146,12 +149,33 @@ pub enum Event {
     LinkOpened(Result<(), UiText>),
     ServerError(String),
     Ready {
-        reply: std::sync::mpsc::Sender<Response>,
+        reply: mpsc::Sender<Response>,
     },
     Show {
         page: UiPage,
-        reply: std::sync::mpsc::Sender<Response>,
+        reply: mpsc::Sender<Response>,
     },
+}
+
+enum ProjectWork {
+    Discover {
+        generation: u64,
+        query: String,
+        code_path: Option<String>,
+    },
+    Search {
+        generation: u64,
+        query: String,
+    },
+    Open {
+        id: String,
+        code_path: Option<String>,
+    },
+}
+
+struct ShortcutWork {
+    token: u64,
+    action: ShortcutCaptureAction,
 }
 
 fn successful(response: Response) -> Result<Response, String> {
@@ -162,11 +186,61 @@ fn successful(response: Response) -> Result<Response, String> {
     }
 }
 
+/// Dispatch work across isolated lanes so slow SQLite discovery, external
+/// launchers (`xdg-open`), or 5s IPC timeouts cannot starve latency-sensitive
+/// shortcut capture (2s lease) or interactive project search.
 pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
-    let mut projects = Vec::<ProjectItem>::new();
-    let mut discovery_error = None::<String>;
+    let (project_tx, project_rx) = mpsc::channel::<ProjectWork>();
+    let project_query = latest_query.clone();
+    let _ = thread::Builder::new()
+        .name("toolbox-ui-projects".into())
+        .spawn(move || run_projects(project_rx, project_query));
+
+    let (shortcut_tx, shortcut_rx) = mpsc::channel::<ShortcutWork>();
+    let _ = thread::Builder::new()
+        .name("toolbox-ui-shortcut".into())
+        .spawn(move || run_shortcuts(shortcut_rx));
+
     while let Ok(work) = receiver.recv() {
         let event = match work {
+            Work::Discover {
+                generation,
+                query,
+                code_path,
+            } => {
+                let _ = project_tx.send(ProjectWork::Discover {
+                    generation,
+                    query,
+                    code_path,
+                });
+                continue;
+            }
+            Work::Search { generation, query } => {
+                let _ = project_tx.send(ProjectWork::Search { generation, query });
+                continue;
+            }
+            Work::Open { id, code_path } => {
+                let _ = project_tx.send(ProjectWork::Open { id, code_path });
+                continue;
+            }
+            Work::ShortcutCapture { token, action } => {
+                let _ = shortcut_tx.send(ShortcutWork { token, action });
+                continue;
+            }
+            Work::Link(index) => {
+                // External openers like xdg-open can stay alive until a freshly
+                // launched browser exits; never block any worker lane on them.
+                let _ = thread::Builder::new()
+                    .name("toolbox-ui-open".into())
+                    .spawn(move || crate::post(Event::LinkOpened(open_link(index))));
+                continue;
+            }
+            Work::OpenTarget(target) => {
+                let _ = thread::Builder::new()
+                    .name("toolbox-ui-open".into())
+                    .spawn(move || crate::post(Event::LinkOpened(open_target(&target))));
+                continue;
+            }
             Work::Load { force } => Event::Loaded {
                 response: toolbox_ipc::call(HostCommand::GetConfig).and_then(successful),
                 force,
@@ -177,14 +251,50 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
                 kind,
             } => Event::Saved {
                 response: toolbox_ipc::call(HostCommand::SaveConfig {
-                    config: Box::new(config.clone()),
+                    config: config.clone(),
                     expected_revision: revision,
                 })
                 .and_then(successful),
-                config: Box::new(config),
+                config,
                 kind,
             },
-            Work::Discover {
+            Work::Toggle(id) => {
+                Event::Toggled(toolbox_ipc::call(HostCommand::Toggle { id }).and_then(successful))
+            }
+            Work::Status => {
+                Event::Status(toolbox_ipc::call(HostCommand::Status).and_then(successful))
+            }
+            Work::ClearClipboardCache => Event::Status(
+                toolbox_ipc::call(HostCommand::Clipboard(ClipboardCommand::ClearCache))
+                    .and_then(successful),
+            ),
+            Work::SetClipboardSuspended(paused) => Event::Status(
+                toolbox_ipc::call(HostCommand::Clipboard(if paused {
+                    ClipboardCommand::Pause
+                } else {
+                    ClipboardCommand::Resume
+                }))
+                .and_then(successful),
+            ),
+            Work::GetSkills => {
+                Event::SkillsLoaded(toolbox_ipc::call(HostCommand::GetSkills).and_then(successful))
+            }
+            Work::Skills(command) => Event::SkillsSubmitted(
+                toolbox_ipc::call(HostCommand::Skills(command)).and_then(successful),
+            ),
+            Work::ImportFile(path) => Event::Imported(import_file_at(&path).map(Some)),
+            Work::ExportFile(path) => Event::Exported(export_file_at(path).map(Some)),
+        };
+        crate::post(event);
+    }
+}
+
+fn run_projects(receiver: Receiver<ProjectWork>, latest_query: Arc<AtomicU64>) {
+    let mut projects = Vec::<ProjectItem>::new();
+    let mut discovery_error = None::<String>;
+    while let Ok(work) = receiver.recv() {
+        let event = match work {
+            ProjectWork::Discover {
                 generation,
                 query,
                 code_path,
@@ -210,6 +320,9 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
                     Err(error) => {
                         discovery_error = Some(error.clone());
                         projects.clear();
+                        if latest_query.load(Ordering::Relaxed) != generation {
+                            continue;
+                        }
                         Event::Projects {
                             generation,
                             result: Err(error),
@@ -218,7 +331,7 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
                     }
                 }
             }
-            Work::Search { generation, query } => {
+            ProjectWork::Search { generation, query } => {
                 if latest_query.load(Ordering::Relaxed) != generation {
                     continue;
                 }
@@ -237,7 +350,7 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
                     total: projects.len(),
                 }
             }
-            Work::Open { id, code_path } => {
+            ProjectWork::Open { id, code_path } => {
                 let result = projects
                     .iter()
                     .find(|item| item.id == id)
@@ -247,87 +360,29 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
                     });
                 Event::Opened(result)
             }
-            Work::Toggle(id) => {
-                Event::Toggled(toolbox_ipc::call(HostCommand::Toggle { id }).and_then(successful))
-            }
-            Work::Status => {
-                Event::Status(toolbox_ipc::call(HostCommand::Status).and_then(successful))
-            }
-            Work::ClearClipboardCache => Event::Status(
-                toolbox_ipc::call(HostCommand::Clipboard(ClipboardCommand::ClearCache))
-                    .and_then(successful),
-            ),
-            Work::SetClipboardSuspended(paused) => Event::Status(
-                toolbox_ipc::call(HostCommand::Clipboard(if paused {
-                    ClipboardCommand::Pause
-                } else {
-                    ClipboardCommand::Resume
-                }))
-                .and_then(successful),
-            ),
-            Work::GetSkills => {
-                Event::SkillsLoaded(toolbox_ipc::call(HostCommand::GetSkills).and_then(successful))
-            }
-            Work::Skills(command) => Event::SkillsSubmitted(
-                toolbox_ipc::call(HostCommand::Skills(command)).and_then(successful),
-            ),
-            Work::ShortcutCapture { token, action } => Event::ShortcutCapture {
-                token,
-                action,
-                response: toolbox_ipc::call(HostCommand::ShortcutCapture { token, action })
-                    .and_then(successful),
-            },
-            Work::Dialog(kind, dialog) => match kind {
-                DialogKind::Browse(kind) => {
-                    let selected = native_dialog(|| {
-                        if kind == 1 {
-                            dialog.pick_folder()
-                        } else {
-                            dialog.pick_file()
-                        }
-                    });
-                    let path = selected.and_then(|selected| {
-                        selected
-                            .map(|p| {
-                                p.into_os_string()
-                                    .into_string()
-                                    .map_err(|_| UiText::from(messages::path_invalid_unicode()))
-                            })
-                            .transpose()
-                    });
-                    Event::PathPicked { kind, path }
-                }
-                DialogKind::Import => Event::Imported(import_file(dialog)),
-                DialogKind::Export => Event::Exported(export_file(dialog)),
-                DialogKind::SkillImport => Event::SkillFolderPicked(
-                    native_dialog(|| dialog.pick_folder()).and_then(|path| {
-                        path.map(|path| {
-                            path.into_os_string()
-                                .into_string()
-                                .map_err(|_| UiText::from(messages::path_invalid_unicode()))
-                        })
-                        .transpose()
-                    }),
-                ),
-            },
-            Work::Link(index) => Event::LinkOpened(open_link(index)),
-            Work::OpenTarget(target) => Event::LinkOpened(open_target(&target)),
         };
         crate::post(event);
     }
 }
 
-fn import_file(dialog: rfd::FileDialog) -> Result<Option<ImportedConfig>, UiText> {
-    let Some(path) = native_dialog(|| {
-        dialog
-            .add_filter("Toolbox / WinGuake", &["json", "ini"])
-            .pick_file()
-    })?
-    else {
-        return Ok(None);
-    };
+fn run_shortcuts(receiver: Receiver<ShortcutWork>) {
+    while let Ok(work) = receiver.recv() {
+        let response = toolbox_ipc::call(HostCommand::ShortcutCapture {
+            token: work.token,
+            action: work.action,
+        })
+        .and_then(successful);
+        crate::post(Event::ShortcutCapture {
+            token: work.token,
+            action: work.action,
+            response,
+        });
+    }
+}
+
+fn import_file_at(path: &Path) -> Result<ImportedConfig, UiText> {
     let mut bytes = Vec::new();
-    File::open(&path)
+    File::open(path)
         .map_err(|e| e.to_string())?
         .take((MAX_IMPORT_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
@@ -343,24 +398,15 @@ fn import_file(dialog: rfd::FileDialog) -> Result<Option<ImportedConfig>, UiText
             .to_string_lossy()
             .into_owned(),
     )
-    .map(Some)
 }
 
-fn export_file(dialog: rfd::FileDialog) -> Result<Option<PathBuf>, UiText> {
-    // Ask the host again so an export never silently contains a stale UI draft.
+fn export_file_at(path: PathBuf) -> Result<PathBuf, UiText> {
+    // Ask the host right before writing so an export reflects the latest saved
+    // configuration rather than a stale UI draft or pre-dialog snapshot.
     let response = toolbox_ipc::call(HostCommand::GetConfig).and_then(successful)?;
     let config = response
         .config
         .ok_or_else(messages::error_host_returned_no_configuration)?;
-    let Some(path) = native_dialog(|| {
-        dialog
-            .add_filter("JSON", &["json"])
-            .set_file_name("sean-toolbox.json")
-            .save_file()
-    })?
-    else {
-        return Ok(None);
-    };
     let parent = path
         .parent()
         .ok_or_else(messages::invalid_export_directory)?;
@@ -369,7 +415,7 @@ fn export_file(dialog: rfd::FileDialog) -> Result<Option<PathBuf>, UiText> {
     file.write_all(b"\n").map_err(|e| e.to_string())?;
     file.as_file().sync_all().map_err(|e| e.to_string())?;
     file.persist(&path).map_err(|e| e.to_string())?;
-    Ok(Some(path))
+    Ok(path)
 }
 
 fn open_link(index: i32) -> Result<(), UiText> {
@@ -385,7 +431,7 @@ fn open_target(target: &str) -> Result<(), UiText> {
     if target.starts_with("https://") {
         return open_with_system(target.as_ref());
     }
-    let path = std::path::Path::new(target);
+    let path = Path::new(target);
     if !path.is_absolute() || !path.is_dir() {
         return Err(messages::folder_not_found(target).into());
     }
@@ -451,10 +497,10 @@ fn activation_reply(receive: &Receiver<Response>, stopping: &AtomicBool) -> Resp
         // until the full activation deadline while shutdown joins this thread.
         match receive.recv_timeout(remaining.min(std::time::Duration::from_millis(20))) {
             Ok(response) => return response,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Response::error("UI did not acknowledge activation");
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
 }
@@ -464,9 +510,9 @@ pub fn serve(endpoint_id: String, stopping: Arc<AtomicBool>) {
         let endpoint =
             toolbox_ipc::current_user_endpoint(&endpoint_id).map_err(|e| e.to_string())?;
         let server = toolbox_ipc::PipeServer::bind(&endpoint).map_err(|e| e.to_string())?;
-        while !stopping.load(Ordering::Relaxed) {
+        while !stopping.load(Ordering::Acquire) {
             let connection = server.accept().map_err(|e| e.to_string())?;
-            if stopping.load(Ordering::Relaxed) {
+            if stopping.load(Ordering::Acquire) {
                 break;
             }
             let request = match connection.receive::<UiRequest>() {
@@ -476,7 +522,7 @@ pub fn serve(endpoint_id: String, stopping: Arc<AtomicBool>) {
                     continue;
                 }
             };
-            let (reply, receive) = std::sync::mpsc::channel();
+            let (reply, receive) = mpsc::channel();
             if request.readiness_only {
                 crate::post(Event::Ready { reply });
             } else {
@@ -509,7 +555,7 @@ mod tests {
 
     #[test]
     fn shutdown_does_not_wait_for_a_reply_retained_by_a_stopped_ui_loop() {
-        let (_retained_sender, receive) = std::sync::mpsc::channel();
+        let (_retained_sender, receive) = mpsc::channel();
         let stopping = AtomicBool::new(true);
         let response = activation_reply(&receive, &stopping);
         assert!(!response.ok);
@@ -518,7 +564,7 @@ mod tests {
 
     #[test]
     fn activation_ack_is_preserved_and_disconnection_is_reported() {
-        let (send, receive) = std::sync::mpsc::channel();
+        let (send, receive) = mpsc::channel();
         let stopping = AtomicBool::new(false);
         send.send(Response {
             ok: true,
@@ -529,5 +575,11 @@ mod tests {
         assert_eq!(activation_reply(&receive, &stopping).revision, 17);
         drop(send);
         assert!(!activation_reply(&receive, &stopping).ok);
+    }
+
+    #[test]
+    fn open_target_rejects_relative_and_missing_folders() {
+        assert!(open_target("relative/path").is_err());
+        assert!(open_target("/nonexistent/toolbox-ui-test-folder-12345").is_err());
     }
 }
