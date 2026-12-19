@@ -456,12 +456,12 @@ fn draw_skia_vector(canvas: &mut image::RgbaImage, item: &Annotation, ox: f32, o
             let px = -uy;
             let py = ux;
 
-            let head_len = (item.stroke_width * 4.5).clamp(14.0, len * 0.45);
+            let head_len = (item.stroke_width * 4.5).max(14.0).min(len * 0.45);
             let head_half_w = head_len * 0.48;
             let shaft_end_x = ex - ux * head_len * 0.72;
             let shaft_end_y = ey - uy * head_len * 0.72;
-            let tail_half_w = (item.stroke_width * 0.42).max(1.2);
-            let neck_half_w = (item.stroke_width * 0.95).max(2.4);
+            let tail_half_w = (item.stroke_width * 0.42).max(1.2).min(head_half_w * 0.45);
+            let neck_half_w = (item.stroke_width * 0.95).max(2.4).min(head_half_w * 0.72);
 
             // Tapered WeChat/Feishu-style filled arrow polygon.
             let mut pb = PathBuilder::new();
@@ -1184,5 +1184,47 @@ mod tests {
         // Step badge center should have high green channel or crisp contrast numeral.
         let badge_rim = exported.get_pixel(200, 129);
         assert!(badge_rim[1] > 150);
+    }
+
+    #[test]
+    fn render_annotations_layer_handles_zero_and_short_drag_lengths() {
+        let doc = AnnotationDoc::new();
+        for delta in [0.0_f32, 0.5, 2.0, 4.0, 12.0, 25.0, 80.0] {
+            let start = PointF::new(50.0, 50.0);
+            let end = PointF::new(50.0 + delta, 50.0 + delta * 0.5);
+            let drafts = [
+                AnnotationKind::Arrow { start, end },
+                AnnotationKind::Rect { start, end },
+                AnnotationKind::Ellipse { start, end },
+                AnnotationKind::Brush {
+                    points: vec![start, end],
+                },
+                AnnotationKind::Highlighter {
+                    points: vec![start, end],
+                },
+                AnnotationKind::Mosaic {
+                    start,
+                    end,
+                    style: MosaicKind::Pixelate,
+                    strength: 10,
+                },
+                AnnotationKind::Mosaic {
+                    start,
+                    end,
+                    style: MosaicKind::GaussianBlur,
+                    strength: 8,
+                },
+            ];
+            for kind in drafts {
+                let draft = Annotation {
+                    id: 1,
+                    color: RgbaColor::RED,
+                    stroke_width: 4.0,
+                    kind,
+                };
+                let layer = render_annotations_layer(200, 150, 0.0, 0.0, &doc, Some(&draft));
+                assert_eq!(layer.dimensions(), (200, 150));
+            }
+        }
     }
 }

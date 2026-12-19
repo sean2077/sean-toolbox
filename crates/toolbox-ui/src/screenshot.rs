@@ -1162,8 +1162,8 @@ impl Controller {
                     RectI::new(
                         sel.x,
                         sel.y,
-                        (sel.width as i32 + dx).clamp(8, bounds.right() - sel.x) as u32,
-                        (sel.height as i32 + dy).clamp(8, bounds.bottom() - sel.y) as u32,
+                        (sel.width as i32 + dx).clamp(8, (bounds.right() - sel.x).max(8)) as u32,
+                        (sel.height as i32 + dy).clamp(8, (bounds.bottom() - sel.y).max(8)) as u32,
                     )
                 } else {
                     sel.translate(dx, dy).clamp_within(bounds)
