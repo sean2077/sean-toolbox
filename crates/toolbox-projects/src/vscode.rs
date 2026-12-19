@@ -304,7 +304,7 @@ fn non_empty_env_path(name: &str) -> Option<PathBuf> {
 
 /// Per the XDG Base Directory Specification, empty or relative `XDG_*` values
 /// must be ignored and fall back to `$HOME/<fallback>`.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(unix, test)))]
 pub(crate) fn resolve_xdg_root(
     xdg_value: Option<std::ffi::OsString>,
     home: &Path,
@@ -1101,6 +1101,7 @@ fn fnv1a(value: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::ffi::OsString;
 
     use super::*;
