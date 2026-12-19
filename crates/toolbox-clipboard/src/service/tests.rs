@@ -526,3 +526,311 @@ fn files_over_the_limit_are_not_announced() {
     assert!(pair.connect_clip.offered_id().is_none());
     assert_eq!(pair.listen.status().sent_count, 0);
 }
+
+#[test]
+fn replayed_noise_message_1_does_not_evict_live_peer() {
+    let dir = tempfile::tempdir().unwrap();
+    let key_path = dir.path().join("clipboard.key");
+    let key = crypto::generate_key();
+    crypto::write_key(&key_path, &key).unwrap();
+    let address = format!("127.0.0.1:{}", free_port());
+
+    let listen_clip = FakeBackend::new();
+    let connect_clip = FakeBackend::new();
+    let listen = start_with_notifier(
+        Settings::with_defaults(
+            Role::Listen,
+            address.clone(),
+            "",
+            key_path.clone(),
+            dir.path().join("listen-cache"),
+            "listen",
+        ),
+        Box::new(listen_clip.clone()),
+        Arc::new(NoopNotifier),
+    )
+    .unwrap();
+    let connect = start_with_notifier(
+        Settings::with_defaults(
+            Role::Connect,
+            "",
+            address.clone(),
+            key_path,
+            dir.path().join("connect-cache"),
+            "connect",
+        ),
+        Box::new(connect_clip.clone()),
+        Arc::new(NoopNotifier),
+    )
+    .unwrap();
+    assert!(wait_until(Duration::from_secs(10), || listen
+        .status()
+        .connected
+        && connect.status().connected));
+
+    // Craft a valid Noise NNpsk0 Message 1 (identical to what a passive LAN
+    // observer captures) and send it without ever sending an ee-authenticated
+    // Hello. The live peer must remain connected and unaffected.
+    let mut attacker = TcpStream::connect(&address).unwrap();
+    let mut noise = snow::Builder::new("Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s".parse().unwrap())
+        .psk(0, &key)
+        .build_initiator()
+        .unwrap();
+    let mut msg1 = vec![0u8; 256];
+    let len = noise.write_message(&[], &mut msg1).unwrap();
+    attacker.write_all(&(len as u16).to_be_bytes()).unwrap();
+    attacker.write_all(&msg1[..len]).unwrap();
+    attacker.flush().unwrap();
+
+    // Give the responder time to process the replayed handshake message.
+    thread::sleep(Duration::from_millis(300));
+    assert!(listen.status().connected);
+    assert!(connect.status().connected);
+
+    connect_clip.set_local(text("still-alive-after-replay"));
+    assert!(wait_until(Duration::from_secs(5), || listen_clip
+        .writes()
+        .contains(&text("still-alive-after-replay"))));
+    drop(attacker);
+}
+
+#[test]
+fn listen_mode_rapid_stop_and_restart_rebinds_port_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let key_path = dir.path().join("clipboard.key");
+    crypto::write_key(&key_path, &crypto::generate_key()).unwrap();
+    let address = format!("127.0.0.1:{}", free_port());
+
+    for iteration in 0..5 {
+        let mut handle = start_with_notifier(
+            Settings::with_defaults(
+                Role::Listen,
+                address.clone(),
+                "",
+                key_path.clone(),
+                dir.path().join(format!("cache-{iteration}")),
+                "listen",
+            ),
+            Box::new(FakeBackend::new()),
+            Arc::new(NoopNotifier),
+        )
+        .unwrap_or_else(|error| panic!("rebind failed on iteration {iteration}: {error}"));
+        handle.stop();
+    }
+}
+
+#[test]
+fn oversized_file_manifest_notifies_without_dropping_connection() {
+    let pair = Pair::start();
+    let source = tempfile::tempdir().unwrap();
+    let folder = source.path().join("many_files_with_longer_names_folder");
+    fs::create_dir(&folder).unwrap();
+    // Create enough files so the serialized FileOffer JSON exceeds 60 KiB
+    // while staying well within MAX_MANIFEST_ENTRIES (4096) and 1 GiB.
+    for index in 0..1_200 {
+        fs::write(
+            folder.join(format!("file_entry_padding_name_{index:04}.txt")),
+            b"x",
+        )
+        .unwrap();
+    }
+    pair.listen_clip.set_local(ClipboardContent {
+        files: vec![folder],
+        ..Default::default()
+    });
+    thread::sleep(Duration::from_millis(800));
+    assert!(pair.connect_clip.offered_id().is_none());
+    assert!(pair.listen.status().connected);
+    assert!(pair.connect.status().connected);
+
+    // Subsequent text copies must still sync over the intact connection.
+    pair.listen_clip.set_local(text("still-connected"));
+    assert!(wait_until(Duration::from_secs(5), || pair
+        .connect_clip
+        .writes()
+        .contains(&text("still-connected"))));
+}
+
+#[test]
+fn fetching_files_while_peer_is_suspended_fails_promptly() {
+    let pair = Pair::start();
+    let source = tempfile::tempdir().unwrap();
+    copy_files(&pair, sample_files(source.path()));
+
+    pair.listen.set_manual_suspend(true);
+    assert!(wait_until(Duration::from_secs(2), || pair
+        .listen
+        .status()
+        .suspended));
+
+    let result = pair.connect_clip.paste_files(Duration::from_secs(3));
+    assert!(
+        matches!(result, Err(FetchError::Failed(_))),
+        "fetch against paused peer must fail instead of hanging: {result:?}"
+    );
+    assert!(pair.connect.status().transfer.is_none());
+}
+
+#[test]
+fn duplicate_changed_events_with_take_backend_do_not_drop_copies_or_offered_files() {
+    /// Mirrors the Windows/Linux `latest.take()` semantics: returns `Err` when
+    /// a duplicate `Changed` event arrives after `latest` was already consumed.
+    #[derive(Clone, Default)]
+    struct TakeBackend {
+        inner: Arc<Mutex<TakeState>>,
+    }
+    #[derive(Default)]
+    struct TakeState {
+        latest: Option<crate::backend::ReadContent>,
+        events: Option<Sender<BackendEvent>>,
+        offered: Option<(String, Fetcher)>,
+    }
+    impl Backend for TakeBackend {
+        fn watch(&mut self, events: Sender<BackendEvent>) -> Result<(), String> {
+            self.inner.lock().unwrap().events = Some(events);
+            Ok(())
+        }
+        fn read(&mut self) -> Result<crate::backend::ReadContent, String> {
+            self.inner
+                .lock()
+                .unwrap()
+                .latest
+                .take()
+                .ok_or_else(|| "no unread clipboard change".into())
+        }
+        fn write(&mut self, _content: &ClipboardContent) -> Result<(), String> {
+            self.inner.lock().unwrap().latest = None;
+            Ok(())
+        }
+        fn offer_files(&mut self, id: &str, fetcher: Fetcher) -> Result<(), String> {
+            let mut state = self.inner.lock().unwrap();
+            state.offered = Some((id.to_owned(), fetcher));
+            state.latest = None;
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let key_path = dir.path().join("clipboard.key");
+    crypto::write_key(&key_path, &crypto::generate_key()).unwrap();
+    let address = format!("127.0.0.1:{}", free_port());
+
+    let listen_backend = TakeBackend::default();
+    let connect_clip = FakeBackend::new();
+    let listen = start_with_notifier(
+        Settings::with_defaults(
+            Role::Listen,
+            address.clone(),
+            "",
+            key_path.clone(),
+            dir.path().join("listen-cache"),
+            "listen",
+        ),
+        Box::new(listen_backend.clone()),
+        Arc::new(NoopNotifier),
+    )
+    .unwrap();
+    let connect = start_with_notifier(
+        Settings::with_defaults(
+            Role::Connect,
+            "",
+            address,
+            key_path,
+            dir.path().join("connect-cache"),
+            "connect",
+        ),
+        Box::new(connect_clip.clone()),
+        Arc::new(NoopNotifier),
+    )
+    .unwrap();
+    assert!(wait_until(Duration::from_secs(10), || listen
+        .status()
+        .connected
+        && connect.status().connected));
+
+    // Queue a local copy followed by duplicate `Changed` events (like Windows
+    // firing multiple WM_CLIPBOARDUPDATE messages). The second `Changed` hits
+    // an already-taken `latest` (`Err`), and must NOT clear `guard.pending`.
+    {
+        let mut state = listen_backend.inner.lock().unwrap();
+        state.latest = Some(crate::backend::ReadContent {
+            content: text("coalesced-copy"),
+            remote_origin: false,
+            sensitive: false,
+        });
+        let events = state.events.as_ref().unwrap();
+        let _ = events.send(BackendEvent::Changed);
+        let _ = events.send(BackendEvent::Changed);
+    }
+    assert!(wait_until(Duration::from_secs(5), || connect_clip
+        .writes()
+        .contains(&text("coalesced-copy"))));
+
+    // Announce files from `connect` to `listen`, then deliver a stale `Changed`
+    // event with empty `latest` on `listen`. `remote_files` must survive and paste.
+    let source = tempfile::tempdir().unwrap();
+    connect_clip.set_local(ClipboardContent {
+        files: sample_files(source.path()),
+        ..Default::default()
+    });
+    assert!(wait_until(Duration::from_secs(5), || listen_backend
+        .inner
+        .lock()
+        .unwrap()
+        .offered
+        .is_some()));
+    {
+        let state = listen_backend.inner.lock().unwrap();
+        let _ = state.events.as_ref().unwrap().send(BackendEvent::Changed);
+    }
+    thread::sleep(Duration::from_millis(100));
+    let (id, fetcher) = listen_backend
+        .inner
+        .lock()
+        .unwrap()
+        .offered
+        .clone()
+        .unwrap();
+    let paths = fetcher.fetch(&id, Duration::from_secs(5)).unwrap();
+    assert_eq!(paths.len(), 2);
+
+    // Remote write, then copy while suspended (must drain `latest` without
+    // syncing), then resume and copy locally (must sync cleanly).
+    connect_clip.set_local(text("from-peer-before-suspend"));
+    assert!(wait_until(Duration::from_secs(5), || listen
+        .status()
+        .received_count
+        >= 2));
+
+    listen.set_manual_suspend(true);
+    {
+        let mut state = listen_backend.inner.lock().unwrap();
+        state.latest = Some(crate::backend::ReadContent {
+            content: text("copied-while-paused"),
+            remote_origin: false,
+            sensitive: false,
+        });
+        let _ = state.events.as_ref().unwrap().send(BackendEvent::Changed);
+    }
+    assert!(wait_until(Duration::from_secs(2), || listen_backend
+        .inner
+        .lock()
+        .unwrap()
+        .latest
+        .is_none()));
+    assert!(!connect_clip.writes().contains(&text("copied-while-paused")));
+
+    listen.set_manual_suspend(false);
+    {
+        let mut state = listen_backend.inner.lock().unwrap();
+        state.latest = Some(crate::backend::ReadContent {
+            content: text("copied-after-resume"),
+            remote_origin: false,
+            sensitive: false,
+        });
+        let _ = state.events.as_ref().unwrap().send(BackendEvent::Changed);
+    }
+    assert!(wait_until(Duration::from_secs(5), || connect_clip
+        .writes()
+        .contains(&text("copied-after-resume"))));
+}

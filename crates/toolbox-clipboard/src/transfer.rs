@@ -1,12 +1,15 @@
 //! File manifests, receiver staging and path safety.
 
 use crate::model::{FileEntry, Manifest};
+use crate::protocol::{MAX_MANIFEST_ENTRIES, validate_transfer_id};
 use std::{
     fs::{self, File},
     io::{Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
     time::{Duration, SystemTime},
 };
+
+const MAX_DIR_DEPTH: usize = 64;
 
 #[derive(Debug)]
 pub enum TransferError {
@@ -35,7 +38,27 @@ impl From<std::io::Error> for TransferError {
     }
 }
 
-/// Expand the selected files and directories without following symlinks.
+fn is_redirecting_link(path: &Path, metadata: &fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Skip NTFS directory junctions / mount points (which return `false`
+        // for `is_symlink()`) without skipping OneDrive cloud-filter entries.
+        if metadata.file_attributes() & 0x400 != 0 && fs::read_link(path).is_ok() {
+            return true;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    false
+}
+
+/// Expand the selected files and directories without following symlinks or
+/// NTFS directory junctions. Enforces `max_bytes`, `MAX_MANIFEST_ENTRIES`, and
+/// `MAX_DIR_DEPTH` incrementally during traversal.
 pub fn collect_manifest(paths: &[PathBuf], max_bytes: u64) -> Result<Manifest, TransferError> {
     if paths.is_empty() {
         return Err(TransferError::Invalid("no files selected".into()));
@@ -44,7 +67,7 @@ pub fn collect_manifest(paths: &[PathBuf], max_bytes: u64) -> Result<Manifest, T
     let mut total = 0u64;
     for path in paths {
         let metadata = fs::symlink_metadata(path)?;
-        if metadata.file_type().is_symlink() {
+        if is_redirecting_link(path, &metadata) {
             continue;
         }
         let root_name = path
@@ -52,17 +75,32 @@ pub fn collect_manifest(paths: &[PathBuf], max_bytes: u64) -> Result<Manifest, T
             .and_then(|name| name.to_str())
             .ok_or_else(|| TransferError::UnsafePath(path.display().to_string()))?;
         if metadata.is_file() {
+            if entries.len() >= MAX_MANIFEST_ENTRIES {
+                return Err(TransferError::Invalid(format!(
+                    "too many files (max {MAX_MANIFEST_ENTRIES})"
+                )));
+            }
             total = checked_add(total, metadata.len())?;
+            if total > max_bytes {
+                return Err(TransferError::TooLarge(total));
+            }
             entries.push(FileEntry {
                 path: root_name.to_owned(),
                 size: metadata.len(),
             });
         } else if metadata.is_dir() {
-            collect_dir(path, Path::new(root_name), &mut entries, &mut total)?;
+            collect_dir(
+                path,
+                Path::new(root_name),
+                &mut entries,
+                &mut total,
+                max_bytes,
+                1,
+            )?;
         }
-        if total > max_bytes {
-            return Err(TransferError::TooLarge(total));
-        }
+    }
+    if entries.is_empty() {
+        return Err(TransferError::Invalid("no regular files selected".into()));
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     let manifest = Manifest {
@@ -78,23 +116,39 @@ fn collect_dir(
     relative: &Path,
     entries: &mut Vec<FileEntry>,
     total: &mut u64,
+    max_bytes: u64,
+    depth: usize,
 ) -> Result<(), TransferError> {
+    if depth > MAX_DIR_DEPTH {
+        return Err(TransferError::Invalid(format!(
+            "directory nesting exceeds {MAX_DIR_DEPTH} levels"
+        )));
+    }
     let mut children = fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
     children.sort_by_key(|entry| entry.file_name());
     for child in children {
-        let metadata = fs::symlink_metadata(child.path())?;
-        if metadata.file_type().is_symlink() {
+        let child_path = child.path();
+        let metadata = fs::symlink_metadata(&child_path)?;
+        if is_redirecting_link(&child_path, &metadata) {
             continue;
         }
         let name = child
             .file_name()
             .into_string()
-            .map_err(|_| TransferError::UnsafePath(child.path().display().to_string()))?;
+            .map_err(|_| TransferError::UnsafePath(child_path.display().to_string()))?;
         let next = relative.join(name);
         if metadata.is_dir() {
-            collect_dir(&child.path(), &next, entries, total)?;
+            collect_dir(&child_path, &next, entries, total, max_bytes, depth + 1)?;
         } else if metadata.is_file() {
+            if entries.len() >= MAX_MANIFEST_ENTRIES {
+                return Err(TransferError::Invalid(format!(
+                    "too many files (max {MAX_MANIFEST_ENTRIES})"
+                )));
+            }
             *total = checked_add(*total, metadata.len())?;
+            if *total > max_bytes {
+                return Err(TransferError::TooLarge(*total));
+            }
             entries.push(FileEntry {
                 path: wire_path(&next),
                 size: metadata.len(),
@@ -127,6 +181,7 @@ pub fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, TransferError> 
     }
     if relative.contains('\\')
         || relative.contains('\0')
+        || relative.chars().any(|c| c.is_control())
         || relative.contains(':')
         || relative.contains('<')
         || relative.contains('>')
@@ -152,31 +207,10 @@ pub fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, TransferError> 
 
 fn is_reserved(part: &str) -> bool {
     let stem = part.split('.').next().unwrap_or(part).to_ascii_uppercase();
-    matches!(
-        stem.as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    )
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CLOCK$")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit())
 }
 
 /// Return an unused path, adding `.1`, `.2`, ... before the extension.
@@ -349,15 +383,21 @@ pub struct FileSink {
     temp: PathBuf,
     final_path: PathBuf,
     paths: Vec<PathBuf>,
+    written: Vec<u64>,
+    received: u64,
     open: Option<(usize, File)>,
 }
 
 impl FileSink {
     pub fn create(root: &Path, id: &str, manifest: &Manifest) -> Result<Self, TransferError> {
+        validate_transfer_id(id).map_err(TransferError::UnsafePath)?;
         manifest.validate().map_err(TransferError::Invalid)?;
         fs::create_dir_all(root)?;
         let final_path = unique_path(&root.join(id));
         let temp = root.join(format!("{id}.tmp"));
+        if final_path.parent() != Some(root) || temp.parent() != Some(root) {
+            return Err(TransferError::UnsafePath(id.into()));
+        }
         let _ = fs::remove_dir_all(&temp);
         fs::create_dir_all(&temp)?;
         let paths = manifest
@@ -365,10 +405,13 @@ impl FileSink {
             .iter()
             .map(|entry| safe_join(&temp, &entry.path))
             .collect::<Result<Vec<_>, _>>()?;
+        let written = vec![0u64; paths.len()];
         Ok(Self {
             temp,
             final_path,
             paths,
+            written,
+            received: 0,
             open: None,
         })
     }
@@ -384,11 +427,22 @@ impl FileSink {
         offset: u64,
         data: &[u8],
     ) -> Result<(), TransferError> {
+        if offset != self.received {
+            return Err(TransferError::Invalid(
+                "out-of-order or duplicate file chunk offset".into(),
+            ));
+        }
+        if data.is_empty() {
+            return Ok(());
+        }
         let (index, within) = manifest
             .locate(offset)
             .ok_or_else(|| TransferError::Invalid("chunk offset outside manifest".into()))?;
         let size = manifest.entries[index].size;
-        if within + data.len() as u64 > size {
+        let end = within
+            .checked_add(data.len() as u64)
+            .ok_or_else(|| TransferError::Invalid("chunk offset overflow".into()))?;
+        if within != self.written[index] || end > size {
             return Err(TransferError::Invalid("chunk exceeds file size".into()));
         }
         if self.open.as_ref().is_none_or(|(open, _)| *open != index) {
@@ -406,17 +460,31 @@ impl FileSink {
         let (_, file) = self.open.as_mut().expect("opened above");
         file.seek(SeekFrom::Start(within))?;
         file.write_all(data)?;
+        self.written[index] = end;
+        self.received = offset + data.len() as u64;
         Ok(())
     }
 
-    /// Create any file that received no chunk (empty files), then move the
-    /// staging directory into place and return the selected top-level paths.
+    /// Verify every byte described by the manifest arrived, materialize any
+    /// declared 0-byte files, then rename the staging directory into place.
     pub fn finish(mut self, manifest: &Manifest) -> Result<Vec<PathBuf>, TransferError> {
         if let Some((_, mut file)) = self.open.take() {
             file.flush()?;
         }
-        for path in &self.paths {
-            if !path.exists() {
+        let complete = self.received == manifest.total_size
+            && manifest
+                .entries
+                .iter()
+                .enumerate()
+                .all(|(i, entry)| self.written.get(i).copied() == Some(entry.size));
+        if !complete {
+            let _ = fs::remove_dir_all(&self.temp);
+            return Err(TransferError::Invalid(
+                "incomplete file transfer: missing bytes".into(),
+            ));
+        }
+        for (index, path) in self.paths.iter().enumerate() {
+            if manifest.entries[index].size == 0 && !path.exists() {
                 if let Some(parent) = path.parent() {
                     fs::create_dir_all(parent)?;
                 }
@@ -455,6 +523,10 @@ mod tests {
             ".hidden/..",
             "bad:name",
             "name.",
+            "CLOCK$",
+            "COM0",
+            "LPT0",
+            "bad\nname",
         ] {
             assert!(safe_join(root, bad).is_err(), "{bad}");
         }
@@ -503,6 +575,43 @@ mod tests {
         let mut sink = FileSink::create(dir.path(), "id2", &manifest).unwrap();
         assert!(sink.write_chunk(&manifest, 1, b"xx").is_err());
         sink.cancel();
+    }
+
+    #[test]
+    fn sink_rejects_traversal_ids_and_incomplete_or_duplicate_streams() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = Manifest {
+            entries: vec![FileEntry {
+                path: "a.txt".into(),
+                size: 4,
+            }],
+            total_size: 4,
+        };
+        for bad_id in ["../outside", "/tmp/evil", "sub/id", "a\\b", ""] {
+            assert!(
+                FileSink::create(dir.path(), bad_id, &manifest).is_err(),
+                "{bad_id}"
+            );
+        }
+
+        // Duplicate/skipped offsets are rejected.
+        let mut sink = FileSink::create(dir.path(), "dup1", &manifest).unwrap();
+        sink.write_chunk(&manifest, 0, b"ab").unwrap();
+        assert!(sink.write_chunk(&manifest, 0, b"ab").is_err());
+        assert!(sink.write_chunk(&manifest, 3, b"d").is_err());
+        // Finishing early without all bytes fails and cleans up temp dir.
+        let temp = sink.temp_dir().to_path_buf();
+        assert!(sink.finish(&manifest).is_err());
+        assert!(!temp.exists());
+        assert!(!dir.path().join("dup1").exists());
+    }
+
+    #[test]
+    fn empty_directory_is_rejected_by_collect_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = dir.path().join("empty_folder");
+        fs::create_dir(&empty).unwrap();
+        assert!(collect_manifest(&[empty], 1024).is_err());
     }
 
     #[test]

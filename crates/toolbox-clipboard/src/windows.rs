@@ -56,6 +56,12 @@ const INCLUDE_HISTORY_FORMAT: &str = "CanIncludeInClipboardHistory";
 const VIEWER_IGNORE_FORMAT: &str = "Clipboard Viewer Ignore";
 const CLOUD_UPLOAD_FORMAT: &str = "CanUploadToCloudClipboard";
 const WM_WAKE: u32 = WM_APP + 1;
+const MAX_CLIPBOARD_READ_BYTES: usize = 128 * 1024 * 1024;
+
+enum PendingAction {
+    Write(ClipboardContent),
+    OfferFiles(String, Fetcher),
+}
 
 thread_local! {
     // `WM_RENDERFORMAT` is sent directly to the clipboard owner's window
@@ -74,8 +80,7 @@ pub struct WindowsBackend {
 
 struct Inner {
     latest: Mutex<Option<ReadContent>>,
-    pending_write: Mutex<Option<ClipboardContent>>,
-    pending_files: Mutex<Option<(String, Fetcher)>>,
+    pending: Mutex<Option<PendingAction>>,
     /// Announced files currently owned on the clipboard.
     files: Mutex<Option<(String, Fetcher)>>,
     events: Mutex<Option<Sender<BackendEvent>>>,
@@ -97,8 +102,7 @@ impl WindowsBackend {
         Self {
             inner: Arc::new(Inner {
                 latest: Mutex::new(None),
-                pending_write: Mutex::new(None),
-                pending_files: Mutex::new(None),
+                pending: Mutex::new(None),
                 files: Mutex::new(None),
                 events: Mutex::new(None),
                 stop: AtomicBool::new(false),
@@ -145,23 +149,23 @@ impl Backend for WindowsBackend {
     }
 
     fn read(&mut self) -> Result<ReadContent, String> {
-        Ok(self
-            .inner
+        self.inner
             .latest
             .lock()
             .unwrap()
-            .clone()
-            .unwrap_or_default())
+            .take()
+            .ok_or_else(|| "no unread clipboard change".into())
     }
 
     fn write(&mut self, content: &ClipboardContent) -> Result<(), String> {
-        *self.inner.pending_write.lock().unwrap() = Some(content.clone());
+        *self.inner.pending.lock().unwrap() = Some(PendingAction::Write(content.clone()));
         self.inner.wake();
         Ok(())
     }
 
     fn offer_files(&mut self, id: &str, fetcher: Fetcher) -> Result<(), String> {
-        *self.inner.pending_files.lock().unwrap() = Some((id.to_owned(), fetcher));
+        *self.inner.pending.lock().unwrap() =
+            Some(PendingAction::OfferFiles(id.to_owned(), fetcher));
         self.inner.wake();
         Ok(())
     }
@@ -218,19 +222,21 @@ fn run(inner: Arc<Inner>) -> Result<(), String> {
         return Err("AddClipboardFormatListener failed".into());
     }
     while !inner.stop.load(Ordering::Acquire) {
-        let pending_files = inner.pending_files.lock().unwrap().take();
-        if let Some((id, fetcher)) = pending_files
-            && let Err(error) = write_files(hwnd, id, fetcher, &inner)
-        {
-            eprintln!("Sean Toolbox clipboard file entry: {error}");
-            write_failed(&inner);
-        }
-        let pending = inner.pending_write.lock().unwrap().take();
-        if let Some(content) = pending
-            && let Err(error) = write_clipboard(hwnd, &content, &inner)
-        {
-            eprintln!("Sean Toolbox clipboard write: {error}");
-            write_failed(&inner);
+        while let Some(action) = inner.pending.lock().unwrap().take() {
+            match action {
+                PendingAction::OfferFiles(id, fetcher) => {
+                    if let Err(error) = write_files(hwnd, id, fetcher, &inner) {
+                        eprintln!("Sean Toolbox clipboard file entry: {error}");
+                        write_failed(&inner);
+                    }
+                }
+                PendingAction::Write(content) => {
+                    if let Err(error) = write_clipboard(hwnd, &content, &inner) {
+                        eprintln!("Sean Toolbox clipboard write: {error}");
+                        write_failed(&inner);
+                    }
+                }
+            }
         }
         let mut message: MSG = unsafe { std::mem::zeroed() };
         while unsafe { PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
@@ -242,6 +248,11 @@ fn run(inner: Arc<Inner>) -> Result<(), String> {
                     DispatchMessageW(&message);
                 }
             }
+        }
+        // Re-check stop and pending AFTER draining PeekMessageW so a WM_WAKE
+        // consumed during PeekMessageW can never leave a write or stop stranded.
+        if inner.stop.load(Ordering::Acquire) || inner.pending.lock().unwrap().is_some() {
+            continue;
         }
         // Sleep until a message arrives: clipboard updates, WM_RENDERFORMAT
         // sent by a paste, or WM_WAKE posted for a queued write or stop.
@@ -296,6 +307,11 @@ fn notify(inner: &Arc<Inner>) {
     }
 }
 
+fn publish_latest(inner: &Arc<Inner>, read: ReadContent) {
+    *inner.latest.lock().unwrap() = Some(read);
+    notify(inner);
+}
+
 fn open_clipboard(hwnd: HWND) -> bool {
     for _ in 0..10 {
         if unsafe { OpenClipboard(hwnd) } != 0 {
@@ -317,8 +333,7 @@ fn read_clipboard(hwnd: HWND, inner: &Arc<Inner>) {
         if !read.remote_origin {
             *inner.files.lock().unwrap() = None;
         }
-        *inner.latest.lock().unwrap() = Some(read);
-        notify(inner);
+        publish_latest(inner, read);
     }
 }
 
@@ -354,9 +369,9 @@ fn read_locked() -> Option<ReadContent> {
         && !bytes.is_empty()
     {
         content.image = Some(bytes);
-    } else if let Some(bytes) =
-        clipboard_bytes(CF_DIBV5 as u32).or_else(|| clipboard_bytes(CF_DIB as u32))
-        && let Some(png) = dib_to_png(&bytes)
+    } else if let Some(png) = clipboard_bytes(CF_DIBV5 as u32)
+        .and_then(|bytes| dib_to_png(&bytes))
+        .or_else(|| clipboard_bytes(CF_DIB as u32).and_then(|bytes| dib_to_png(&bytes)))
     {
         content.image = Some(png);
     }
@@ -401,12 +416,7 @@ fn write_clipboard(
     unsafe { CloseClipboard() };
     if result.is_ok() {
         *inner.files.lock().unwrap() = None;
-        *inner.latest.lock().unwrap() = Some(ReadContent {
-            content: content.clone(),
-            remote_origin: true,
-            sensitive: false,
-        });
-        notify(inner);
+        *inner.latest.lock().unwrap() = None;
     }
     result
 }
@@ -414,6 +424,12 @@ fn write_clipboard(
 fn write_locked(content: &ClipboardContent) -> Result<(), String> {
     if unsafe { EmptyClipboard() } == 0 {
         return Err("EmptyClipboard failed".into());
+    }
+    // Set the origin marker FIRST so even a partial write failure never leaves
+    // unmarked content on the clipboard that could echo back to the peer.
+    let origin = register(ORIGIN_WINDOWS_FORMAT);
+    if origin != 0 {
+        set_bytes(origin, &utf16_bytes(&content.fingerprint()))?;
     }
     if let Some(text) = &content.text {
         set_bytes(CF_UNICODETEXT as u32, &utf16_bytes(text))?;
@@ -433,15 +449,6 @@ fn write_locked(content: &ClipboardContent) -> Result<(), String> {
         if let Some(dib) = png_to_dib(image) {
             set_bytes(CF_DIB as u32, &dib)?;
         }
-    }
-    let origin = register(ORIGIN_WINDOWS_FORMAT);
-    if origin != 0 {
-        let mut bytes = Vec::new();
-        for unit in content.fingerprint().encode_utf16() {
-            bytes.extend_from_slice(&unit.to_le_bytes());
-        }
-        bytes.extend_from_slice(&0u16.to_le_bytes());
-        set_bytes(origin, &bytes)?;
     }
     Ok(())
 }
@@ -490,11 +497,7 @@ fn write_files(hwnd: HWND, id: String, fetcher: Fetcher, inner: &Arc<Inner>) -> 
     unsafe { CloseClipboard() };
     if result.is_ok() {
         *inner.files.lock().unwrap() = Some((id, fetcher));
-        *inner.latest.lock().unwrap() = Some(ReadContent {
-            content: ClipboardContent::default(),
-            remote_origin: true,
-            sensitive: false,
-        });
+        *inner.latest.lock().unwrap() = None;
     }
     result
 }
@@ -554,7 +557,7 @@ fn clipboard_bytes(format: u32) -> Option<Vec<u8>> {
         return None;
     }
     let size = unsafe { GlobalSize(handle) };
-    if size == 0 {
+    if size == 0 || size > MAX_CLIPBOARD_READ_BYTES {
         unsafe { GlobalUnlock(handle) };
         return None;
     }

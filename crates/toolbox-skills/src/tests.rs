@@ -2077,3 +2077,315 @@ fn a_failed_skill_does_not_prevent_other_safe_updates_or_mark_batch_successful()
             .is_none()
     );
 }
+
+#[test]
+fn copy_tree_single_pass_matches_fingerprint_and_normalizes_permissions() {
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join("src");
+    let dst = temp.path().join("dst");
+    fs::create_dir_all(src.join("nested")).unwrap();
+    fs::create_dir_all(src.join(".git")).unwrap();
+    fs::write(src.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(src.join("SKILL.md"), "---\nname: test\n---\nbody\n").unwrap();
+    fs::write(src.join("nested/readonly.txt"), "immutable").unwrap();
+    let mut ro = fs::metadata(src.join("nested/readonly.txt"))
+        .unwrap()
+        .permissions();
+    ro.set_readonly(true);
+    fs::set_permissions(src.join("nested/readonly.txt"), ro).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(src.join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+        // Set world-writable + sticky/exec to verify normalization strips unsafe bits.
+        fs::set_permissions(src.join("run.sh"), fs::Permissions::from_mode(0o777)).unwrap();
+    }
+    fs::create_dir(&dst).unwrap();
+    let copy_digest = files::copy_tree(&src, &dst).unwrap();
+    assert_eq!(copy_digest, files::fingerprint(&dst).unwrap());
+    assert!(!dst.join(".git").exists());
+    assert!(
+        !fs::metadata(dst.join("nested/readonly.txt"))
+            .unwrap()
+            .permissions()
+            .readonly(),
+        "copied files must be writable so cleanup works on Windows"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(dst.join("run.sh"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755
+        );
+        assert_eq!(
+            fs::metadata(dst.join("nested/readonly.txt"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o644
+        );
+    }
+    // Verify remove_dir_all_writable removes read-only source trees cleanly.
+    files::remove_dir_all_writable(&src).unwrap();
+    assert!(!src.exists());
+}
+
+#[test]
+fn readonly_local_skill_imports_and_uninstalls_without_cleanup_warnings() {
+    let mut fixture = Fixture::new();
+    fixture.set_mode(SkillDeployMode::Copy);
+    let source = fixture.home.join("readonly-import");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("SKILL.md"), "---\nname: RO\n---\nbody\n").unwrap();
+    fs::write(source.join("locked.txt"), "data").unwrap();
+    let mut perms = fs::metadata(source.join("locked.txt"))
+        .unwrap()
+        .permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(source.join("locked.txt"), perms).unwrap();
+    fixture
+        .service()
+        .execute(
+            SkillsCommand::ImportLocal {
+                path: source.to_string_lossy().into_owned(),
+                apps: vec![SkillApp::Claude],
+                link: false,
+            },
+            1,
+        )
+        .unwrap();
+    fixture
+        .service()
+        .execute(
+            SkillsCommand::Uninstall {
+                skill_id: "readonly-import".into(),
+            },
+            2,
+        )
+        .unwrap();
+    assert!(fixture.service().snapshot().warnings.is_empty());
+    assert!(!fixture.master("readonly-import").exists());
+    // Restore writable on source before tempdir drop on Windows.
+    files::remove_dir_all_writable(&source).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn uninstall_link_with_missing_source_preserves_first_app_when_second_is_replaced() {
+    let mut fixture = Fixture::new();
+    let source = fixture.home.join("linked-src");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("SKILL.md"), "---\nname: Linked\n---\nbody\n").unwrap();
+    fixture
+        .service()
+        .execute(
+            SkillsCommand::ImportLocal {
+                path: source.to_string_lossy().into_owned(),
+                apps: vec![SkillApp::Claude, SkillApp::Codex],
+                link: true,
+            },
+            1,
+        )
+        .unwrap();
+    let claude_link = fixture.app(SkillApp::Claude, "linked-src");
+    let codex_link = fixture.app(SkillApp::Codex, "linked-src");
+    assert!(fs::symlink_metadata(&claude_link).is_ok());
+    assert!(fs::symlink_metadata(&codex_link).is_ok());
+
+    // Delete the source folder and replace Codex's link with an unmanaged dir.
+    fs::remove_dir_all(&source).unwrap();
+    files::remove_link(&codex_link).unwrap();
+    fs::create_dir(&codex_link).unwrap();
+    fs::write(codex_link.join("SKILL.md"), "user replacement").unwrap();
+
+    // Uninstall must fail AND must NOT have deleted Claude's link.
+    assert!(
+        fixture
+            .service()
+            .execute(
+                SkillsCommand::Uninstall {
+                    skill_id: "linked-src".into(),
+                },
+                2,
+            )
+            .is_err()
+    );
+    assert!(
+        fs::symlink_metadata(&claude_link).is_ok(),
+        "first app link must stay intact when a later app fails validation"
+    );
+    assert_eq!(fixture.service().snapshot().installed.len(), 1);
+}
+
+#[test]
+fn windows_reparse_classification_and_verbatim_stripping_helpers() {
+    use std::io::ErrorKind;
+    assert!(files::is_non_link_reparse_kind(
+        ErrorKind::InvalidInput,
+        None
+    ));
+    assert!(files::is_non_link_reparse_kind(
+        ErrorKind::Unsupported,
+        None
+    ));
+    assert!(files::is_non_link_reparse_kind(
+        ErrorKind::Other,
+        Some(4390)
+    ));
+    assert!(files::is_non_link_reparse_kind(
+        ErrorKind::Other,
+        Some(4392)
+    ));
+    assert!(!files::is_non_link_reparse_kind(
+        ErrorKind::PermissionDenied,
+        Some(5)
+    ));
+    assert!(!files::is_non_link_reparse_kind(
+        ErrorKind::NotFound,
+        Some(2)
+    ));
+
+    assert_eq!(
+        files::strip_windows_verbatim(r"\\?\C:\Users\Alice\skills\managed\review"),
+        r"C:\Users\Alice\skills\managed\review"
+    );
+    assert_eq!(
+        files::strip_windows_verbatim(r"\\?\UNC\server\share\skills"),
+        r"\\server\share\skills"
+    );
+    let long = format!(r"\\?\C:\{}", "a".repeat(260));
+    assert_eq!(files::strip_windows_verbatim(&long), long);
+}
+
+#[test]
+fn case_colliding_archive_entries_do_not_break_unrelated_skills_and_block_colliding_skill() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive_path = temp.path().join("source.tar");
+    {
+        let file = fs::File::create(&archive_path).unwrap();
+        let mut builder = tar::Builder::new(file);
+        for (path, body) in [
+            ("docs/Readme.md", b"upper".as_slice()),
+            ("docs/readme.md", b"lower".as_slice()),
+            ("skills/good/SKILL.md", b"---\nname: Good\n---\nok\n"),
+            ("skills/bad/SKILL.md", b"---\nname: Bad\n---\nbody\n"),
+            ("skills/bad/File.txt", b"a"),
+            ("skills/bad/file.txt", b"b"),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder.append_data(&mut header, path, body).unwrap();
+        }
+        builder.finish().unwrap();
+    }
+    let stage = tempfile::tempdir().unwrap();
+    let cancel = AtomicBool::new(false);
+    let checkout = git::read_archive(stage, archive_path, "0".repeat(40), &cancel).unwrap();
+    assert!(checkout.tree.join("skills/good/SKILL.md").is_file());
+    assert!(!is_blocked_path(&checkout.blocked, "skills/good"));
+    assert!(is_blocked_path(&checkout.blocked, "skills/bad"));
+    assert!(is_blocked_path(&checkout.blocked, "skills/BAD"));
+}
+
+#[test]
+fn deep_unrelated_directory_is_pruned_during_discovery() {
+    let mut fixture = Fixture::new();
+    fixture.commit("good", "valid");
+    let mut deep = fixture.origin.join("deep");
+    for level in 0..24 {
+        deep = deep.join(format!("d{level}"));
+    }
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("leaf.txt"), "nested").unwrap();
+    git_command(&fixture.origin, &["add", "."]);
+    git_command(
+        &fixture.origin,
+        &[
+            "-c",
+            "user.name=Skills Test",
+            "-c",
+            "user.email=skills-test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "add deep unrelated tree",
+        ],
+    );
+    fixture
+        .service()
+        .execute(SkillsCommand::Discover, 1)
+        .unwrap();
+    let available = fixture.service().snapshot().available;
+    assert_eq!(available.len(), 1);
+    assert_eq!(available[0].directory, "good");
+}
+
+#[test]
+fn resume_thread_classification_tolerates_injected_running_threads() {
+    assert!(git::classify_resume_counts(&[1]).is_ok());
+    assert!(git::classify_resume_counts(&[0, 1]).is_ok());
+    assert!(git::classify_resume_counts(&[2]).is_ok());
+    assert!(git::classify_resume_counts(&[]).is_err());
+    assert!(git::classify_resume_counts(&[0, 0]).is_err());
+    assert!(git::classify_resume_counts(&[0, u32::MAX]).is_err());
+}
+
+#[test]
+fn unchanged_revision_update_fast_paths_and_releases_batch_cache() {
+    let mut fixture = Fixture::new();
+    fixture.commit("review", "v1");
+    fixture.install("review", vec![SkillApp::Claude], 1);
+    let gen_before = fixture.service().state.generation;
+    fixture
+        .service()
+        .execute(SkillsCommand::Update { skill_id: None }, 10)
+        .unwrap();
+    // No new commit: skill did not increment generation, and batch cache was freed.
+    assert_eq!(fixture.service().state.generation, gen_before);
+    assert!(fixture.service().caches.is_empty());
+}
+
+#[test]
+fn transaction_canonical_dir_comparison_handles_case_differences() {
+    let canonical = Path::new(r"\\?\C:\Users\Alice\.Config\opencode\skills");
+    let expected = Path::new(r"\\?\C:\Users\Alice\.config/opencode/skills");
+    assert!(transaction::same_canonical_dir(canonical, expected, true));
+    assert!(!transaction::same_canonical_dir(canonical, expected, false));
+    let redirected = Path::new(r"\\?\C:\Users\Alice\Other\skills");
+    assert!(!transaction::same_canonical_dir(redirected, expected, true));
+}
+
+#[test]
+fn windows_dir_attr_self_nesting_and_blocked_ancestor_helpers() {
+    // FILE_ATTRIBUTE_DIRECTORY (0x10) | FILE_ATTRIBUTE_REPARSE_POINT (0x400)
+    assert!(files::windows_is_dir_attr(0x0410));
+    assert!(files::windows_is_dir_attr(0x0010));
+    // File symlink: REPARSE_POINT without DIRECTORY.
+    assert!(!files::windows_is_dir_attr(0x0400));
+
+    // Stripped persisted linked source vs canonicalized verbatim Windows destination.
+    assert!(path_contains_or_equals(
+        Path::new(r"C:\Users\Alice"),
+        Path::new(r"\\?\C:\Users\alice\.claude\skills\alice"),
+        true
+    ));
+    assert!(!path_contains_or_equals(
+        Path::new(r"C:\Users\Alice"),
+        Path::new(r"\\?\C:\Users\Alice2\.claude\skills\alice"),
+        true
+    ));
+
+    // Blocked ancestor directory blocks nested skills beneath it.
+    let blocked = vec!["Skills/Colliding".to_owned()];
+    assert!(is_blocked_path(&blocked, "skills/colliding/nested-skill"));
+    assert!(!is_blocked_path(&blocked, "skills/colliding-other/nested"));
+}

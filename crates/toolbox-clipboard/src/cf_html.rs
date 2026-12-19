@@ -8,8 +8,15 @@ const SUFFIX: &str = "<!--EndFragment--></body></html>";
 
 /// Extract the fragment from a CF_HTML payload. If the payload has no valid
 /// header, the whole value is treated as an HTML fragment.
+///
+/// Win32 `GlobalSize` returns the heap-aligned block size, which may include
+/// multiple NULs or uninitialized padding bytes after the NUL terminator, so
+/// stop at the first NUL byte before UTF-8 decoding.
 pub fn parse(payload: &[u8]) -> Option<String> {
-    let payload = payload.strip_suffix(&[0]).unwrap_or(payload);
+    let payload = match payload.iter().position(|&byte| byte == 0) {
+        Some(end) => &payload[..end],
+        None => payload,
+    };
     let text = std::str::from_utf8(payload).ok()?;
     let start = header_value(text, "StartFragment");
     let end = header_value(text, "EndFragment");
@@ -51,7 +58,7 @@ fn format_header(
     end_fragment: usize,
 ) -> String {
     format!(
-        "Version:0.9\nStartHTML:{start_html:010}\nEndHTML:{end_html:010}\nStartFragment:{start_fragment:010}\nEndFragment:{end_fragment:010}\nStartSelection:{start_fragment:010}\nEndSelection:{end_fragment:010}\nSourceURL:about:blank\n"
+        "Version:0.9\r\nStartHTML:{start_html:010}\r\nEndHTML:{end_html:010}\r\nStartFragment:{start_fragment:010}\r\nEndFragment:{end_fragment:010}\r\nStartSelection:{start_fragment:010}\r\nEndSelection:{end_fragment:010}\r\nSourceURL:about:blank\r\n"
     )
 }
 
@@ -88,5 +95,19 @@ mod tests {
         let payload = b"Version:0.9\nStartFragment:999\nEndFragment:1\n<html></html>";
         // Out-of-range offsets fall back to the whole payload, never panic.
         assert!(parse(payload).is_some());
+    }
+
+    #[test]
+    fn trailing_nul_padding_and_garbage_from_global_size_are_ignored() {
+        let mut payload = build("<p>ok</p>");
+        // Simulate Win32 GlobalSize heap padding containing extra NULs and
+        // non-UTF-8 garbage after the NUL terminator.
+        payload.extend_from_slice(&[0, 0, 0xFF, 0xFE, 0x80]);
+        assert_eq!(parse(&payload).as_deref(), Some("<p>ok</p>"));
+        assert!(
+            std::str::from_utf8(&build("x"))
+                .unwrap()
+                .starts_with("Version:0.9\r\n")
+        );
     }
 }
