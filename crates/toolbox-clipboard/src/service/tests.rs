@@ -670,3 +670,124 @@ fn fetching_files_while_peer_is_suspended_fails_promptly() {
     );
     assert!(pair.connect.status().transfer.is_none());
 }
+
+#[test]
+fn duplicate_changed_events_with_take_backend_do_not_drop_copies_or_offered_files() {
+    /// Mirrors the Windows/Linux `latest.take()` semantics: returns `Err` when
+    /// a duplicate `Changed` event arrives after `latest` was already consumed.
+    #[derive(Clone, Default)]
+    struct TakeBackend {
+        inner: Arc<Mutex<TakeState>>,
+    }
+    #[derive(Default)]
+    struct TakeState {
+        latest: Option<crate::backend::ReadContent>,
+        events: Option<Sender<BackendEvent>>,
+        offered: Option<(String, Fetcher)>,
+    }
+    impl Backend for TakeBackend {
+        fn watch(&mut self, events: Sender<BackendEvent>) -> Result<(), String> {
+            self.inner.lock().unwrap().events = Some(events);
+            Ok(())
+        }
+        fn read(&mut self) -> Result<crate::backend::ReadContent, String> {
+            self.inner
+                .lock()
+                .unwrap()
+                .latest
+                .take()
+                .ok_or_else(|| "no unread clipboard change".into())
+        }
+        fn write(&mut self, _content: &ClipboardContent) -> Result<(), String> {
+            Ok(())
+        }
+        fn offer_files(&mut self, id: &str, fetcher: Fetcher) -> Result<(), String> {
+            self.inner.lock().unwrap().offered = Some((id.to_owned(), fetcher));
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let key_path = dir.path().join("clipboard.key");
+    crypto::write_key(&key_path, &crypto::generate_key()).unwrap();
+    let address = format!("127.0.0.1:{}", free_port());
+
+    let listen_backend = TakeBackend::default();
+    let connect_clip = FakeBackend::new();
+    let listen = start_with_notifier(
+        Settings::with_defaults(
+            Role::Listen,
+            address.clone(),
+            "",
+            key_path.clone(),
+            dir.path().join("listen-cache"),
+            "listen",
+        ),
+        Box::new(listen_backend.clone()),
+        Arc::new(NoopNotifier),
+    )
+    .unwrap();
+    let connect = start_with_notifier(
+        Settings::with_defaults(
+            Role::Connect,
+            "",
+            address,
+            key_path,
+            dir.path().join("connect-cache"),
+            "connect",
+        ),
+        Box::new(connect_clip.clone()),
+        Arc::new(NoopNotifier),
+    )
+    .unwrap();
+    assert!(wait_until(Duration::from_secs(10), || listen
+        .status()
+        .connected
+        && connect.status().connected));
+
+    // Queue a local copy followed by duplicate `Changed` events (like Windows
+    // firing multiple WM_CLIPBOARDUPDATE messages). The second `Changed` hits
+    // an already-taken `latest` (`Err`), and must NOT clear `guard.pending`.
+    {
+        let mut state = listen_backend.inner.lock().unwrap();
+        state.latest = Some(crate::backend::ReadContent {
+            content: text("coalesced-copy"),
+            remote_origin: false,
+            sensitive: false,
+        });
+        let events = state.events.as_ref().unwrap();
+        let _ = events.send(BackendEvent::Changed);
+        let _ = events.send(BackendEvent::Changed);
+    }
+    assert!(wait_until(Duration::from_secs(5), || connect_clip
+        .writes()
+        .contains(&text("coalesced-copy"))));
+
+    // Announce files from `connect` to `listen`, then deliver a stale `Changed`
+    // event with empty `latest` on `listen`. `remote_files` must survive and paste.
+    let source = tempfile::tempdir().unwrap();
+    connect_clip.set_local(ClipboardContent {
+        files: sample_files(source.path()),
+        ..Default::default()
+    });
+    assert!(wait_until(Duration::from_secs(5), || listen_backend
+        .inner
+        .lock()
+        .unwrap()
+        .offered
+        .is_some()));
+    {
+        let state = listen_backend.inner.lock().unwrap();
+        let _ = state.events.as_ref().unwrap().send(BackendEvent::Changed);
+    }
+    thread::sleep(Duration::from_millis(100));
+    let (id, fetcher) = listen_backend
+        .inner
+        .lock()
+        .unwrap()
+        .offered
+        .clone()
+        .unwrap();
+    let paths = fetcher.fetch(&id, Duration::from_secs(5)).unwrap();
+    assert_eq!(paths.len(), 2);
+}

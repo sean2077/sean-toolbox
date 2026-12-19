@@ -223,6 +223,15 @@ pub fn start_with_notifier(
 ) -> Result<Handle, String> {
     let key =
         crypto::read_key(&settings.key_path).map_err(|error| format!("clipboard key: {error}"))?;
+    // Bind the listening socket BEFORE spawning background watchers so a bind
+    // error returns cleanly without leaking `backend` or `remote_session` threads.
+    let listener = match settings.role {
+        Role::Listen => Some(
+            TcpListener::bind(&settings.listen)
+                .map_err(|error| format!("cannot listen on {}: {error}", settings.listen))?,
+        ),
+        Role::Connect => None,
+    };
     // Start paused when a session is already active: otherwise the backend's
     // initial selection event could be sent before the watcher reports it.
     let initial_remote = crate::remote_session::detect_now(&settings.suspend);
@@ -270,10 +279,8 @@ pub fn start_with_notifier(
         }
     }
 
-    match settings.role {
-        Role::Listen => {
-            let listener = TcpListener::bind(&settings.listen)
-                .map_err(|error| format!("cannot listen on {}: {error}", settings.listen))?;
+    match listener {
+        Some(listener) => {
             let (events, stop, stop_signal, status) = (
                 events.clone(),
                 stop.clone(),
@@ -284,7 +291,7 @@ pub fn start_with_notifier(
                 accept_loop(listener, key, events, stop, stop_signal, status);
             }));
         }
-        Role::Connect => {
+        None => {
             let (events, stop, stop_signal, status) = (
                 events.clone(),
                 stop.clone(),
@@ -1924,11 +1931,15 @@ impl FileSender {
                 sent += count as u64;
                 let done = offset + sent;
                 set_status(&self.status, |status| {
-                    status.transfer = Some(Transfer {
-                        receiving: false,
-                        done,
-                        total,
-                    });
+                    // Guard under `self.status` against `cancel_send_job()`
+                    // setting `cancel = true` and clearing/replacing `transfer`.
+                    if !cancelled() && !status.transfer.is_some_and(|transfer| transfer.receiving) {
+                        status.transfer = Some(Transfer {
+                            receiving: false,
+                            done,
+                            total,
+                        });
+                    }
                 });
             }
             offset += entry.size;

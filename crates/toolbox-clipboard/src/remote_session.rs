@@ -227,16 +227,36 @@ fn resolve_long_name(proc_dir: &std::path::Path) -> Option<String> {
         .and_then(|bytes| extract_cmdline_basename(&bytes))
 }
 
+/// Decide whether `/proc/<pid>/comm` should be resolved to its full executable
+/// basename. Skip resolution when `comm` is shorter than Linux's 15-byte
+/// `TASK_COMM_LEN - 1` limit, when no configured name exceeds 15 bytes, or when
+/// `comm` already matches a configured name (such as built-in `uuremote-server`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn should_resolve_long_name(comm: &str, settings: &SuspendSettings) -> bool {
+    if comm.len() < 15 {
+        return false;
+    }
+    let has_long_configured = settings
+        .processes
+        .iter()
+        .chain(&settings.uu_child)
+        .any(|wanted| wanted.len() > 15);
+    if !has_long_configured {
+        return false;
+    }
+    let already_matched = settings
+        .processes
+        .iter()
+        .chain(&settings.uu_child)
+        .any(|wanted| comm.eq_ignore_ascii_case(wanted));
+    !already_matched
+}
+
 #[cfg(target_os = "linux")]
 fn linux_processes(settings: &SuspendSettings) -> Vec<ProcessInfo> {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
-    let need_long_names = settings
-        .processes
-        .iter()
-        .chain(&settings.uu_child)
-        .any(|wanted| wanted.len() > 15);
     let mut result = Vec::new();
     for entry in entries.flatten() {
         let Some(pid) = entry
@@ -256,10 +276,14 @@ fn linux_processes(settings: &SuspendSettings) -> Vec<ProcessInfo> {
         }
         // Linux `/proc/<pid>/comm` truncates names at 15 bytes (TASK_COMM_LEN-1).
         // Resolve the full executable basename only when a configured name is
-        // longer than 15 bytes and `comm` hit the truncation boundary.
-        if need_long_names
-            && name.len() >= 15
+        // longer than 15 bytes and `comm` does not already match a configured name.
+        if should_resolve_long_name(&name, settings)
             && let Some(full) = resolve_long_name(&proc_dir)
+            && settings
+                .processes
+                .iter()
+                .chain(&settings.uu_child)
+                .any(|wanted| wanted.len() > 15 && full.eq_ignore_ascii_case(wanted))
         {
             name = full;
         }
@@ -424,5 +448,18 @@ mod tests {
             Some("uuremote-service")
         );
         assert_eq!(extract_cmdline_basename(b"\0"), None);
+    }
+
+    #[test]
+    fn exact_15_byte_configured_comm_is_not_overwritten_by_long_name_lookup() {
+        let mut settings = enabled();
+        settings.processes.push("teamviewer-daemon".into());
+        // `uuremote-server` is exactly 15 bytes and already matches settings:
+        // must NOT trigger `/proc/<pid>/exe` overwrite.
+        assert!(!should_resolve_long_name("uuremote-server", &settings));
+        // A truncated 15-byte prefix of `teamviewer-daemon` DOES resolve.
+        assert!(should_resolve_long_name("teamviewer-daem", &settings));
+        // Short names never resolve.
+        assert!(!should_resolve_long_name("todesk", &settings));
     }
 }

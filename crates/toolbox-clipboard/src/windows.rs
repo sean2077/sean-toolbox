@@ -149,7 +149,12 @@ impl Backend for WindowsBackend {
     }
 
     fn read(&mut self) -> Result<ReadContent, String> {
-        Ok(self.inner.latest.lock().unwrap().take().unwrap_or_default())
+        self.inner
+            .latest
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or_else(|| "no unread clipboard change".into())
     }
 
     fn write(&mut self, content: &ClipboardContent) -> Result<(), String> {
@@ -302,6 +307,13 @@ fn notify(inner: &Arc<Inner>) {
     }
 }
 
+fn publish_latest(inner: &Arc<Inner>, read: ReadContent) {
+    let should_notify = inner.latest.lock().unwrap().replace(read).is_none();
+    if should_notify {
+        notify(inner);
+    }
+}
+
 fn open_clipboard(hwnd: HWND) -> bool {
     for _ in 0..10 {
         if unsafe { OpenClipboard(hwnd) } != 0 {
@@ -323,8 +335,7 @@ fn read_clipboard(hwnd: HWND, inner: &Arc<Inner>) {
         if !read.remote_origin {
             *inner.files.lock().unwrap() = None;
         }
-        *inner.latest.lock().unwrap() = Some(read);
-        notify(inner);
+        publish_latest(inner, read);
     }
 }
 
@@ -412,7 +423,6 @@ fn write_clipboard(
             remote_origin: true,
             sensitive: false,
         });
-        notify(inner);
     }
     result
 }

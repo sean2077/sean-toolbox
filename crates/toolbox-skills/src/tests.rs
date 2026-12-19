@@ -2363,3 +2363,29 @@ fn transaction_canonical_dir_comparison_handles_case_differences() {
     let redirected = Path::new(r"\\?\C:\Users\Alice\Other\skills");
     assert!(!transaction::same_canonical_dir(redirected, expected, true));
 }
+
+#[test]
+fn windows_dir_attr_self_nesting_and_blocked_ancestor_helpers() {
+    // FILE_ATTRIBUTE_DIRECTORY (0x10) | FILE_ATTRIBUTE_REPARSE_POINT (0x400)
+    assert!(files::windows_is_dir_attr(0x0410));
+    assert!(files::windows_is_dir_attr(0x0010));
+    // File symlink: REPARSE_POINT without DIRECTORY.
+    assert!(!files::windows_is_dir_attr(0x0400));
+
+    // Stripped persisted linked source vs canonicalized verbatim Windows destination.
+    assert!(path_contains_or_equals(
+        Path::new(r"C:\Users\Alice"),
+        Path::new(r"\\?\C:\Users\alice\.claude\skills\alice"),
+        true
+    ));
+    assert!(!path_contains_or_equals(
+        Path::new(r"C:\Users\Alice"),
+        Path::new(r"\\?\C:\Users\Alice2\.claude\skills\alice"),
+        true
+    ));
+
+    // Blocked ancestor directory blocks nested skills beneath it.
+    let blocked = vec!["Skills/Colliding".to_owned()];
+    assert!(is_blocked_path(&blocked, "skills/colliding/nested-skill"));
+    assert!(!is_blocked_path(&blocked, "skills/colliding-other/nested"));
+}

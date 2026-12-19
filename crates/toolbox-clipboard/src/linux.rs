@@ -161,7 +161,12 @@ impl Backend for LinuxBackend {
     }
 
     fn read(&mut self) -> Result<ReadContent, String> {
-        Ok(self.inner.latest.lock().unwrap().take().unwrap_or_default())
+        self.inner
+            .latest
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or_else(|| "no unread clipboard change".into())
     }
 
     fn write(&mut self, content: &ClipboardContent) -> Result<(), String> {
@@ -259,20 +264,21 @@ impl State {
         // fresh 2 s budget, so the event thread is bounded by READ_DEADLINE.
         self.read_at = None;
         let Some(offer) = self.current_offer.clone() else {
-            *inner.latest.lock().unwrap() = Some(ReadContent::default());
-            notify(inner);
+            publish_latest(inner, ReadContent::default());
             return;
         };
         let offer_id = offer.id().protocol_id();
         let mimes = self.offers.get(&offer_id).cloned().unwrap_or_default();
         let has = |mime: &str| mimes.iter().any(|value| value == mime);
         if has(ORIGIN_MIME) {
-            *inner.latest.lock().unwrap() = Some(ReadContent {
-                content: ClipboardContent::default(),
-                remote_origin: true,
-                sensitive: false,
-            });
-            notify(inner);
+            publish_latest(
+                inner,
+                ReadContent {
+                    content: ClipboardContent::default(),
+                    remote_origin: true,
+                    sensitive: false,
+                },
+            );
             return;
         }
         if has(PASSWORD_HINT_MIME) {
@@ -284,12 +290,14 @@ impl State {
                 Err(_) => true,
             };
             if sensitive {
-                *inner.latest.lock().unwrap() = Some(ReadContent {
-                    content: ClipboardContent::default(),
-                    remote_origin: false,
-                    sensitive: true,
-                });
-                notify(inner);
+                publish_latest(
+                    inner,
+                    ReadContent {
+                        content: ClipboardContent::default(),
+                        remote_origin: false,
+                        sensitive: true,
+                    },
+                );
                 return;
             }
         }
@@ -332,12 +340,14 @@ impl State {
                 content.files = parse_gnome_files(&bytes);
             }
         }
-        *inner.latest.lock().unwrap() = Some(ReadContent {
-            content,
-            remote_origin: false,
-            sensitive: false,
-        });
-        notify(inner);
+        publish_latest(
+            inner,
+            ReadContent {
+                content,
+                remote_origin: false,
+                sensitive: false,
+            },
+        );
     }
 
     fn clear_offers(&mut self) {
@@ -355,6 +365,13 @@ impl State {
 fn notify(inner: &Arc<Inner>) {
     if let Some(events) = inner.events.lock().unwrap().as_ref() {
         let _ = events.send(BackendEvent::Changed);
+    }
+}
+
+fn publish_latest(inner: &Arc<Inner>, read: ReadContent) {
+    let should_notify = inner.latest.lock().unwrap().replace(read).is_none();
+    if should_notify {
+        notify(inner);
     }
 }
 

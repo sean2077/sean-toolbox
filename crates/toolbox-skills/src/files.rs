@@ -225,14 +225,25 @@ pub fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
     })
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn windows_is_dir_attr(file_attributes: u32) -> bool {
+    // Win32 FILE_ATTRIBUTE_DIRECTORY (0x10) is set on directory symlinks and
+    // NTFS junctions, whereas Rust's `FileType::is_dir()` is false on symlinks.
+    file_attributes & 0x10 != 0
+}
+
 pub fn remove_link(path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     let result = fs::remove_file(path);
     #[cfg(windows)]
-    let result = if fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
-        fs::remove_dir(path)
-    } else {
-        fs::remove_file(path)
+    let result = {
+        use std::os::windows::fs::MetadataExt;
+        if fs::symlink_metadata(path).is_ok_and(|meta| windows_is_dir_attr(meta.file_attributes()))
+        {
+            fs::remove_dir(path)
+        } else {
+            fs::remove_file(path)
+        }
     };
     result.map_err(|e| format!("Cannot remove link {}: {e}", path.display()))
 }
@@ -259,6 +270,17 @@ fn make_tree_writable(root: &Path) {
         };
         if meta.file_type().is_symlink() {
             continue;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            // Never descend through NTFS directory junctions or unreadable
+            // reparse points outside the managed directory tree.
+            if meta.file_attributes() & 0x400 != 0
+                && !matches!(probe_windows_link_target(&path, &meta), Ok(None))
+            {
+                continue;
+            }
         }
         let mut perms = meta.permissions();
         if perms.readonly() {

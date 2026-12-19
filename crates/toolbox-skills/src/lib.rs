@@ -917,7 +917,11 @@ impl SkillsService {
         let result = (|| {
             for app in &skill.apps {
                 let destination = self.target(*app, &skill.directory, true)?;
-                if destination.starts_with(source) {
+                if path_contains_or_equals(
+                    source,
+                    &destination,
+                    cfg!(any(windows, target_os = "macos")),
+                ) {
                     return Err("The app link cannot be created inside its own source".into());
                 }
                 match fs::symlink_metadata(&destination) {
@@ -1375,7 +1379,13 @@ impl SkillsService {
             return Ok("Skill is already disabled for this app".into());
         }
         let destination = self.target(app, &entry.skill.directory, enabled)?;
-        if enabled && destination.starts_with(&source) {
+        if enabled
+            && path_contains_or_equals(
+                &source,
+                &destination,
+                cfg!(any(windows, target_os = "macos")),
+            )
+        {
             return Err("The app link cannot be created inside its own source".into());
         }
         let mut created = false;
@@ -1832,9 +1842,35 @@ impl SkillsService {
     }
 }
 
-/// Case-insensitive blocked-path matcher so Windows/macOS repositories with
-/// differing casing (e.g. `skills/Foo/link` vs `skills/foo`) never slip past
-/// blocked-entry checks.
+/// True when `candidate` equals or lies beneath `parent`, normalizing Win32
+/// verbatim prefixes, path separators, and optional case-insensitivity so a
+/// stripped persisted link target still matches a canonicalized app destination.
+pub(crate) fn path_contains_or_equals(
+    parent: &Path,
+    candidate: &Path,
+    case_insensitive: bool,
+) -> bool {
+    let norm = |path: &Path| -> String {
+        let mut s = files::strip_windows_verbatim(&path.to_string_lossy())
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_owned();
+        if case_insensitive {
+            s = s.to_lowercase();
+        }
+        s
+    };
+    let parent = norm(parent);
+    let candidate = norm(candidate);
+    if parent.is_empty() {
+        return false;
+    }
+    candidate == parent || candidate.starts_with(&format!("{parent}/"))
+}
+
+/// Case-insensitive blocked-path matcher covering exact matches, blocked
+/// children inside `skill_path`, and blocked ancestor directories above
+/// `skill_path` (e.g. a colliding/symlinked parent directory).
 pub(crate) fn is_blocked_path(blocked: &[String], skill_path: &str) -> bool {
     if blocked.is_empty() {
         return false;
@@ -1846,7 +1882,9 @@ pub(crate) fn is_blocked_path(blocked: &[String], skill_path: &str) -> bool {
     let prefix_lower = format!("{path_lower}/");
     blocked.iter().any(|entry| {
         let entry_lower = entry.to_lowercase();
-        entry_lower == path_lower || entry_lower.starts_with(&prefix_lower)
+        entry_lower == path_lower
+            || entry_lower.starts_with(&prefix_lower)
+            || path_lower.starts_with(&format!("{entry_lower}/"))
     })
 }
 

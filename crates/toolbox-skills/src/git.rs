@@ -584,10 +584,10 @@ fn resume(child: &Child) -> Result<(), String> {
                     });
                 } else {
                     let count = ResumeThread(thread);
+                    let resume_error = (count == u32::MAX).then(std::io::Error::last_os_error);
                     CloseHandle(thread);
                     counts.push(count);
-                    if count == u32::MAX {
-                        let error = std::io::Error::last_os_error();
+                    if let Some(error) = resume_error {
                         CloseHandle(snapshot);
                         return Err(format!("Cannot resume Git: {error}"));
                     }
