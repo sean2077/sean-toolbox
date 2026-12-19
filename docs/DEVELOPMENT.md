@@ -95,11 +95,10 @@ Skills 场景包括详情、问题恢复、本机导入、链接来源、带隐�
 
 ### Windows 软件渲染重绘回归
 
-管理窗口与项目面板共用 winit 软件渲染后端。Slint 1.18.1 未包含上游
-[#13568](https://github.com/slint-ui/slint/pull/13568) 的 Windows 失效区域修复，
-窗口尺寸、缩放或恢复后可能残留未绘制的底部或右侧区域。根 Cargo patch 仅替换
-`i-slint-backend-winit`，回移该修复；来源、校验值和移除条件见
-[`vendor/i-slint-backend-winit/PATCH.md`](../vendor/i-slint-backend-winit/PATCH.md)。
+管理窗口与项目面板共用 winit 软件渲染后端。Slint 1.19.1 起已原生包含上游
+[#13568](https://github.com/slint-ui/slint/pull/13568) 的 Windows 失效区域重绘修复
+（`i-slint-backend-winit` 直接从 crates.io 解析），用于防止窗口尺寸调整、缩放或从最小化
+恢复后残留未绘制的底部或右侧区域。仓库保留原生回归探针作为持续验证。
 
 在具备桌面的 Windows 会话运行：
 
@@ -125,12 +124,9 @@ python scripts/smoke_windows_repaint.py --binary target/debug/examples/repaint_p
 脚本仅操作同时匹配随机标题与自建进程 PID 的窗口，不启动宿主、不读取用户配置；失败或
 超时会回收测试进程。非 Windows 平台明确失败，不把未执行记为通过。
 
-CI 的 Windows 构建在普通测试后执行 `python scripts/check_windows_repaint.py`：在系统临时
-目录复制 vendored 后端，去掉上游重绘调用，并通过 `cargo build --config` 的临时 patch
-构建负向探针；确认单组测试准确失败在底部失效区域后，使用仓库源码重新构建并运行完整
-矩阵。反向验证和正向矩阵必须同时满足，最后检查源码与锁文件仍干净。该入口只用于干净
-的 CI checkout；普通本地检查使用前面的 smoke 命令。临时 overlay 位于系统临时目录，
-强制中断不会改写 tracked source。
+CI 的 Windows 构建在普通测试后编译 `repaint_probe` 并直接执行
+`python scripts/smoke_windows_repaint.py --binary target/debug/examples/repaint_probe.exe`，
+覆盖全部 6 组、18 个原生重绘阶段。
 
 缩放矩阵通过 `SLINT_SCALE_FACTOR` 提供，
 它覆盖物理失效区域与逻辑坐标的换算，不代替两台真实显示器之间的 DPI 切换验收。
@@ -138,11 +134,8 @@ CI 的 Windows 构建在普通测试后执行 `python scripts/check_windows_repa
 可能先被 `DefWindowProcW` 验证，因此不在本次覆盖范围。无桌面组件截图也不能替代这项
 原生后端检查。
 
-Slint 升级、回移或移除这个本地 patch 时，先按 `PATCH.md` 的
-[Slint upgrade workflow](../vendor/i-slint-backend-winit/PATCH.md#slint-upgrade-workflow)
-判断目标稳定版是否已包含 #13568：已包含则删除本地 patch，否则按目标版本重新回移。
-`slint`、`slint-build`、backend/renderer 选择 crate、CI 中的 `slint-tr-extractor`、
-许可证/归属和文档必须同步升级；不要只升级 `slint` 而保留旧 backend。升级不等于发布，
+升级 Slint 时，`slint`、`slint-build`、CI 及文档中的 `slint-tr-extractor` 固定版本、
+许可证/归属文件与文档必须同步更新，并保留原生 Windows 重绘回归验证。升级不等于发布，
 tag、版本号和 Release 仍按发布流程单独授权。
 
 ## 模块结构
@@ -189,7 +182,7 @@ Skills 的网络和文件操作在宿主的独立 worker 串行执行，桌面�
 首次维护翻译需安装与项目 Slint 版本一致的提取器及 GNU gettext 工具（`msgcat`、`msgmerge`、`msgfmt`）：
 
 ```sh
-cargo install slint-tr-extractor --version 1.18.1 --locked
+cargo install slint-tr-extractor --version 1.19.1 --locked
 python scripts/translations.py update
 # 在中文 PO 中补全新增/更改的条目
 python scripts/translations.py check
