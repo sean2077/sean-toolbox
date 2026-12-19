@@ -1,0 +1,34 @@
+[package]
+name = "toolbox-screenshot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tempfile.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+tiny-skia = "0.12.0"
+ab_glyph = "0.2.32"
+fontdb = "0.24.0"
+arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
+rqrr = "0.11.0"
+pure-onnx-ocr = "0.3.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "=5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+x11rb = { version = "0.13.2", default-features = false }
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+] }

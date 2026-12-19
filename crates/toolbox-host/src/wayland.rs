@@ -22,9 +22,16 @@ const LAUNCH_UNIT: &str = "sean-toolbox-launch@.service";
 const SHOW_UNIT: &str = "sean-toolbox-show@.service";
 const KWIN_COMPONENT: &str = "kwin";
 const LAUNCHER_ACTION: &str = "Sean Toolbox: launcher";
+const SCREENSHOT_ACTION: &str = "Sean Toolbox: screenshot";
 const PROFILE_ACTION_PREFIX: &str = "Sean Toolbox: profile:";
 const LAUNCHER_RULE_GROUP: &str = "sean-toolbox-launcher-panel";
 const LAUNCHER_RULE_TITLE: &str = "Sean Toolbox · ";
+const SCREENSHOT_RULE_GROUP: &str = "sean-toolbox-screenshot-overlay";
+const SCREENSHOT_RULE_TITLE: &str = "Sean Toolbox · Screenshot";
+const PIN_RULE_GROUP: &str = "sean-toolbox-pin";
+const PIN_RULE_TITLE: &str = "Sean Toolbox · Pin";
+pub const DBUS_SCREENSHOT_BUS: &str = "io.github.sean2077.SeanToolbox";
+pub const DBUS_SCREENSHOT_PATH: &str = "/Screenshot";
 const DBUS_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A shortcut the KWin script owns and the binding it expects in
@@ -147,72 +154,18 @@ impl KWinHotkeys {
 
     /// Plasma's task manager does not withdraw a window whose skip-taskbar
     /// flag changes after it was added, so the script alone leaves the launcher
-    /// in the taskbar. Install a window rule that KWin applies while creating
-    /// the window, before the task manager sees it.
+    /// in the taskbar. Install window rules that KWin applies while creating
+    /// launcher, screenshot overlay, and pin windows.
     fn sync_launcher_rule(&self) -> Result<(), String> {
-        // Propagate kreadconfig6 failures instead of wiping existing rules.
-        let rules = query(
-            "kreadconfig6",
-            &[
-                "--file",
-                "kwinrulesrc",
-                "--group",
-                "General",
-                "--key",
-                "rules",
-            ],
-        )?;
-        let count_raw = query(
-            "kreadconfig6",
-            &[
-                "--file",
-                "kwinrulesrc",
-                "--group",
-                "General",
-                "--key",
-                "count",
-            ],
-        )?;
-        let existing_count = count_raw.trim().parse::<usize>().ok();
-        let (merged_rules, merged_count, list_changed) =
-            merge_kwin_rules(&rules, existing_count, LAUNCHER_RULE_GROUP);
-
-        let entries = launcher_rule_entries();
-        let mut entries_changed = false;
-        for (key, expected) in entries {
-            let current = query_raw(
+        let mut any_changed = false;
+        let rules_to_sync: [(&str, &[(&str, &str)]); 3] = [
+            (LAUNCHER_RULE_GROUP, &launcher_rule_entries()),
+            (SCREENSHOT_RULE_GROUP, &screenshot_rule_entries()),
+            (PIN_RULE_GROUP, &pin_rule_entries()),
+        ];
+        for (group, entries) in rules_to_sync {
+            let rules = query(
                 "kreadconfig6",
-                &[
-                    "--file",
-                    "kwinrulesrc",
-                    "--group",
-                    LAUNCHER_RULE_GROUP,
-                    "--key",
-                    key,
-                ],
-            )?;
-            if current != expected {
-                entries_changed = true;
-                query(
-                    "kwriteconfig6",
-                    &[
-                        "--file",
-                        "kwinrulesrc",
-                        "--group",
-                        LAUNCHER_RULE_GROUP,
-                        "--key",
-                        key,
-                        expected,
-                    ],
-                )?;
-            }
-        }
-        if !list_changed && !entries_changed {
-            return Ok(());
-        }
-        if list_changed {
-            query(
-                "kwriteconfig6",
                 &[
                     "--file",
                     "kwinrulesrc",
@@ -220,11 +173,10 @@ impl KWinHotkeys {
                     "General",
                     "--key",
                     "rules",
-                    &merged_rules,
                 ],
             )?;
-            query(
-                "kwriteconfig6",
+            let count_raw = query(
+                "kreadconfig6",
                 &[
                     "--file",
                     "kwinrulesrc",
@@ -232,9 +184,64 @@ impl KWinHotkeys {
                     "General",
                     "--key",
                     "count",
-                    &merged_count.to_string(),
                 ],
             )?;
+            let existing_count = count_raw.trim().parse::<usize>().ok();
+            let (merged_rules, merged_count, list_changed) =
+                merge_kwin_rules(&rules, existing_count, group);
+
+            let mut entries_changed = false;
+            for (key, expected) in entries {
+                let current = query_raw(
+                    "kreadconfig6",
+                    &["--file", "kwinrulesrc", "--group", group, "--key", key],
+                )?;
+                if current != *expected {
+                    entries_changed = true;
+                    query(
+                        "kwriteconfig6",
+                        &[
+                            "--file",
+                            "kwinrulesrc",
+                            "--group",
+                            group,
+                            "--key",
+                            key,
+                            expected,
+                        ],
+                    )?;
+                }
+            }
+            if list_changed {
+                query(
+                    "kwriteconfig6",
+                    &[
+                        "--file",
+                        "kwinrulesrc",
+                        "--group",
+                        "General",
+                        "--key",
+                        "rules",
+                        &merged_rules,
+                    ],
+                )?;
+                query(
+                    "kwriteconfig6",
+                    &[
+                        "--file",
+                        "kwinrulesrc",
+                        "--group",
+                        "General",
+                        "--key",
+                        "count",
+                        &merged_count.to_string(),
+                    ],
+                )?;
+            }
+            any_changed |= list_changed || entries_changed;
+        }
+        if !any_changed {
+            return Ok(());
         }
         let connection = session_bus()?;
         let kwin = Proxy::new(&connection, "org.kde.KWin", "/KWin", "org.kde.KWin")
@@ -257,7 +264,14 @@ impl KWinHotkeys {
     /// Replay a profile shortcut through KGlobalAccel. The script owns the
     /// action, so the host must not need window-enumeration privileges.
     pub fn invoke(&self, profile_id: &str) -> Result<(), String> {
-        let title = action_title(profile_id);
+        self.invoke_action(&action_title(profile_id))
+    }
+
+    pub fn invoke_screenshot(&self) -> Result<(), String> {
+        self.invoke_action(SCREENSHOT_ACTION)
+    }
+
+    fn invoke_action(&self, title: &str) -> Result<(), String> {
         let connection = session_bus()?;
         let component = Proxy::new(
             &connection,
@@ -273,7 +287,7 @@ impl KWinHotkeys {
             return Err(format!("Wayland shortcut {title} is not registered"));
         }
         component
-            .call_method("invokeShortcut", &(title.as_str(),))
+            .call_method("invokeShortcut", &(title,))
             .map_err(|error| format!("Cannot invoke Wayland shortcut {title}: {error}"))?;
         Ok(())
     }
@@ -488,9 +502,17 @@ pub fn render(config: &Config) -> String {
     } else {
         None
     };
+    let screenshot_key = if config.screenshot.enabled {
+        Some(qt_shortcut_string(&config.screenshot.hotkey))
+    } else {
+        None
+    };
     let launcher = serde_json::to_string(&launcher_key).unwrap_or_else(|_| "null".into());
+    let screenshot = serde_json::to_string(&screenshot_key).unwrap_or_else(|_| "null".into());
     let profiles = serde_json::to_string(&profiles).unwrap_or_else(|_| "[]".into());
-    format!("const PROFILES = {profiles};\nconst LAUNCHER = {launcher};\n{SCRIPT}")
+    format!(
+        "const PROFILES = {profiles};\nconst LAUNCHER = {launcher};\nconst SCREENSHOT = {screenshot};\n{SCRIPT}"
+    )
 }
 
 fn action_title(profile_id: &str) -> String {
@@ -515,6 +537,21 @@ pub fn desired_bindings(config: &Config) -> Vec<ShortcutBinding> {
         bindings.push(ShortcutBinding {
             action: LAUNCHER_ACTION.into(),
             friendly: "Sean Toolbox: recent projects".into(),
+            keys: Vec::new(),
+            optional: true,
+        });
+    }
+    if config.screenshot.enabled {
+        bindings.push(ShortcutBinding {
+            action: SCREENSHOT_ACTION.into(),
+            friendly: "Sean Toolbox: screenshot".into(),
+            keys: qt_keys(&config.screenshot.hotkey).unwrap_or_default(),
+            optional: false,
+        });
+    } else {
+        bindings.push(ShortcutBinding {
+            action: SCREENSHOT_ACTION.into(),
+            friendly: "Sean Toolbox: screenshot".into(),
             keys: Vec::new(),
             optional: true,
         });
@@ -722,6 +759,96 @@ fn launcher_rule_entries() -> [(&'static str, &'static str); 10] {
     ]
 }
 
+fn screenshot_rule_entries() -> [(&'static str, &'static str); 14] {
+    [
+        (
+            "Description",
+            "Sean Toolbox: keep screenshot overlay borderless and above all windows",
+        ),
+        ("above", "true"),
+        ("aboverule", "2"),
+        ("noborder", "true"),
+        ("noborderrule", "2"),
+        ("skiptaskbar", "true"),
+        ("skiptaskbarrule", "2"),
+        ("skipswitcher", "true"),
+        ("skipswitcherrule", "2"),
+        ("title", SCREENSHOT_RULE_TITLE),
+        ("titlematch", "2"),
+        ("wmclass", "sean-toolbox"),
+        ("wmclasscomplete", "false"),
+        ("wmclassmatch", "1"),
+    ]
+}
+
+fn pin_rule_entries() -> [(&'static str, &'static str); 14] {
+    [
+        (
+            "Description",
+            "Sean Toolbox: keep pinned screenshots borderless and always on top",
+        ),
+        ("above", "true"),
+        ("aboverule", "2"),
+        ("noborder", "true"),
+        ("noborderrule", "2"),
+        ("skiptaskbar", "true"),
+        ("skiptaskbarrule", "2"),
+        ("skipswitcher", "true"),
+        ("skipswitcherrule", "2"),
+        ("title", PIN_RULE_TITLE),
+        ("titlematch", "2"),
+        ("wmclass", "sean-toolbox"),
+        ("wmclasscomplete", "false"),
+        ("wmclassmatch", "1"),
+    ]
+}
+
+struct ScreenshotDbusHandler {
+    on_trigger: Box<dyn Fn() + Send + Sync>,
+}
+
+#[zbus::interface(name = "io.github.sean2077.SeanToolbox.Screenshot")]
+impl ScreenshotDbusHandler {
+    fn trigger(&self, payload: &str) {
+        let base = env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(env::temp_dir);
+        let path = base.join("sean-toolbox-kwin-windows.json");
+        if let Some(parent) = path.parent()
+            && fs::create_dir_all(parent).is_ok()
+            && let Ok(mut temp) = tempfile::NamedTempFile::new_in(parent)
+        {
+            use std::io::Write;
+            if temp.write_all(payload.as_bytes()).is_ok() {
+                let _ = temp.persist(&path);
+            }
+        }
+        (self.on_trigger)();
+    }
+}
+
+/// Expose the lightweight session D-Bus endpoint that KWin's screenshot script
+/// calls with fresh top-level window geometries before opening the overlay.
+pub fn start_screenshot_dbus_bridge(
+    on_trigger: impl Fn() + Send + Sync + 'static,
+) -> Option<zbus::blocking::Connection> {
+    if !is_wayland() {
+        return None;
+    }
+    let handler = ScreenshotDbusHandler {
+        on_trigger: Box::new(on_trigger),
+    };
+    zbus::blocking::connection::Builder::session()
+        .ok()?
+        .name(DBUS_SCREENSHOT_BUS)
+        .ok()?
+        .serve_at(DBUS_SCREENSHOT_PATH, handler)
+        .ok()?
+        .build()
+        .ok()
+}
+
 fn strip_line_endings(text: &str) -> &str {
     text.trim_end_matches(['\r', '\n'])
 }
@@ -927,7 +1054,7 @@ mod tests {
     fn desired_bindings_mirror_the_generated_script_and_projects_enabled() {
         let mut config = Config::default();
         let bindings = desired_bindings(&config);
-        assert_eq!(bindings.len(), 4);
+        assert_eq!(bindings.len(), 5);
         let launcher = bindings
             .iter()
             .find(|binding| binding.action == LAUNCHER_ACTION)
@@ -1040,7 +1167,10 @@ mod tests {
         ];
 
         let (updates, warnings) = plan_shortcut_updates(&bindings, &infos);
-        assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+        assert!(
+            warnings.iter().all(|w| w.contains(SCREENSHOT_ACTION)),
+            "unexpected warnings: {warnings:?}"
+        );
         assert_eq!(updates.len(), 3);
         // All clearing updates must precede non-empty assignments (e.g. F4 moving from vscode to terminal).
         assert_eq!(updates[0].action, action_title("vscode"));

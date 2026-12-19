@@ -8,6 +8,7 @@ use toolbox_core::{Config, HotkeySpec, Platform};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Binding {
     Launcher,
+    Screenshot,
     Profile(String),
 }
 
@@ -131,6 +132,14 @@ impl Hotkeys {
         Err("Wayland shortcuts are not active".into())
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn invoke_screenshot(&self) -> Result<(), String> {
+        if let Some(wayland) = &self.wayland {
+            return wayland.invoke_screenshot();
+        }
+        Err("Wayland shortcuts are not active".into())
+    }
+
     pub fn shutdown(&mut self) {
         #[cfg(target_os = "linux")]
         if let Some(wayland) = &mut self.wayland {
@@ -207,6 +216,10 @@ fn desired(config: &Config) -> Result<Bindings, String> {
     if config.projects.enabled && !config.projects.hotkey.is_empty() {
         let launcher = native_key(&config.projects.hotkey)?;
         keys.insert(launcher.id(), (launcher, Binding::Launcher));
+    }
+    if config.screenshot.enabled && !config.screenshot.hotkey.is_empty() {
+        let screenshot = native_key(&config.screenshot.hotkey)?;
+        keys.insert(screenshot.id(), (screenshot, Binding::Screenshot));
     }
     if config.windows.enabled {
         for profile in &config.windows.profiles {
@@ -321,6 +334,7 @@ mod tests {
         assert!(held.borrow().contains(&launcher_id));
 
         config.projects.enabled = false;
+        config.screenshot.enabled = false;
         keys.commit(keys.prepare(&config).unwrap());
         assert!(!held.borrow().contains(&launcher_id));
         assert!(keys.available());

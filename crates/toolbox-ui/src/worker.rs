@@ -74,6 +74,12 @@ pub enum DialogKind {
     SkillImport,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OcrTarget {
+    Overlay(usize),
+    Pin(i32),
+}
+
 pub enum Work {
     Load {
         force: bool,
@@ -111,6 +117,16 @@ pub enum Work {
     Link(i32),
     /// Opens a skill source: an HTTPS page in the browser or a local folder.
     OpenTarget(String),
+    RunOcr {
+        request_id: u64,
+        target: OcrTarget,
+        image: image::RgbaImage,
+    },
+    DownloadOcrModel {
+        mirror: Option<String>,
+        cancel: Arc<AtomicBool>,
+    },
+    UnloadOcrEngine,
 }
 
 pub enum Event {
@@ -147,6 +163,16 @@ pub enum Event {
     Imported(Result<Option<ImportedConfig>, UiText>),
     Exported(Result<Option<PathBuf>, UiText>),
     LinkOpened(Result<(), UiText>),
+    OcrDownloadProgress {
+        percent: i32,
+        file: String,
+    },
+    OcrDownloadDone(Result<toolbox_screenshot::OcrModelInfo, String>),
+    OcrResult {
+        request_id: u64,
+        target: OcrTarget,
+        result: Result<toolbox_screenshot::OcrOutput, String>,
+    },
     ServerError(String),
     Ready {
         reply: mpsc::Sender<Response>,
@@ -178,6 +204,15 @@ struct ShortcutWork {
     action: ShortcutCaptureAction,
 }
 
+enum OcrWork {
+    Recognize {
+        request_id: u64,
+        target: OcrTarget,
+        image: image::RgbaImage,
+    },
+    Unload,
+}
+
 fn successful(response: Response) -> Result<Response, String> {
     if response.ok {
         Ok(response)
@@ -200,6 +235,11 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
     let _ = thread::Builder::new()
         .name("toolbox-ui-shortcut".into())
         .spawn(move || run_shortcuts(shortcut_rx));
+
+    let (ocr_tx, ocr_rx) = mpsc::channel::<OcrWork>();
+    let _ = thread::Builder::new()
+        .name("toolbox-ui-ocr".into())
+        .spawn(move || run_ocr(ocr_rx));
 
     while let Ok(work) = receiver.recv() {
         let event = match work {
@@ -239,6 +279,49 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
                 let _ = thread::Builder::new()
                     .name("toolbox-ui-open".into())
                     .spawn(move || crate::post(Event::LinkOpened(open_target(&target))));
+                continue;
+            }
+            Work::RunOcr {
+                request_id,
+                target,
+                image,
+            } => {
+                let _ = ocr_tx.send(OcrWork::Recognize {
+                    request_id,
+                    target,
+                    image,
+                });
+                continue;
+            }
+            Work::UnloadOcrEngine => {
+                let _ = ocr_tx.send(OcrWork::Unload);
+                continue;
+            }
+            Work::DownloadOcrModel { mirror, cancel } => {
+                let _ = thread::Builder::new()
+                    .name("toolbox-ui-ocr-download".into())
+                    .spawn(move || {
+                        let root = toolbox_screenshot::default_models_root();
+                        let mut last_pct = -1i32;
+                        let result = toolbox_screenshot::download_models(
+                            &root,
+                            mirror.as_deref(),
+                            &cancel,
+                            |progress| {
+                                let pct = (progress.downloaded_bytes.saturating_mul(100))
+                                    .checked_div(progress.total_bytes)
+                                    .map_or(0, |v| v.min(100) as i32);
+                                if pct != last_pct {
+                                    last_pct = pct;
+                                    crate::post(Event::OcrDownloadProgress {
+                                        percent: pct,
+                                        file: progress.current_file,
+                                    });
+                                }
+                            },
+                        );
+                        crate::post(Event::OcrDownloadDone(result));
+                    });
                 continue;
             }
             Work::Load { force } => Event::Loaded {
@@ -377,6 +460,27 @@ fn run_shortcuts(receiver: Receiver<ShortcutWork>) {
             action: work.action,
             response,
         });
+    }
+}
+
+fn run_ocr(receiver: Receiver<OcrWork>) {
+    let runner = toolbox_screenshot::OcrRunner::new(toolbox_screenshot::default_models_root());
+    while let Ok(work) = receiver.recv() {
+        match work {
+            OcrWork::Recognize {
+                request_id,
+                target,
+                image,
+            } => {
+                let result = runner.recognize(&image);
+                crate::post(Event::OcrResult {
+                    request_id,
+                    target,
+                    result,
+                });
+            }
+            OcrWork::Unload => runner.unload(),
+        }
     }
 }
 

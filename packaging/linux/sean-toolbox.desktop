@@ -10,3 +10,4 @@ Icon=sean-toolbox
 Terminal=false
 Categories=Utility;
 StartupNotify=false
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2

@@ -51,6 +51,8 @@ pub enum Event {
     Capabilities(WindowCapabilities, Option<Reply>),
     Ui(Result<(), String>),
     Warning(String),
+    #[cfg(target_os = "linux")]
+    WaylandScreenshot,
     #[cfg(windows)]
     ForegroundChanged(u64),
     #[cfg(windows)]
@@ -241,6 +243,8 @@ struct App {
     revision: u64,
     status: HostStatus,
     hotkeys: Option<Hotkeys>,
+    #[cfg(target_os = "linux")]
+    _screenshot_dbus: Option<zbus::blocking::Connection>,
     tray: Option<TrayIcon>,
     window_tx: mpsc::SyncSender<WindowTask>,
     window_stopping: Arc<AtomicBool>,
@@ -351,6 +355,13 @@ impl App {
         });
         let mut clipboard = ClipboardWorker::new(store.path(), &config.clipboard);
         let clipboard_warnings = clipboard.take_warnings();
+        #[cfg(target_os = "linux")]
+        let screenshot_dbus = {
+            let dbus_proxy = proxy.clone();
+            crate::wayland::start_screenshot_dbus_bridge(move || {
+                let _ = dbus_proxy.send_event(Event::WaylandScreenshot);
+            })
+        };
         Ok(Self {
             config,
             store,
@@ -361,6 +372,8 @@ impl App {
                 ..HostStatus::default()
             },
             hotkeys: None,
+            #[cfg(target_os = "linux")]
+            _screenshot_dbus: screenshot_dbus,
             tray: None,
             window_tx,
             window_stopping,
@@ -386,7 +399,34 @@ impl App {
     }
 
     fn show(&mut self, page: UiPage) -> Result<(), String> {
+        if page == UiPage::Screenshot {
+            return self.trigger_screenshot(true);
+        }
         self.ui.show(page)
+    }
+
+    fn trigger_screenshot(&mut self, allow_kwin_snapshot: bool) -> Result<(), String> {
+        if !self.config.screenshot.enabled {
+            return Err("截图模块已停用 / Screenshot module is disabled".into());
+        }
+        #[cfg(target_os = "linux")]
+        if allow_kwin_snapshot
+            && self._screenshot_dbus.is_some()
+            && self
+                .hotkeys
+                .as_ref()
+                .is_some_and(|h| h.is_wayland() && h.available())
+            && self
+                .hotkeys
+                .as_ref()
+                .expect("checked above")
+                .invoke_screenshot()
+                .is_ok()
+        {
+            return Ok(());
+        }
+        let _ = allow_kwin_snapshot;
+        self.ui.show(UiPage::Screenshot)
     }
 
     fn launch(&mut self, id: &str, reply: Option<Reply>) {
@@ -715,6 +755,7 @@ impl App {
         let build = || -> Result<TrayIcon, String> {
             let menu = Menu::new();
             for (id, label) in [
+                ("screenshot", messages::common_screenshot().render(locale)),
                 (
                     "projects",
                     messages::common_recent_projects().render(locale),
@@ -843,6 +884,7 @@ impl ApplicationHandler<Event> for App {
                 let binding = self.hotkeys.as_ref().and_then(|h| h.binding(event.id));
                 let shortcut = match binding.as_ref() {
                     Some(Binding::Launcher) => Some(self.config.projects.hotkey.as_str()),
+                    Some(Binding::Screenshot) => Some(self.config.screenshot.hotkey.as_str()),
                     Some(Binding::Profile(id)) => self
                         .config
                         .windows
@@ -862,8 +904,20 @@ impl ApplicationHandler<Event> for App {
                         }
                     }
                     Some(Binding::Launcher) => {}
+                    Some(Binding::Screenshot) if self.config.screenshot.enabled => {
+                        if let Err(e) = self.trigger_screenshot(false) {
+                            self.status.last_action = e;
+                        }
+                    }
+                    Some(Binding::Screenshot) => {}
                     Some(Binding::Profile(id)) => self.toggle(&id, None),
                     None => {}
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Event::WaylandScreenshot => {
+                if let Err(e) = self.trigger_screenshot(false) {
+                    self.status.last_action = e;
                 }
             }
             Event::Menu(event) => {
@@ -882,6 +936,7 @@ impl ApplicationHandler<Event> for App {
                     _ => {}
                 }
                 let page = match event.id.0.as_str() {
+                    "screenshot" => UiPage::Screenshot,
                     "projects" => UiPage::Projects,
                     "windows" => UiPage::Windows,
                     "settings" => UiPage::Settings,

@@ -15,6 +15,8 @@ toolbox-i18n = { path = "../toolbox-i18n" }
 toolbox-core = { path = "../toolbox-core" }
 toolbox-ipc = { path = "../toolbox-ipc" }
 toolbox-projects = { path = "../toolbox-projects" }
+toolbox-screenshot = { path = "../toolbox-screenshot" }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 serde_json.workspace = true
 tempfile.workspace = true
 log = "0.4"

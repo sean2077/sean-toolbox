@@ -89,12 +89,36 @@
         "note": "Standard MIT terms referenced by the upstream declaration; upstream does not package its own complete license text."
       }
     ],
+    "geo-types@0.7.12": [
+      {
+        "file": "geo-MIT-2f8267b247fd.txt",
+        "source": "https://raw.githubusercontent.com/georust/geo/1a3ce66df26cec78fbc85a3fa5f7970b39fe95f8/LICENSE-MIT",
+        "license": "MIT",
+        "sha256": "2f8267b247fd81e9555a2e196e119a5b341bcae21011cd93985c312f1312f727"
+      }
+    ],
     "gl_generator@0.14.0": [
       {
         "file": "gl-rs-Apache-2.0-cfc7749b96f6.txt",
         "source": "https://raw.githubusercontent.com/brendanzab/gl-rs/ea503e8d5fb6d73c6030e6191ce738cd3bf3433e/LICENSE",
         "license": "Apache-2.0",
         "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      }
+    ],
+    "i_key_sort@0.10.3": [
+      {
+        "file": "iKeySort-MIT-47e00f18b265.txt",
+        "source": "https://raw.githubusercontent.com/iShape-Rust/iKeySort/10a9a72f0cdae785dd2185896eed138b09945515/LICENSE",
+        "license": "MIT",
+        "sha256": "47e00f18b265d350a2860d3899f17dd1c7689b966545e929df8ffa7033f5acdc"
+      }
+    ],
+    "i_overlay@4.5.2": [
+      {
+        "file": "iOverlay-MIT-260cc580f53a.txt",
+        "source": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/9448d8da87e11f5b7aedcf994967b18ff640c734/LICENSE-MIT",
+        "license": "MIT",
+        "sha256": "260cc580f53a756821a0f35475e2cd6da790f8fed0efc058252fe1bed8f2689e"
       }
     ],
     "khronos_api@3.1.0": [
@@ -171,6 +195,14 @@
         "source": "https://raw.githubusercontent.com/nical/lyon/56219c95c658d4f39de7b190d98e57d5773ba241/LICENSE-MIT",
         "license": "MIT",
         "sha256": "80f275e90d799911ed3830a7f242a2ef5a4ade2092fe0aa07bfb2d2cf2f2b95e"
+      }
+    ],
+    "nom-language@0.1.0": [
+      {
+        "file": "nom-MIT-4dbda0434445.txt",
+        "source": "https://raw.githubusercontent.com/rust-bakery/nom/2cec1b3e4c9ccac62c902d60c00de6d1549ccbe1/LICENSE",
+        "license": "MIT",
+        "sha256": "4dbda04344456f09a7a588140455413a9ac59b6b26a1ef7cdf9c800c012d87f0"
       }
     ],
     "objc-sys@0.3.5": [
@@ -417,12 +449,38 @@
         "note": "Standard MIT terms referenced by the upstream declaration; upstream does not package its own complete license text."
       }
     ],
+    "profiling-procmacros@1.0.18": [
+      {
+        "file": "profiling-MIT-c8167fdeeed4.txt",
+        "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+        "license": "MIT",
+        "sha256": "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333"
+      }
+    ],
     "profiling@1.0.18": [
       {
         "file": "profiling-MIT-c8167fdeeed4.txt",
         "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
         "license": "MIT",
         "sha256": "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333"
+      }
+    ],
+    "pure-onnx-ocr@0.3.2": [
+      {
+        "file": "pure-onnx-ocr-declaration-f116451bae99.txt",
+        "source": "https://raw.githubusercontent.com/siska-tech/pure-onnx-ocr/503d13822922fa1541509329e7ab600bfb74be48/Cargo.toml",
+        "license": "Apache-2.0",
+        "sha256": "f116451bae99910acd2eb35ae61ee095ba21bcf4adaf7bacdbc8760ba523622d",
+        "kind": "upstream_license_declaration",
+        "note": "Original upstream license declaration at the exact published crate commit; full standard Apache-2.0 terms are supplied separately."
+      },
+      {
+        "file": "SPDX-Apache-2.0-074e6e32c86a.txt",
+        "source": "https://raw.githubusercontent.com/spdx/license-list-data/617f1a78824394ada7525017d98c6fb215aad09b/text/Apache-2.0.txt",
+        "license": "Apache-2.0",
+        "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+        "kind": "standard_license_text",
+        "note": "Standard Apache-2.0 terms referenced by the upstream declaration; upstream does not package its own complete license text."
       }
     ],
     "rspolib@0.1.2": [
@@ -463,6 +521,22 @@
         "source": "https://raw.githubusercontent.com/DioxusLabs/taffy/0064bd54cbe38bf1d8bcd6ec6ab0704d45fb048a/LICENSE",
         "license": "MIT",
         "sha256": "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a"
+      }
+    ],
+    "tract-extra@0.23.12": [
+      {
+        "file": "tract-MIT-23f18e03dc49.txt",
+        "source": "https://raw.githubusercontent.com/sonos/tract/179de706cc7fc28d35af6ca4a98ad51295f1c722/LICENSE-MIT",
+        "license": "MIT",
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+      }
+    ],
+    "tract-transformers@0.23.12": [
+      {
+        "file": "tract-MIT-23f18e03dc49.txt",
+        "source": "https://raw.githubusercontent.com/sonos/tract/179de706cc7fc28d35af6ca4a98ad51295f1c722/LICENSE-MIT",
+        "license": "MIT",
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
       }
     ]
   }

@@ -41,7 +41,7 @@ impl Controller {
         self.end_shortcut_capture();
         let ui = self.ui();
         if !(target == 1 && ui.get_editing() && ui.get_page() == 1
-            || target == 2 && ui.get_page() == 2)
+            || (target == 2 || target == 3) && ui.get_page() == 2)
             || !ui.get_loaded()
             || ui.get_saving()
             || ui.get_dialog_busy()
@@ -198,6 +198,8 @@ impl Controller {
         let error = message.render(self.locale()).into();
         if target == 1 {
             self.ui().set_form_hotkey_error(error);
+        } else if target == 3 {
+            self.ui().set_setting_screenshot_hotkey_error(error);
         } else {
             self.ui().set_setting_hotkey_error(error);
         }
@@ -223,6 +225,10 @@ impl Controller {
             ui.set_form_hotkey(shortcut.into());
             self.profile_changed();
             ui.invoke_focus_profile_problem(2);
+        } else if session.target == 3 {
+            ui.set_setting_screenshot_hotkey(shortcut.into());
+            self.settings_changed();
+            ui.invoke_focus_settings_problem(6);
         } else {
             ui.set_setting_hotkey(shortcut.into());
             self.settings_changed();
@@ -325,6 +331,8 @@ impl Controller {
                 let error = error.render(self.locale()).into();
                 if session.target == 1 {
                     ui.set_form_hotkey_error(error);
+                } else if session.target == 3 {
+                    ui.set_setting_screenshot_hotkey_error(error);
                 } else {
                     ui.set_setting_hotkey_error(error);
                 }

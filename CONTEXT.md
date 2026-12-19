@@ -83,3 +83,7 @@ _Equivalent (en)_: linked skill
 **每日更新（daily update）**：
 宿主运行期间，每次全量更新成功后间隔 24 小时更新已安装且有仓库来源的 Skills；失败后重试，下次启动补跑已过期任务。本机导入不自动更新，不自动安装发现页的新项。
 _Equivalent (en)_: daily update
+
+**贴图置顶（pin window）**：
+由截图覆盖层生成的无边框置顶浮窗（标题前缀 `Sean Toolbox · Pin`），用于在屏幕最前对照参考截图，支持多窗口、缩放、透明度调节、拖拽与离线识别。
+_Equivalent (en)_: pin window, pinned screenshot
