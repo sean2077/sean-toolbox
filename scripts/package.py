@@ -109,8 +109,9 @@ def package(
     output: Path,
     license_inventory: Path | None = None,
     *,
-    repo: Path = REPO,
+    repo: Path | None = None,
 ) -> Path:
+    repo = REPO if repo is None else repo
     with (repo / "Cargo.toml").open("rb") as manifest:
         version = tomllib.load(manifest)["workspace"]["package"]["version"]
     if os.environ.get("GITHUB_REF_TYPE") == "tag":
