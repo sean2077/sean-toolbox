@@ -4,6 +4,39 @@
 use crate::model::{CapturedScreen, MonitorInfo, RectI, WindowRect};
 use std::path::PathBuf;
 
+/// Fast non-freezing desktop topology (monitor rectangles + visible top-level
+/// windows in virtual physical coordinates) used to open a live transparent
+/// screenshot overlay instantaneously without capturing the full screen first.
+#[derive(Debug, Clone)]
+pub struct DesktopLayout {
+    pub origin_x: i32,
+    pub origin_y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub monitors: Vec<MonitorInfo>,
+    pub windows: Vec<WindowRect>,
+}
+
+/// Query monitors and visible top-level windows without taking a full screenshot.
+pub fn query_desktop_layout() -> Result<DesktopLayout, String> {
+    #[cfg(windows)]
+    {
+        windows::query_desktop_layout()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::query_desktop_layout()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::query_desktop_layout()
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        Err("Desktop layout query is not supported on this platform".into())
+    }
+}
+
 /// Capture the entire virtual desktop along with monitor bounds and visible
 /// top-level window rectangles (in local image coordinates).
 pub fn capture_desktop() -> Result<CapturedScreen, String> {
@@ -117,6 +150,27 @@ mod windows {
             },
         },
     };
+
+    pub fn query_desktop_layout() -> Result<DesktopLayout, String> {
+        let origin_x = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+        let origin_y = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+        let width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
+        let height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) };
+        if width <= 0 || height <= 0 {
+            return Err("Virtual desktop has zero dimensions".into());
+        }
+        let (uw, uh) = (width as u32, height as u32);
+        let monitors = enum_monitors(origin_x, origin_y, uw, uh);
+        let windows = enum_windows(origin_x, origin_y);
+        Ok(DesktopLayout {
+            origin_x,
+            origin_y,
+            width: uw,
+            height: uh,
+            monitors,
+            windows,
+        })
+    }
 
     pub fn capture_desktop() -> Result<CapturedScreen, String> {
         let origin_x = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
@@ -367,6 +421,127 @@ mod linux {
     use std::process::Command;
     use std::time::Duration;
     use zbus::zvariant::{OwnedFd, OwnedValue, Value};
+
+    pub fn query_desktop_layout() -> Result<DesktopLayout, String> {
+        let is_wayland = std::env::var("XDG_SESSION_TYPE")
+            .is_ok_and(|v| v.eq_ignore_ascii_case("wayland"))
+            || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+
+        if is_wayland {
+            let (snap_monitors, snap_windows) = read_wayland_snapshot_parts();
+            if !snap_monitors.is_empty() {
+                let min_x = snap_monitors.iter().map(|m| m.rect.x).min().unwrap_or(0);
+                let min_y = snap_monitors.iter().map(|m| m.rect.y).min().unwrap_or(0);
+                let mut monitors = Vec::with_capacity(snap_monitors.len());
+                let mut max_r = 1u32;
+                let mut max_b = 1u32;
+                for m in &snap_monitors {
+                    let s = f64::from(m.scale_factor.max(0.5));
+                    let rx = ((f64::from(m.rect.x - min_x)) * s).round() as i32;
+                    let ry = ((f64::from(m.rect.y - min_y)) * s).round() as i32;
+                    let rw = (f64::from(m.rect.width) * s).round().max(1.0) as u32;
+                    let rh = (f64::from(m.rect.height) * s).round().max(1.0) as u32;
+                    max_r = max_r.max((rx.max(0) as u32) + rw);
+                    max_b = max_b.max((ry.max(0) as u32) + rh);
+                    monitors.push(MonitorInfo {
+                        name: m.name.clone(),
+                        rect: RectI::new(rx, ry, rw, rh),
+                        scale_factor: m.scale_factor,
+                        primary: m.primary,
+                    });
+                }
+                let windows = normalize_wayland_windows(snap_windows, &monitors, max_r, max_b);
+                return Ok(DesktopLayout {
+                    origin_x: 0,
+                    origin_y: 0,
+                    width: max_r,
+                    height: max_b,
+                    monitors,
+                    windows,
+                });
+            }
+            return Ok(DesktopLayout {
+                origin_x: 0,
+                origin_y: 0,
+                width: 1920,
+                height: 1080,
+                monitors: vec![MonitorInfo {
+                    name: "Primary".into(),
+                    rect: RectI::new(0, 0, 1920, 1080),
+                    scale_factor: 1.0,
+                    primary: true,
+                }],
+                windows: Vec::new(),
+            });
+        }
+
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, MapState};
+        let (conn, screen_num) =
+            x11rb::connect(None).map_err(|e| format!("X11 connect failed: {e}"))?;
+        let screen = &conn.setup().roots[screen_num];
+        let root = screen.root;
+        let width = u32::from(screen.width_in_pixels);
+        let height = u32::from(screen.height_in_pixels);
+        let mut windows = Vec::new();
+        if let Ok(atom_cookie) = conn.intern_atom(true, b"_NET_CLIENT_LIST_STACKING")
+            && let Ok(atom_reply) = atom_cookie.reply()
+            && atom_reply.atom != 0
+            && let Ok(prop_cookie) =
+                conn.get_property(false, root, atom_reply.atom, AtomEnum::WINDOW, 0, 512)
+            && let Ok(prop_reply) = prop_cookie.reply()
+            && let Some(values) = prop_reply.value32()
+        {
+            let list: Vec<u32> = values.collect();
+            for win in list.into_iter().rev() {
+                let Some(attrs) = conn
+                    .get_window_attributes(win)
+                    .ok()
+                    .and_then(|c| c.reply().ok())
+                else {
+                    continue;
+                };
+                if attrs.map_state != MapState::VIEWABLE {
+                    continue;
+                }
+                let Some(geom) = conn.get_geometry(win).ok().and_then(|c| c.reply().ok()) else {
+                    continue;
+                };
+                let Some(coords) = conn
+                    .translate_coordinates(win, root, 0, 0)
+                    .ok()
+                    .and_then(|c| c.reply().ok())
+                else {
+                    continue;
+                };
+                let rect = RectI::new(
+                    i32::from(coords.dst_x),
+                    i32::from(coords.dst_y),
+                    u32::from(geom.width),
+                    u32::from(geom.height),
+                );
+                if rect.width >= 24 && rect.height >= 24 {
+                    windows.push(WindowRect {
+                        title: String::new(),
+                        rect,
+                    });
+                }
+            }
+        }
+        Ok(DesktopLayout {
+            origin_x: 0,
+            origin_y: 0,
+            width,
+            height,
+            monitors: vec![MonitorInfo {
+                name: "X11".into(),
+                rect: RectI::new(0, 0, width, height),
+                scale_factor: 1.0,
+                primary: true,
+            }],
+            windows,
+        })
+    }
 
     pub fn capture_desktop() -> Result<CapturedScreen, String> {
         let is_wayland = std::env::var("XDG_SESSION_TYPE")
@@ -781,6 +956,18 @@ mod linux {
 mod macos {
     use super::*;
     use std::process::Command;
+
+    pub fn query_desktop_layout() -> Result<DesktopLayout, String> {
+        let cap = capture_desktop()?;
+        Ok(DesktopLayout {
+            origin_x: cap.origin_x,
+            origin_y: cap.origin_y,
+            width: cap.image.width(),
+            height: cap.image.height(),
+            monitors: cap.monitors,
+            windows: cap.windows,
+        })
+    }
 
     pub fn capture_desktop() -> Result<CapturedScreen, String> {
         let temp = tempfile::Builder::new()

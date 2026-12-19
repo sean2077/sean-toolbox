@@ -1,9 +1,9 @@
-//! Interactive multi-monitor screenshot overlay controller (V1),
-//! vector annotation editor, color loupe, and V2 QR/Offline OCR integration.
+//! Live non-frozen transparent screenshot overlay controller (V1),
+//! vector annotation editor, standalone OCR/QR popup (V2), and Pin handoff (V3).
 
 use crate::{
-    Controller, ScreenshotOverlayWindow, format_bytes, with_controller,
-    worker::{Event, Work},
+    Controller, OcrResultWindow, ScreenshotOverlayWindow, format_bytes, with_controller,
+    worker::{Event, OcrTarget, Work},
 };
 use slint::{
     ComponentHandle, Rgba8Pixel, SharedPixelBuffer, Timer,
@@ -19,9 +19,9 @@ use std::{
 use toolbox_core::ScreenshotFormat;
 use toolbox_i18n::messages;
 use toolbox_screenshot::{
-    Annotation, AnnotationDoc, AnnotationKind, CapturedScreen, ImageFormat, MosaicKind,
-    OcrModelInfo, OcrOutput, OverlayRenderState, PointF, QrCodeResult, RectI, RegionSource,
-    RgbaColor, ToolKind, detect_region_at, render_export, render_overlay_frame,
+    Annotation, AnnotationDoc, AnnotationKind, ImageFormat, MosaicKind, OcrModelInfo, OcrOutput,
+    PointF, QrCodeResult, RectI, RgbaColor, ToolKind, WindowRect, render_annotations_layer,
+    render_export,
 };
 
 const STROKE_SIZES: [f32; 3] = [2.0, 4.0, 7.0];
@@ -64,20 +64,42 @@ enum DragMode {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingAction {
+    Copy,
+    QuickSave,
+    SaveAs,
+    Pin,
+    Ocr,
+}
+
 pub(crate) struct OverlaySurface {
     pub window: ScreenshotOverlayWindow,
-    pub screen: CapturedScreen,
+    /// Offset of this surface inside the full captured desktop image (physical pixels).
+    pub capture_offset: (i32, i32),
+    /// Virtual desktop screen origin of this surface (for positioning Pin/OCR windows).
+    pub screen_origin: (i32, i32),
+    /// Physical pixel dimensions of this surface.
+    pub physical_size: (u32, u32),
+    pub scale_factor: f32,
+    /// Visible top-level windows clipped to this surface in local physical coords.
+    pub windows: Vec<WindowRect>,
     pub monitor_name: Option<String>,
     pub monitor_index: Option<usize>,
     pub logical_size: (f32, f32),
 }
 
+impl OverlaySurface {
+    fn bounds(&self) -> RectI {
+        RectI::new(0, 0, self.physical_size.0, self.physical_size.1)
+    }
+}
+
 pub(crate) struct ScreenshotSession {
     pub surfaces: Vec<OverlaySurface>,
-    /// Index of the surface that currently holds the active selection/hover.
     pub active_surface: usize,
     pub hover_rect: Option<RectI>,
-    pub hover_source: Option<RegionSource>,
+    pub hover_is_window: bool,
     pub selection: Option<RectI>,
     pub cursor: Option<(i32, i32)>,
     drag: DragMode,
@@ -88,14 +110,20 @@ pub(crate) struct ScreenshotSession {
     pub doc: AnnotationDoc,
     pub text_anchor: Option<PointF>,
     pub last_click: Option<(Instant, (i32, i32))>,
-    pub ocr_boxes: Vec<RectI>,
-    pub ocr_request_id: u64,
-    pub qr_results: Vec<QrCodeResult>,
     pub restore_manager_after: bool,
+}
+
+pub(crate) struct OcrPopupState {
+    pub window: OcrResultWindow,
+    pub image: image::RgbaImage,
+    pub request_id: u64,
+    pub qr_results: Vec<QrCodeResult>,
 }
 
 pub(crate) struct ScreenshotUiState {
     pub session: Option<ScreenshotSession>,
+    pub ocr_popup: Option<OcrPopupState>,
+    pub capture_in_flight: bool,
     pub ocr_model_info: OcrModelInfo,
     pub ocr_downloading: bool,
     pub ocr_download_percent: i32,
@@ -110,6 +138,8 @@ impl Default for ScreenshotUiState {
         let ocr_model_info = toolbox_screenshot::model_status(&root);
         Self {
             session: None,
+            ocr_popup: None,
+            capture_in_flight: false,
             ocr_model_info,
             ocr_downloading: false,
             ocr_download_percent: 0,
@@ -176,30 +206,30 @@ fn tool_to_index(tool: ToolKind) -> i32 {
     }
 }
 
-fn logical_to_image(
+fn logical_to_physical(
     surface: &OverlaySurface,
     mx: f32,
     my: f32,
     win_w: f32,
     win_h: f32,
 ) -> (i32, i32) {
-    let iw = surface.screen.image.width().max(1) as f32;
-    let ih = surface.screen.image.height().max(1) as f32;
+    let pw = surface.physical_size.0.max(1) as f32;
+    let ph = surface.physical_size.1.max(1) as f32;
     let lw = win_w.max(1.0);
     let lh = win_h.max(1.0);
-    let x = ((mx * iw) / lw).round() as i32;
-    let y = ((my * ih) / lh).round() as i32;
+    let x = ((mx * pw) / lw).round() as i32;
+    let y = ((my * ph) / lh).round() as i32;
     (
-        x.clamp(0, surface.screen.image.width().saturating_sub(1) as i32),
-        y.clamp(0, surface.screen.image.height().saturating_sub(1) as i32),
+        x.clamp(0, surface.physical_size.0.saturating_sub(1) as i32),
+        y.clamp(0, surface.physical_size.1.saturating_sub(1) as i32),
     )
 }
 
-fn image_to_logical(surface: &OverlaySurface, ix: i32, iy: i32) -> (f32, f32) {
-    let iw = surface.screen.image.width().max(1) as f32;
-    let ih = surface.screen.image.height().max(1) as f32;
+fn physical_to_logical(surface: &OverlaySurface, px: i32, py: i32) -> (f32, f32) {
+    let pw = surface.physical_size.0.max(1) as f32;
+    let ph = surface.physical_size.1.max(1) as f32;
     let (lw, lh) = surface.logical_size;
-    ((ix as f32) * lw / iw, (iy as f32) * lh / ih)
+    ((px as f32) * lw / pw, (py as f32) * lh / ph)
 }
 
 fn hit_resize_handle(sel: RectI, px: i32, py: i32) -> Option<ResizeHandle> {
@@ -222,6 +252,15 @@ fn hit_resize_handle(sel: RectI, px: i32, py: i32) -> Option<ResizeHandle> {
         }
     }
     None
+}
+
+fn cursor_for_handle(handle: ResizeHandle) -> i32 {
+    match handle {
+        ResizeHandle::TopLeft | ResizeHandle::BottomRight => 2, // nwse
+        ResizeHandle::TopRight | ResizeHandle::BottomLeft => 3, // nesw
+        ResizeHandle::Top | ResizeHandle::Bottom => 4,          // ns
+        ResizeHandle::Left | ResizeHandle::Right => 5,          // ew
+    }
 }
 
 fn apply_resize_handle(
@@ -263,6 +302,20 @@ fn apply_resize_handle(
     RectI::new(next.x, next.y, next.width.max(8), next.height.max(8))
 }
 
+fn detect_window_at(surface: &OverlaySurface, px: i32, py: i32) -> (RectI, bool) {
+    let bounds = surface.bounds();
+    for win in &surface.windows {
+        if win.rect.contains(px, py)
+            && let Some(clipped) = win.rect.intersect(bounds)
+            && clipped.width >= 24
+            && clipped.height >= 24
+        {
+            return (clipped, true);
+        }
+    }
+    (bounds, false)
+}
+
 fn is_wayland_session() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -276,10 +329,9 @@ fn is_wayland_session() -> bool {
 }
 
 impl Controller {
-    /// Start an interactive screenshot capture session across all monitors.
+    /// Open the live transparent screenshot overlay instantaneously without freezing the screen.
     pub(crate) fn start_screenshot(&self, from_manager_button: bool) -> Result<(), String> {
         self.idle_timer.stop();
-        // Close any existing overlay before capturing fresh pixels.
         self.close_screenshot_overlay(false);
         self.hide_launcher();
 
@@ -292,10 +344,9 @@ impl Controller {
         };
 
         if restore_manager_after {
-            // Give the compositor one frame to unmap the manager window before freezing.
-            Timer::single_shot(Duration::from_millis(140), move || {
+            Timer::single_shot(Duration::from_millis(80), move || {
                 with_controller(|controller| {
-                    if let Err(err) = controller.capture_and_open_overlay(true) {
+                    if let Err(err) = controller.open_live_overlay(true) {
                         let _ = controller.show(toolbox_core::UiPage::Settings, false);
                         controller.error(err);
                     }
@@ -304,75 +355,85 @@ impl Controller {
             return Ok(());
         }
 
-        self.capture_and_open_overlay(false)
+        self.open_live_overlay(false)
     }
 
-    fn capture_and_open_overlay(&self, restore_manager_after: bool) -> Result<(), String> {
-        let screen = toolbox_screenshot::capture_desktop()?;
+    fn open_live_overlay(&self, restore_manager_after: bool) -> Result<(), String> {
+        let layout = toolbox_screenshot::query_desktop_layout()?;
         let wayland = is_wayland_session();
 
-        let slices: Vec<(CapturedScreen, Option<String>, Option<usize>)> =
-            if wayland && screen.monitors.len() > 1 {
-                screen
-                    .monitors
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, monitor)| {
-                        (
-                            screen.crop_to_rect(monitor.rect),
-                            (!monitor.name.is_empty()).then(|| monitor.name.clone()),
-                            Some(idx),
-                        )
-                    })
-                    .collect()
-            } else {
-                let first_name = screen
-                    .monitors
-                    .first()
-                    .filter(|m| !m.name.is_empty())
-                    .map(|m| m.name.clone());
-                vec![(screen, first_name, None)]
-            };
+        struct SurfaceSpec {
+            capture_offset: (i32, i32),
+            screen_origin: (i32, i32),
+            physical_size: (u32, u32),
+            scale_factor: f32,
+            windows: Vec<WindowRect>,
+            monitor_name: Option<String>,
+            monitor_index: Option<usize>,
+        }
 
-        let mut surfaces = Vec::with_capacity(slices.len());
-        for (idx, (slice_screen, monitor_name, monitor_idx)) in slices.into_iter().enumerate() {
+        let specs: Vec<SurfaceSpec> = if wayland && layout.monitors.len() > 1 {
+            layout
+                .monitors
+                .iter()
+                .enumerate()
+                .map(|(idx, mon)| {
+                    let windows = layout
+                        .windows
+                        .iter()
+                        .filter_map(|w| {
+                            let inter = w.rect.intersect(mon.rect)?;
+                            Some(WindowRect {
+                                title: w.title.clone(),
+                                rect: inter.translate(-mon.rect.x, -mon.rect.y),
+                            })
+                        })
+                        .collect();
+                    SurfaceSpec {
+                        capture_offset: (mon.rect.x, mon.rect.y),
+                        screen_origin: (layout.origin_x + mon.rect.x, layout.origin_y + mon.rect.y),
+                        physical_size: (mon.rect.width.max(1), mon.rect.height.max(1)),
+                        scale_factor: mon.scale_factor.max(0.5),
+                        windows,
+                        monitor_name: (!mon.name.is_empty()).then(|| mon.name.clone()),
+                        monitor_index: Some(idx),
+                    }
+                })
+                .collect()
+        } else {
+            let first_mon = layout.monitors.first();
+            vec![SurfaceSpec {
+                capture_offset: (0, 0),
+                screen_origin: (layout.origin_x, layout.origin_y),
+                physical_size: (layout.width.max(1), layout.height.max(1)),
+                scale_factor: first_mon.map_or(1.0, |m| m.scale_factor.max(0.5)),
+                windows: layout.windows,
+                monitor_name: first_mon
+                    .filter(|m| !m.name.is_empty())
+                    .map(|m| m.name.clone()),
+                monitor_index: None,
+            }]
+        };
+
+        let mut surfaces = Vec::with_capacity(specs.len());
+        for (idx, spec) in specs.into_iter().enumerate() {
             let overlay = ScreenshotOverlayWindow::new().map_err(|e| e.to_string())?;
             #[cfg(windows)]
             overlay.set_platform_font_family("Microsoft YaHei UI".into());
             overlay.set_overlay_index(idx as i32);
             connect_overlay_callbacks(&overlay);
 
-            let img_w = slice_screen.image.width();
-            let img_h = slice_screen.image.height();
-            let mon_scale = slice_screen
-                .monitors
-                .first()
-                .map_or(1.0_f32, |m| m.scale_factor.max(0.5));
-            let target_lw = (img_w as f32 / mon_scale).round().max(100.0);
-            let target_lh = (img_h as f32 / mon_scale).round().max(100.0);
-            // Set explicit logical window bounds BEFORE setting the HiDPI canvas image,
-            // otherwise Slint uses the raw physical pixel count as the logical window size
-            // and fractional-scaled displays zoom in by `mon_scale`.
+            let target_lw = (spec.physical_size.0 as f32 / spec.scale_factor)
+                .round()
+                .max(100.0);
+            let target_lh = (spec.physical_size.1 as f32 / spec.scale_factor)
+                .round()
+                .max(100.0);
             overlay.set_target_width(target_lw);
             overlay.set_target_height(target_lh);
-
-            let init_frame = render_overlay_frame(
-                &slice_screen,
-                &OverlayRenderState {
-                    hover_rect: None,
-                    selection: None,
-                    cursor: None,
-                    show_loupe: false,
-                    doc: &AnnotationDoc::default(),
-                    draft_annotation: None,
-                    ocr_boxes: &[],
-                },
-            );
-            overlay.set_canvas_image(rgba_to_slint_image(&init_frame));
             overlay
                 .window()
                 .set_size(slint::LogicalSize::new(target_lw, target_lh));
-
             overlay.show().map_err(|e| e.to_string())?;
 
             let mut logical_size = (target_lw, target_lh);
@@ -384,22 +445,26 @@ impl Controller {
                     win.set_skip_taskbar(true);
                 }
                 if wayland {
-                    let target_mon = find_winit_monitor(win, monitor_name.as_deref(), monitor_idx);
+                    let target_mon =
+                        find_winit_monitor(win, spec.monitor_name.as_deref(), spec.monitor_index);
                     win.set_fullscreen(Some(winit::window::Fullscreen::Borderless(target_mon)));
                 } else {
                     win.set_resizable(true);
                     win.set_outer_position(winit::dpi::PhysicalPosition::new(
-                        slice_screen.origin_x,
-                        slice_screen.origin_y,
+                        spec.screen_origin.0,
+                        spec.screen_origin.1,
                     ));
-                    let _ = win.request_inner_size(winit::dpi::PhysicalSize::new(img_w, img_h));
+                    let _ = win.request_inner_size(winit::dpi::PhysicalSize::new(
+                        spec.physical_size.0,
+                        spec.physical_size.1,
+                    ));
                     #[cfg(windows)]
                     force_windows_topmost_rect(
                         win,
-                        slice_screen.origin_x,
-                        slice_screen.origin_y,
-                        img_w as i32,
-                        img_h as i32,
+                        spec.screen_origin.0,
+                        spec.screen_origin.1,
+                        spec.physical_size.0 as i32,
+                        spec.physical_size.1 as i32,
                     );
                 }
                 let scale = win.scale_factor().max(0.5) as f32;
@@ -410,24 +475,29 @@ impl Controller {
                 win.focus_window();
             });
             if !wayland {
-                overlay
-                    .window()
-                    .set_size(slint::PhysicalSize::new(img_w, img_h));
+                overlay.window().set_size(slint::PhysicalSize::new(
+                    spec.physical_size.0,
+                    spec.physical_size.1,
+                ));
             }
             overlay.window().request_redraw();
             overlay.invoke_focus_canvas();
 
             surfaces.push(OverlaySurface {
                 window: overlay,
-                screen: slice_screen,
-                monitor_name,
-                monitor_index: monitor_idx,
+                capture_offset: spec.capture_offset,
+                screen_origin: spec.screen_origin,
+                physical_size: spec.physical_size,
+                scale_factor: spec.scale_factor,
+                windows: spec.windows,
+                monitor_name: spec.monitor_name,
+                monitor_index: spec.monitor_index,
                 logical_size,
             });
         }
 
-        // Re-apply Wayland fullscreen and refresh logical dimensions after winit maps the surfaces.
-        Timer::single_shot(Duration::from_millis(30), move || {
+        // Re-verify Wayland fullscreen & exact mapped logical size on the next turn.
+        Timer::single_shot(Duration::from_millis(25), move || {
             with_controller(|controller| {
                 let mut state = controller.state.borrow_mut();
                 if let Some(session) = state.screenshot.session.as_mut() {
@@ -460,7 +530,7 @@ impl Controller {
             surfaces,
             active_surface: 0,
             hover_rect: None,
-            hover_source: None,
+            hover_is_window: false,
             selection: None,
             cursor: None,
             drag: DragMode::None,
@@ -471,9 +541,6 @@ impl Controller {
             doc: AnnotationDoc::new(),
             text_anchor: None,
             last_click: None,
-            ocr_boxes: Vec::new(),
-            ocr_request_id: 0,
-            qr_results: Vec::new(),
             restore_manager_after,
         });
         Ok(())
@@ -492,7 +559,7 @@ impl Controller {
         }
     }
 
-    fn redraw_overlay_surface(&self, surface_idx: usize) {
+    fn sync_overlay_surface(&self, surface_idx: usize, rerender_annotations: bool) {
         let locale = self.locale();
         let mut state = self.state.borrow_mut();
         let Some(session) = state.screenshot.session.as_mut() else {
@@ -514,32 +581,38 @@ impl Controller {
         } else {
             None
         };
-        let cursor = if is_active { session.cursor } else { None };
-        let show_loupe = is_active
-            && (selection.is_none()
-                || matches!(
-                    session.drag,
-                    DragMode::NewSelection { .. } | DragMode::ResizeSelection { .. }
-                ));
-        let draft = match &session.drag {
-            DragMode::DrawAnnotation { draft } if is_active => Some(draft),
-            _ => None,
-        };
-        let ocr_boxes: &[RectI] = if is_active { &session.ocr_boxes } else { &[] };
+        let active_rect = selection.or(hover_rect);
 
-        let frame = render_overlay_frame(
-            &surface.screen,
-            &OverlayRenderState {
-                hover_rect,
-                selection,
-                cursor,
-                show_loupe,
-                doc: &session.doc,
-                draft_annotation: draft,
-                ocr_boxes,
-            },
-        );
-        surface.window.set_canvas_image(rgba_to_slint_image(&frame));
+        if let Some(rect) = active_rect {
+            let (lx1, ly1) = physical_to_logical(surface, rect.x, rect.y);
+            let (lx2, ly2) = physical_to_logical(surface, rect.right(), rect.bottom());
+            surface.window.set_cutout_visible(true);
+            surface.window.set_cutout_x(lx1);
+            surface.window.set_cutout_y(ly1);
+            surface.window.set_cutout_w((lx2 - lx1).max(1.0));
+            surface.window.set_cutout_h((ly2 - ly1).max(1.0));
+
+            let badge_y = if ly1 >= 30.0 { ly1 - 28.0 } else { ly1 + 6.0 };
+            let badge_x = lx1.clamp(6.0, (surface.logical_size.0 - 180.0).max(6.0));
+            let label = if selection.is_some() {
+                format!("{} × {}", rect.width, rect.height)
+            } else {
+                let tag = if session.hover_is_window {
+                    messages::screenshot_region_window().render(locale)
+                } else {
+                    messages::screenshot_region_screen().render(locale)
+                };
+                format!("{} × {} · {}", rect.width, rect.height, tag)
+            };
+            surface.window.set_dim_badge_visible(true);
+            surface.window.set_dim_badge_x(badge_x);
+            surface.window.set_dim_badge_y(badge_y);
+            surface.window.set_dim_badge_text(label.into());
+        } else {
+            surface.window.set_cutout_visible(false);
+            surface.window.set_dim_badge_visible(false);
+        }
+
         surface.window.set_has_selection(selection.is_some());
         surface.window.set_active_tool(tool_to_index(session.tool));
         surface.window.set_active_color(session.color_index as i32);
@@ -554,35 +627,33 @@ impl Controller {
             .window
             .set_has_selected_annotation(session.doc.selected_id().is_some());
 
-        // Dimension & region badge above selection or hover rect.
-        let badge_rect = selection.or(hover_rect);
-        if let Some(rect) = badge_rect {
-            let (lx, ly) = image_to_logical(surface, rect.x, rect.y);
-            let badge_y = if ly >= 30.0 { ly - 28.0 } else { ly + 6.0 };
-            let badge_x = lx.clamp(6.0, (surface.logical_size.0 - 190.0).max(6.0));
-            let label = if selection.is_some() {
-                format!("{} × {}", rect.width, rect.height)
-            } else {
-                let tag = match &session.hover_source {
-                    Some(RegionSource::ContentBlock) => {
-                        messages::screenshot_region_block().render(locale)
-                    }
-                    Some(RegionSource::Window(_)) => {
-                        messages::screenshot_region_window().render(locale)
-                    }
-                    _ => messages::screenshot_region_screen().render(locale),
-                };
-                format!("{} × {} · {}", rect.width, rect.height, tag)
-            };
-            surface.window.set_dim_badge_visible(true);
-            surface.window.set_dim_badge_x(badge_x);
-            surface.window.set_dim_badge_y(badge_y);
-            surface.window.set_dim_badge_text(label.into());
+        // Render transparent annotation layer ONLY over the selection when annotations exist.
+        let draft = match &session.drag {
+            DragMode::DrawAnnotation { draft } if is_active => Some(draft),
+            _ => None,
+        };
+        if let Some(sel) = selection
+            && (!session.doc.items().is_empty() || draft.is_some())
+        {
+            if rerender_annotations {
+                let layer = render_annotations_layer(
+                    sel.width,
+                    sel.height,
+                    -sel.x as f32,
+                    -sel.y as f32,
+                    &session.doc,
+                    draft,
+                );
+                surface
+                    .window
+                    .set_annotations_image(rgba_to_slint_image(&layer));
+            }
+            surface.window.set_annotations_visible(true);
         } else {
-            surface.window.set_dim_badge_visible(false);
+            surface.window.set_annotations_visible(false);
         }
 
-        // Floating toolbar placement when selection is committed and not actively dragging box.
+        // Compact icon toolbar placement (~530px wide) anchored to bottom-right of selection.
         let show_toolbar = selection.is_some()
             && !matches!(
                 session.drag,
@@ -592,20 +663,20 @@ impl Controller {
             );
         if let (true, Some(sel)) = (show_toolbar, selection) {
             let (lw, lh) = surface.logical_size;
-            let (sx1, sy1) = image_to_logical(surface, sel.x, sel.y);
-            let (sx2, sy2) = image_to_logical(surface, sel.right(), sel.bottom());
-            let est_tb_w = 720.0_f32.min(lw - 16.0);
+            let (sx1, sy1) = physical_to_logical(surface, sel.x, sel.y);
+            let (sx2, sy2) = physical_to_logical(surface, sel.right(), sel.bottom());
+            let est_tb_w = 540.0_f32.min(lw - 16.0);
             let tb_x = (sx2 - est_tb_w)
                 .max(sx1)
                 .clamp(8.0, (lw - est_tb_w - 8.0).max(8.0));
             let below_y = sy2 + 8.0;
-            let above_y = sy1 - 48.0;
-            let tb_y = if below_y + 84.0 <= lh {
+            let above_y = sy1 - 46.0;
+            let tb_y = if below_y + 82.0 <= lh {
                 below_y
             } else if above_y >= 8.0 {
                 above_y
             } else {
-                (sy2 - 48.0).clamp(8.0, (lh - 48.0).max(8.0))
+                (sy2 - 46.0).clamp(8.0, (lh - 46.0).max(8.0))
             };
             surface.window.set_toolbar_visible(true);
             surface.window.set_toolbar_x(tb_x);
@@ -614,8 +685,8 @@ impl Controller {
             let show_style = session.tool != ToolKind::Select;
             surface.window.set_stylebar_visible(show_style);
             if show_style {
-                let sb_y = if tb_y + 44.0 + 36.0 <= lh {
-                    tb_y + 44.0
+                let sb_y = if tb_y + 42.0 + 36.0 <= lh {
+                    tb_y + 42.0
                 } else {
                     (tb_y - 38.0).max(8.0)
                 };
@@ -628,24 +699,6 @@ impl Controller {
         }
     }
 
-    fn show_overlay_toast(&self, text: String, error: bool) {
-        if let Some(session) = self.state.borrow().screenshot.session.as_ref()
-            && let Some(surface) = session.surfaces.get(session.active_surface)
-        {
-            surface.window.set_toast_text(text.into());
-            surface.window.set_toast_error(error);
-        }
-        Timer::single_shot(Duration::from_millis(2000), || {
-            with_controller(|controller| {
-                if let Some(session) = controller.state.borrow().screenshot.session.as_ref() {
-                    for surface in &session.surfaces {
-                        surface.window.set_toast_text("".into());
-                    }
-                }
-            });
-        });
-    }
-
     pub(crate) fn overlay_pointer_moved(
         &self,
         surface_idx: usize,
@@ -655,6 +708,7 @@ impl Controller {
         win_h: f32,
     ) {
         let mut need_redraw_prev = None;
+        let mut rerender_annotations = false;
         {
             let mut state = self.state.borrow_mut();
             let Some(session) = state.screenshot.session.as_mut() else {
@@ -666,10 +720,9 @@ impl Controller {
             if win_w > 10.0 && win_h > 10.0 {
                 surface.logical_size = (win_w, win_h);
             }
-            let (ix, iy) = logical_to_image(surface, mx, my, win_w, win_h);
-            let bounds = surface.screen.bounds();
+            let (ix, iy) = logical_to_physical(surface, mx, my, win_w, win_h);
+            let bounds = surface.bounds();
 
-            // Allow seamless switching between monitors while hovering with no selection.
             if session.selection.is_none()
                 && matches!(session.drag, DragMode::None)
                 && session.active_surface != surface_idx
@@ -682,14 +735,29 @@ impl Controller {
             }
             session.cursor = Some((ix, iy));
 
+            // Update native mouse cursor based on hover target (handles / move / crosshair).
+            let cursor_kind = if let Some(sel) = session.selection {
+                if let Some(handle) = hit_resize_handle(sel, ix, iy) {
+                    cursor_for_handle(handle)
+                } else if session.tool == ToolKind::Select && sel.contains(ix, iy) {
+                    1 // move
+                } else if session.tool == ToolKind::Select {
+                    6 // default
+                } else {
+                    0 // crosshair
+                }
+            } else {
+                0 // crosshair
+            };
+            surface.window.set_cursor_kind(cursor_kind);
+
             match &mut session.drag {
                 DragMode::None => {
                     if session.selection.is_none() {
-                        let region = detect_region_at(&surface.screen, ix, iy, true);
-                        session.hover_rect = Some(region.rect);
-                        session.hover_source = Some(region.source);
+                        let (rect, is_win) = detect_window_at(surface, ix, iy);
+                        session.hover_rect = Some(rect);
+                        session.hover_is_window = is_win;
                     } else {
-                        // Avoid unnecessary full-screen re-render on pure hover when selection is fixed.
                         return;
                     }
                 }
@@ -704,10 +772,12 @@ impl Controller {
                     let dx = ix - start_pt.0;
                     let dy = iy - start_pt.1;
                     session.selection = Some(orig_rect.translate(dx, dy).clamp_within(bounds));
+                    rerender_annotations = !session.doc.items().is_empty();
                 }
                 DragMode::ResizeSelection { handle, orig_rect } => {
                     session.selection =
                         Some(apply_resize_handle(*orig_rect, *handle, ix, iy, bounds));
+                    rerender_annotations = !session.doc.items().is_empty();
                 }
                 DragMode::MoveAnnotation { last_pt } => {
                     let pt = PointF::new(ix as f32, iy as f32);
@@ -715,6 +785,7 @@ impl Controller {
                     let dy = pt.y - last_pt.y;
                     *last_pt = pt;
                     session.doc.translate_selected(dx, dy);
+                    rerender_annotations = true;
                 }
                 DragMode::DrawAnnotation { draft } => {
                     let pt = PointF::new(ix as f32, iy as f32);
@@ -733,13 +804,14 @@ impl Controller {
                         }
                         _ => {}
                     }
+                    rerender_annotations = true;
                 }
             }
         }
         if let Some(prev) = need_redraw_prev {
-            self.redraw_overlay_surface(prev);
+            self.sync_overlay_surface(prev, false);
         }
-        self.redraw_overlay_surface(surface_idx);
+        self.sync_overlay_surface(surface_idx, rerender_annotations);
     }
 
     pub(crate) fn overlay_pointer_pressed(
@@ -751,7 +823,6 @@ impl Controller {
         win_w: f32,
         win_h: f32,
     ) {
-        // Right button: two-stage exit (dismiss editor -> OCR panel -> selection -> overlay).
         if button == 2 {
             let action = {
                 let mut state = self.state.borrow_mut();
@@ -763,33 +834,21 @@ impl Controller {
                     if let Some(s) = session.surfaces.get(session.active_surface) {
                         s.window.set_text_editor_visible(false);
                     }
-                    1 // redraw only
-                } else if session
-                    .surfaces
-                    .get(session.active_surface)
-                    .is_some_and(|s| s.window.get_ocr_panel_visible())
-                {
-                    if let Some(s) = session.surfaces.get(session.active_surface) {
-                        s.window.set_ocr_panel_visible(false);
-                    }
-                    session.ocr_boxes.clear();
                     1
                 } else if session.selection.is_some() {
                     session.selection = None;
                     session.drag = DragMode::None;
                     session.doc.clear();
-                    session.ocr_boxes.clear();
-                    session.qr_results.clear();
                     session.tool = ToolKind::Select;
                     1
                 } else {
-                    2 // close overlay
+                    2
                 }
             };
             if action == 2 {
                 self.close_screenshot_overlay(true);
             } else {
-                self.redraw_overlay_surface(surface_idx);
+                self.sync_overlay_surface(surface_idx, true);
             }
             return;
         }
@@ -800,12 +859,12 @@ impl Controller {
 
         let mut should_copy_finish = false;
         let mut focus_text = false;
+        let mut rerender_annotations = false;
         {
             let mut state = self.state.borrow_mut();
             let Some(session) = state.screenshot.session.as_mut() else {
                 return;
             };
-            // Commit any open text input before starting a new canvas click.
             if session.text_anchor.is_some() {
                 let pending_text = session
                     .surfaces
@@ -813,6 +872,7 @@ impl Controller {
                     .map(|s| s.window.get_text_editor_value().to_string())
                     .unwrap_or_default();
                 commit_text_into_session(session, pending_text);
+                rerender_annotations = true;
             }
             let Some(surface) = session.surfaces.get_mut(surface_idx) else {
                 return;
@@ -820,14 +880,14 @@ impl Controller {
             if win_w > 10.0 && win_h > 10.0 {
                 surface.logical_size = (win_w, win_h);
             }
-            let (ix, iy) = logical_to_image(surface, mx, my, win_w, win_h);
+            let (ix, iy) = logical_to_physical(surface, mx, my, win_w, win_h);
             session.cursor = Some((ix, iy));
 
             if session.selection.is_none() {
                 session.active_surface = surface_idx;
                 let hover_fallback = session
                     .hover_rect
-                    .unwrap_or_else(|| detect_region_at(&surface.screen, ix, iy, true).rect);
+                    .unwrap_or_else(|| detect_window_at(surface, ix, iy).0);
                 session.drag = DragMode::NewSelection {
                     anchor: (ix, iy),
                     hover_fallback,
@@ -841,7 +901,6 @@ impl Controller {
             }
             let sel = session.selection.expect("checked above");
 
-            // 1. Always allow grabbing selection resize handles.
             if let Some(handle) = hit_resize_handle(sel, ix, iy) {
                 session.drag = DragMode::ResizeSelection {
                     handle,
@@ -852,15 +911,17 @@ impl Controller {
 
             let pt = PointF::new(ix as f32, iy as f32);
 
-            // 2. Select/Move mode: vector annotation hit-test -> double-click copy -> move selection.
             if session.tool == ToolKind::Select {
                 if let Some(hit_id) = session.doc.hit_test(pt, 8.0) {
                     session.doc.select(Some(hit_id));
                     session.doc.begin_mutation();
                     session.drag = DragMode::MoveAnnotation { last_pt: pt };
+                    rerender_annotations = true;
                 } else {
-                    session.doc.select(None);
-                    // Detect double-click inside selection -> copy & finish!
+                    if session.doc.selected_id().is_some() {
+                        session.doc.select(None);
+                        rerender_annotations = true;
+                    }
                     let now = Instant::now();
                     let is_double = session.last_click.is_some_and(|(t, (lx, ly))| {
                         now.duration_since(t) <= Duration::from_millis(360)
@@ -878,19 +939,18 @@ impl Controller {
                     }
                 }
             } else if sel.contains(ix, iy) {
-                // Allow clicking an existing annotation even while another tool is selected
-                // only when clicking StepNumber/Text? Keep drawing tools crisp: draw immediately.
                 match session.tool {
                     ToolKind::StepNumber => {
                         let color = session.active_color();
                         let radius = session.step_radius();
                         session.doc.add_step_number(color, pt, radius);
+                        rerender_annotations = true;
                     }
                     ToolKind::Text => {
                         session.text_anchor = Some(pt);
                         let (lw, lh) = surface.logical_size;
-                        let ex = mx.clamp(8.0, (lw - 290.0).max(8.0));
-                        let ey = my.clamp(8.0, (lh - 50.0).max(8.0));
+                        let ex = mx.clamp(8.0, (lw - 280.0).max(8.0));
+                        let ey = my.clamp(8.0, (lh - 48.0).max(8.0));
                         surface.window.set_text_editor_x(ex);
                         surface.window.set_text_editor_y(ey);
                         surface.window.set_text_editor_value("".into());
@@ -924,6 +984,7 @@ impl Controller {
                                 kind,
                             },
                         };
+                        rerender_annotations = true;
                     }
                 }
             }
@@ -933,7 +994,7 @@ impl Controller {
             self.overlay_copy_and_finish(surface_idx);
             return;
         }
-        self.redraw_overlay_surface(surface_idx);
+        self.sync_overlay_surface(surface_idx, rerender_annotations);
         if focus_text
             && let Some(session) = self.state.borrow().screenshot.session.as_ref()
             && let Some(surface) = session.surfaces.get(surface_idx)
@@ -954,6 +1015,7 @@ impl Controller {
         if button != 0 {
             return;
         }
+        let mut rerender_annotations = false;
         {
             let mut state = self.state.borrow_mut();
             let Some(session) = state.screenshot.session.as_mut() else {
@@ -965,7 +1027,7 @@ impl Controller {
             let Some(surface) = session.surfaces.get(surface_idx) else {
                 return;
             };
-            let (ix, iy) = logical_to_image(surface, mx, my, win_w, win_h);
+            let (ix, iy) = logical_to_physical(surface, mx, my, win_w, win_h);
             let drag = std::mem::replace(&mut session.drag, DragMode::None);
             match drag {
                 DragMode::NewSelection {
@@ -999,6 +1061,7 @@ impl Controller {
                     if valid {
                         session.doc.add(draft.color, draft.stroke_width, draft.kind);
                     }
+                    rerender_annotations = true;
                 }
                 DragMode::None
                 | DragMode::MoveSelection { .. }
@@ -1006,7 +1069,7 @@ impl Controller {
                 | DragMode::MoveAnnotation { .. } => {}
             }
         }
-        self.redraw_overlay_surface(surface_idx);
+        self.sync_overlay_surface(surface_idx, rerender_annotations);
     }
 
     pub(crate) fn overlay_key_action(
@@ -1022,25 +1085,30 @@ impl Controller {
         let ret = char::from(Key::Return).to_string();
         let del = char::from(Key::Delete).to_string();
         let back = char::from(Key::Backspace).to_string();
+        let up = char::from(Key::UpArrow).to_string();
+        let down = char::from(Key::DownArrow).to_string();
+        let left = char::from(Key::LeftArrow).to_string();
+        let right = char::from(Key::RightArrow).to_string();
 
         if text == esc {
-            let had_ocr = self
-                .state
-                .borrow()
-                .screenshot
-                .session
-                .as_ref()
-                .and_then(|s| s.surfaces.get(s.active_surface))
-                .is_some_and(|s| s.window.get_ocr_panel_visible());
-            if had_ocr {
-                self.overlay_close_ocr_panel(surface_idx);
-            } else {
-                self.close_screenshot_overlay(true);
-            }
+            self.close_screenshot_overlay(true);
             return;
         }
         if text == ret {
             self.overlay_copy_and_finish(surface_idx);
+            return;
+        }
+        if text == up || text == down || text == left || text == right {
+            let (dx, dy) = if text == left {
+                (-1, 0)
+            } else if text == right {
+                (1, 0)
+            } else if text == up {
+                (0, -1)
+            } else {
+                (0, 1)
+            };
+            self.nudge_selection(surface_idx, dx, dy, shift);
             return;
         }
         if ctrl && (text == "c" || text == "C") {
@@ -1090,8 +1158,40 @@ impl Controller {
         }
     }
 
+    fn nudge_selection(&self, surface_idx: usize, dx: i32, dy: i32, resize: bool) {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            let Some(session) = state.screenshot.session.as_mut() else {
+                return;
+            };
+            let Some(surface) = session.surfaces.get(surface_idx) else {
+                return;
+            };
+            let bounds = surface.bounds();
+            if let Some(sel) = session.selection {
+                let next = if resize {
+                    RectI::new(
+                        sel.x,
+                        sel.y,
+                        (sel.width as i32 + dx).clamp(8, bounds.right() - sel.x) as u32,
+                        (sel.height as i32 + dy).clamp(8, bounds.bottom() - sel.y) as u32,
+                    )
+                } else {
+                    sel.translate(dx, dy).clamp_within(bounds)
+                };
+                session.selection = Some(next);
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.sync_overlay_surface(surface_idx, true);
+        }
+    }
+
     fn overlay_copy_cursor_color(&self, surface_idx: usize) {
-        let hex = {
+        let target = {
             let state = self.state.borrow();
             let Some(session) = state.screenshot.session.as_ref() else {
                 return;
@@ -1102,17 +1202,29 @@ impl Controller {
             let Some((cx, cy)) = session.cursor else {
                 return;
             };
-            surface.screen.pixel_at(cx, cy).map(RgbaColor::to_hex)
+            (surface.capture_offset.0 + cx, surface.capture_offset.1 + cy)
         };
-        if let Some(hex) = hex {
-            match toolbox_screenshot::copy_text_to_clipboard(&hex) {
-                Ok(()) => {
-                    let msg = messages::screenshot_color_copied(&hex).render(self.locale());
-                    self.show_overlay_toast(msg, false);
+        // Temporarily hide overlay to sample the true live desktop pixel cleanly.
+        self.close_screenshot_overlay(false);
+        self.state.borrow_mut().screenshot.capture_in_flight = true;
+        Timer::single_shot(Duration::from_millis(70), move || {
+            with_controller(|controller| {
+                controller.state.borrow_mut().screenshot.capture_in_flight = false;
+                match toolbox_screenshot::capture_desktop() {
+                    Ok(screen) => {
+                        if let Some(px) = screen.pixel_at(target.0, target.1) {
+                            let hex = px.to_hex();
+                            match toolbox_screenshot::copy_text_to_clipboard(&hex) {
+                                Ok(()) => controller.say(messages::screenshot_color_copied(&hex)),
+                                Err(err) => controller.error(err),
+                            }
+                        }
+                    }
+                    Err(err) => controller.error(err),
                 }
-                Err(err) => self.show_overlay_toast(err, true),
-            }
-        }
+                controller.schedule_unload();
+            });
+        });
     }
 
     pub(crate) fn overlay_select_tool(&self, surface_idx: usize, tool_index: i32) {
@@ -1125,7 +1237,7 @@ impl Controller {
                 }
             }
         }
-        self.redraw_overlay_surface(surface_idx);
+        self.sync_overlay_surface(surface_idx, true);
     }
 
     pub(crate) fn overlay_select_color(&self, surface_idx: usize, color_index: i32) {
@@ -1138,7 +1250,7 @@ impl Controller {
                 session.doc.update_selected_color(color);
             }
         }
-        self.redraw_overlay_surface(surface_idx);
+        self.sync_overlay_surface(surface_idx, true);
     }
 
     pub(crate) fn overlay_select_size(&self, surface_idx: usize, size_index: i32) {
@@ -1148,7 +1260,7 @@ impl Controller {
                 session.size_index = (size_index.max(0) as usize).min(2);
             }
         }
-        self.redraw_overlay_surface(surface_idx);
+        self.sync_overlay_surface(surface_idx, false);
     }
 
     pub(crate) fn overlay_select_mosaic_style(&self, surface_idx: usize, style_index: i32) {
@@ -1162,7 +1274,7 @@ impl Controller {
                 };
             }
         }
-        self.redraw_overlay_surface(surface_idx);
+        self.sync_overlay_surface(surface_idx, false);
     }
 
     pub(crate) fn overlay_undo(&self, surface_idx: usize) {
@@ -1174,7 +1286,7 @@ impl Controller {
             .as_mut()
             .is_some_and(|s| s.doc.undo());
         if changed {
-            self.redraw_overlay_surface(surface_idx);
+            self.sync_overlay_surface(surface_idx, true);
         }
     }
 
@@ -1187,7 +1299,7 @@ impl Controller {
             .as_mut()
             .is_some_and(|s| s.doc.redo());
         if changed {
-            self.redraw_overlay_surface(surface_idx);
+            self.sync_overlay_surface(surface_idx, true);
         }
     }
 
@@ -1200,7 +1312,7 @@ impl Controller {
             .as_mut()
             .is_some_and(|s| s.doc.delete_selected());
         if changed {
-            self.redraw_overlay_surface(surface_idx);
+            self.sync_overlay_surface(surface_idx, true);
         }
     }
 
@@ -1211,7 +1323,7 @@ impl Controller {
                 commit_text_into_session(session, value);
             }
         }
-        self.redraw_overlay_surface(surface_idx);
+        self.sync_overlay_surface(surface_idx, true);
         if let Some(session) = self.state.borrow().screenshot.session.as_ref()
             && let Some(surface) = session.surfaces.get(surface_idx)
         {
@@ -1233,73 +1345,161 @@ impl Controller {
         }
     }
 
-    fn export_current_selection(&self) -> Option<(image::RgbaImage, RectI, (i32, i32), f32)> {
-        let state = self.state.borrow();
-        let session = state.screenshot.session.as_ref()?;
-        let surface = session.surfaces.get(session.active_surface)?;
-        let sel = session
-            .selection
-            .or(session.hover_rect)
-            .unwrap_or_else(|| surface.screen.bounds());
-        let img = render_export(&surface.screen, sel, &session.doc, None);
-        let screen_pos = (
-            surface.screen.origin_x + sel.x,
-            surface.screen.origin_y + sel.y,
-        );
-        let scale = surface
-            .screen
-            .monitors
-            .first()
-            .map_or(1.0_f32, |m| m.scale_factor.max(0.5));
-        Some((img, sel, screen_pos, scale))
+    /// Hide the live transparent overlay, capture the real live desktop cleanly,
+    /// composite all vector annotations (including real pixelation Mosaic & Gaussian Blur),
+    /// and dispatch the requested output action.
+    fn finalize_live_capture(&self, action: PendingAction) {
+        let plan = {
+            let mut state = self.state.borrow_mut();
+            let Some(session) = state.screenshot.session.as_mut() else {
+                return;
+            };
+            // Commit any pending text annotation before capturing.
+            if session.text_anchor.is_some() {
+                let pending_text = session
+                    .surfaces
+                    .get(session.active_surface)
+                    .map(|s| s.window.get_text_editor_value().to_string())
+                    .unwrap_or_default();
+                commit_text_into_session(session, pending_text);
+            }
+            let Some(surface) = session.surfaces.get(session.active_surface) else {
+                return;
+            };
+            let local_sel = session
+                .selection
+                .or(session.hover_rect)
+                .unwrap_or_else(|| surface.bounds());
+            let abs_sel = local_sel.translate(surface.capture_offset.0, surface.capture_offset.1);
+            let screen_pos = (
+                surface.screen_origin.0 + local_sel.x,
+                surface.screen_origin.1 + local_sel.y,
+            );
+            let scale = surface.scale_factor;
+            let restore_manager = session.restore_manager_after;
+
+            // Translate annotations from local surface coords to full captured image coords.
+            let mut doc = session.doc.clone();
+            let (ox, oy) = (
+                surface.capture_offset.0 as f32,
+                surface.capture_offset.1 as f32,
+            );
+            if ox != 0.0 || oy != 0.0 {
+                let mut shifted = AnnotationDoc::new();
+                for mut item in doc.items().iter().cloned() {
+                    item.translate(ox, oy);
+                    shifted.add(item.color, item.stroke_width, item.kind);
+                }
+                doc = shifted;
+            }
+            (abs_sel, screen_pos, scale, doc, restore_manager)
+        };
+
+        // Hide overlay first so the captured pixels contain zero dim veil or handles.
+        self.close_screenshot_overlay(false);
+        self.state.borrow_mut().screenshot.capture_in_flight = true;
+
+        let (abs_sel, screen_pos, scale, doc, restore_manager) = plan;
+        Timer::single_shot(Duration::from_millis(75), move || {
+            with_controller(|controller| {
+                controller.state.borrow_mut().screenshot.capture_in_flight = false;
+                let screen = match toolbox_screenshot::capture_desktop() {
+                    Ok(s) => s,
+                    Err(err) => {
+                        if restore_manager {
+                            let _ = controller.show(toolbox_core::UiPage::Settings, false);
+                        }
+                        controller.error(err);
+                        controller.schedule_unload();
+                        return;
+                    }
+                };
+                let cropped = render_export(&screen, abs_sel, &doc, None);
+                match action {
+                    PendingAction::Copy => {
+                        match toolbox_screenshot::copy_image_to_clipboard(&cropped) {
+                            Ok(()) => {
+                                if restore_manager {
+                                    let _ = controller.show(toolbox_core::UiPage::Settings, false);
+                                }
+                                controller.say(messages::screenshot_copied());
+                            }
+                            Err(err) => controller.error(err),
+                        }
+                        controller.schedule_unload();
+                    }
+                    PendingAction::QuickSave => {
+                        let (custom_dir, format) = {
+                            let cfg = &controller.state.borrow().config.screenshot;
+                            let fmt = match cfg.quick_save_format {
+                                ScreenshotFormat::Png => ImageFormat::Png,
+                                ScreenshotFormat::Jpeg => ImageFormat::Jpeg,
+                            };
+                            (cfg.quick_save_dir.clone(), fmt)
+                        };
+                        match toolbox_screenshot::quick_save_image(
+                            &cropped,
+                            custom_dir.as_deref(),
+                            format,
+                        ) {
+                            Ok(path) => {
+                                let _ = toolbox_screenshot::copy_image_to_clipboard(&cropped);
+                                if restore_manager {
+                                    let _ = controller.show(toolbox_core::UiPage::Settings, false);
+                                }
+                                controller.say(messages::screenshot_saved(path.display()));
+                            }
+                            Err(err) => controller.error(err),
+                        }
+                        controller.schedule_unload();
+                    }
+                    PendingAction::SaveAs => {
+                        controller.open_save_as_dialog(cropped);
+                    }
+                    PendingAction::Pin => {
+                        if let Err(err) =
+                            controller.open_pin_window(cropped, Some(screen_pos), scale)
+                        {
+                            controller.error(err);
+                        }
+                        controller.schedule_unload();
+                    }
+                    PendingAction::Ocr => {
+                        if let Err(err) = controller.open_ocr_popup(cropped, Some(screen_pos)) {
+                            controller.error(err);
+                        }
+                        controller.schedule_unload();
+                    }
+                }
+            });
+        });
     }
 
     pub(crate) fn overlay_copy_and_finish(&self, _surface_idx: usize) {
-        let Some((img, _, _, _)) = self.export_current_selection() else {
-            return;
-        };
-        match toolbox_screenshot::copy_image_to_clipboard(&img) {
-            Ok(()) => {
-                self.close_screenshot_overlay(true);
-                self.say(messages::screenshot_copied());
-            }
-            Err(err) => self.show_overlay_toast(err, true),
-        }
+        self.finalize_live_capture(PendingAction::Copy);
     }
 
     pub(crate) fn overlay_quick_save(&self, _surface_idx: usize) {
-        let Some((img, _, _, _)) = self.export_current_selection() else {
-            return;
-        };
-        let (custom_dir, format) = {
-            let cfg = &self.state.borrow().config.screenshot;
-            let fmt = match cfg.quick_save_format {
-                ScreenshotFormat::Png => ImageFormat::Png,
-                ScreenshotFormat::Jpeg => ImageFormat::Jpeg,
-            };
-            (cfg.quick_save_dir.clone(), fmt)
-        };
-        match toolbox_screenshot::quick_save_image(&img, custom_dir.as_deref(), format) {
-            Ok(path) => {
-                let _ = toolbox_screenshot::copy_image_to_clipboard(&img);
-                self.close_screenshot_overlay(true);
-                self.say(messages::screenshot_saved(path.display()));
-            }
-            Err(err) => self.show_overlay_toast(err, true),
-        }
+        self.finalize_live_capture(PendingAction::QuickSave);
     }
 
     pub(crate) fn overlay_save_as(&self, _surface_idx: usize) {
-        let Some((img, _, _, _)) = self.export_current_selection() else {
-            return;
-        };
+        self.finalize_live_capture(PendingAction::SaveAs);
+    }
+
+    pub(crate) fn overlay_pin_selection(&self, _surface_idx: usize) {
+        self.finalize_live_capture(PendingAction::Pin);
+    }
+
+    pub(crate) fn overlay_run_ocr(&self, _surface_idx: usize) {
+        self.finalize_live_capture(PendingAction::Ocr);
+    }
+
+    fn open_save_as_dialog(&self, img: image::RgbaImage) {
         let default_name = format!(
             "Screenshot_{}.png",
             toolbox_screenshot::io::local_timestamp_compact()
         );
-        // Close the always-on-top fullscreen overlay before spawning the OS save dialog
-        // so the system file picker is never obscured behind the overlay.
-        self.close_screenshot_overlay(false);
         self.state.borrow_mut().dialog_open = true;
         self.ui().set_dialog_busy(true);
         let spawned = slint::spawn_local(async move {
@@ -1328,58 +1528,53 @@ impl Controller {
         }
     }
 
-    /// V3: Pin the selected annotated image to an always-on-top floating window.
-    pub(crate) fn overlay_pin_selection(&self, _surface_idx: usize) {
-        let Some((img, _sel, screen_pos, scale)) = self.export_current_selection() else {
-            return;
-        };
-        self.close_screenshot_overlay(false);
-        if let Err(err) = self.open_pin_window(img, Some(screen_pos), scale) {
-            self.error(err);
-        }
-    }
+    /// V2: Open standalone movable OCR & QR result window for `img`.
+    fn open_ocr_popup(
+        &self,
+        img: image::RgbaImage,
+        screen_pos: Option<(i32, i32)>,
+    ) -> Result<(), String> {
+        self.close_ocr_popup();
+        let popup = OcrResultWindow::new().map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        popup.set_platform_font_family("Microsoft YaHei UI".into());
+        connect_ocr_popup_callbacks(&popup);
 
-    /// V2: Run QR detection immediately and offline PP-OCRv6 in background.
-    pub(crate) fn overlay_run_ocr(&self, surface_idx: usize) {
-        let Some((img, sel, _, _)) = self.export_current_selection() else {
-            return;
-        };
         let qr_results = toolbox_screenshot::decode_qr_codes(&img);
+        if let Some(first_qr) = qr_results.first() {
+            popup.set_qr_result_text(first_qr.content.clone().into());
+            popup.set_qr_is_url(first_qr.is_url);
+        }
+
+        popup.show().map_err(|e| e.to_string())?;
+        popup.window().with_winit_window(|win| {
+            win.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
+            #[cfg(windows)]
+            {
+                use winit::platform::windows::WindowExtWindows;
+                win.set_skip_taskbar(true);
+            }
+            if let Some((px, py)) = screen_pos {
+                win.set_outer_position(winit::dpi::PhysicalPosition::new(px, py));
+            }
+            win.focus_window();
+        });
+        popup.window().request_redraw();
+
         let root = toolbox_screenshot::default_models_root();
         let model_info = toolbox_screenshot::model_status(&root);
 
-        let (request_id, downloading, dl_pct) = {
+        let (req_id, downloading, dl_pct) = {
             let mut state = self.state.borrow_mut();
             state.screenshot.ocr_model_info = model_info.clone();
             state.screenshot.ocr_next_request_id += 1;
             let req_id = state.screenshot.ocr_next_request_id;
-            if let Some(session) = state.screenshot.session.as_mut() {
-                session.ocr_request_id = req_id;
-                session.qr_results = qr_results.clone();
-                session.ocr_boxes.clear();
-                if let Some(surface) = session.surfaces.get(surface_idx) {
-                    let (lw, lh) = surface.logical_size;
-                    let (sx2, sy1) = image_to_logical(surface, sel.right(), sel.y);
-                    let px = if sx2 + 372.0 <= lw {
-                        sx2 + 10.0
-                    } else {
-                        (lw - 372.0).max(8.0)
-                    };
-                    let py = sy1.clamp(8.0, (lh - 316.0).max(8.0));
-                    surface.window.set_ocr_panel_x(px);
-                    surface.window.set_ocr_panel_y(py);
-                    surface.window.set_ocr_panel_visible(true);
-                    if let Some(first_qr) = qr_results.first() {
-                        surface
-                            .window
-                            .set_qr_result_text(first_qr.content.clone().into());
-                        surface.window.set_qr_is_url(first_qr.is_url);
-                    } else {
-                        surface.window.set_qr_result_text("".into());
-                        surface.window.set_qr_is_url(false);
-                    }
-                }
-            }
+            state.screenshot.ocr_popup = Some(OcrPopupState {
+                window: popup,
+                image: img.clone(),
+                request_id: req_id,
+                qr_results,
+            });
             (
                 req_id,
                 state.screenshot.ocr_downloading,
@@ -1387,10 +1582,21 @@ impl Controller {
             )
         };
 
+        self.dispatch_ocr_popup_work(req_id, img, model_info.installed, downloading, dl_pct);
+        Ok(())
+    }
+
+    fn dispatch_ocr_popup_work(
+        &self,
+        req_id: u64,
+        img: image::RgbaImage,
+        installed: bool,
+        downloading: bool,
+        dl_pct: i32,
+    ) {
         let locale = self.locale();
         if downloading {
-            self.set_overlay_ocr_ui(
-                surface_idx,
+            self.set_ocr_popup_ui(
                 2,
                 dl_pct,
                 messages::ocr_downloading(dl_pct).render(locale),
@@ -1398,9 +1604,8 @@ impl Controller {
             );
             return;
         }
-        if !model_info.installed {
-            self.set_overlay_ocr_ui(
-                surface_idx,
+        if !installed {
+            self.set_ocr_popup_ui(
                 1,
                 0,
                 messages::ocr_model_required().render(locale),
@@ -1408,106 +1613,116 @@ impl Controller {
             );
             return;
         }
-
-        self.set_overlay_ocr_ui(
-            surface_idx,
-            3,
-            0,
-            messages::ocr_running().render(locale),
-            String::new(),
-        );
+        self.set_ocr_popup_ui(3, 0, messages::ocr_running().render(locale), String::new());
         self.send(Work::RunOcr {
-            request_id,
-            target: crate::worker::OcrTarget::Overlay(surface_idx),
+            request_id: req_id,
+            target: OcrTarget::Overlay(0),
             image: img,
         });
     }
 
-    pub(crate) fn overlay_close_ocr_panel(&self, surface_idx: usize) {
-        {
+    pub(crate) fn retry_ocr_popup(&self) {
+        let root = toolbox_screenshot::default_models_root();
+        let model_info = toolbox_screenshot::model_status(&root);
+        let next = {
             let mut state = self.state.borrow_mut();
-            if let Some(session) = state.screenshot.session.as_mut() {
-                session.ocr_boxes.clear();
-                if let Some(surface) = session.surfaces.get(surface_idx) {
-                    surface.window.set_ocr_panel_visible(false);
-                    surface.window.invoke_focus_canvas();
-                }
+            state.screenshot.ocr_model_info = model_info.clone();
+            state.screenshot.ocr_next_request_id += 1;
+            let req_id = state.screenshot.ocr_next_request_id;
+            let downloading = state.screenshot.ocr_downloading;
+            let dl_pct = state.screenshot.ocr_download_percent;
+            if let Some(popup) = state.screenshot.ocr_popup.as_mut() {
+                popup.request_id = req_id;
+                Some((req_id, popup.image.clone(), downloading, dl_pct))
+            } else {
+                None
             }
+        };
+        if let Some((req_id, img, downloading, dl_pct)) = next {
+            self.dispatch_ocr_popup_work(req_id, img, model_info.installed, downloading, dl_pct);
         }
-        self.redraw_overlay_surface(surface_idx);
     }
 
-    pub(crate) fn overlay_copy_ocr_text(&self, _surface_idx: usize, text: String) {
+    pub(crate) fn close_ocr_popup(&self) {
+        if let Some(popup) = self.state.borrow_mut().screenshot.ocr_popup.take() {
+            let _ = popup.window.hide();
+        }
+        self.schedule_unload();
+    }
+
+    pub(crate) fn drag_ocr_popup(&self) {
+        if let Some(popup) = self.state.borrow().screenshot.ocr_popup.as_ref() {
+            popup.window.window().with_winit_window(|win| {
+                let _ = win.drag_window();
+            });
+        }
+    }
+
+    pub(crate) fn ocr_popup_copy_text(&self, text: String) {
         if text.is_empty() {
             return;
         }
         match toolbox_screenshot::copy_text_to_clipboard(&text) {
-            Ok(()) => self.show_overlay_toast(
-                messages::screenshot_text_copied().render(self.locale()),
-                false,
-            ),
-            Err(err) => self.show_overlay_toast(err, true),
+            Ok(()) => {
+                self.set_ocr_popup_status(messages::screenshot_text_copied().render(self.locale()))
+            }
+            Err(err) => self.set_ocr_popup_status(err),
         }
     }
 
-    pub(crate) fn overlay_copy_qr_text(&self, _surface_idx: usize) {
+    pub(crate) fn ocr_popup_copy_qr(&self) {
         let text = self
             .state
             .borrow()
             .screenshot
-            .session
+            .ocr_popup
             .as_ref()
-            .and_then(|s| s.qr_results.first())
-            .map(|qr| qr.content.clone());
+            .and_then(|p| p.qr_results.first())
+            .map(|q| q.content.clone());
         if let Some(text) = text {
             match toolbox_screenshot::copy_text_to_clipboard(&text) {
-                Ok(()) => self.show_overlay_toast(
-                    messages::screenshot_text_copied().render(self.locale()),
-                    false,
-                ),
-                Err(err) => self.show_overlay_toast(err, true),
+                Ok(()) => self
+                    .set_ocr_popup_status(messages::screenshot_text_copied().render(self.locale())),
+                Err(err) => self.set_ocr_popup_status(err),
             }
         }
     }
 
-    pub(crate) fn overlay_open_qr_url(&self, _surface_idx: usize) {
+    pub(crate) fn ocr_popup_open_qr(&self) {
         let url = self
             .state
             .borrow()
             .screenshot
-            .session
+            .ocr_popup
             .as_ref()
-            .and_then(|s| s.qr_results.first())
-            .filter(|qr| qr.is_url)
-            .map(|qr| qr.content.clone());
+            .and_then(|p| p.qr_results.first())
+            .filter(|q| q.is_url)
+            .map(|q| q.content.clone());
         if let Some(url) = url {
             self.send(Work::OpenTarget(url));
         }
     }
 
-    fn set_overlay_ocr_ui(
-        &self,
-        surface_idx: usize,
-        ocr_state: i32,
-        percent: i32,
-        status: String,
-        result_text: String,
-    ) {
-        if let Some(session) = self.state.borrow().screenshot.session.as_ref()
-            && let Some(surface) = session.surfaces.get(surface_idx)
-        {
-            surface.window.set_ocr_state(ocr_state);
-            surface.window.set_ocr_download_percent(percent);
-            surface.window.set_ocr_status_text(status.into());
+    fn set_ocr_popup_status(&self, status: String) {
+        if let Some(popup) = self.state.borrow().screenshot.ocr_popup.as_ref() {
+            popup.window.set_ocr_status_text(status.into());
+        }
+    }
+
+    fn set_ocr_popup_ui(&self, ocr_state: i32, percent: i32, status: String, result_text: String) {
+        if let Some(popup) = self.state.borrow().screenshot.ocr_popup.as_ref() {
+            popup.window.set_ocr_state(ocr_state);
+            popup.window.set_ocr_download_percent(percent);
+            popup.window.set_ocr_status_text(status.into());
             if !result_text.is_empty() || ocr_state == 4 {
-                surface.window.set_ocr_result_text(result_text.into());
+                popup.window.set_ocr_result_text(result_text.into());
             }
         }
     }
 
-    /// Start downloading PP-OCRv6 offline models on demand (from Settings or Overlay).
-    pub(crate) fn start_ocr_model_download(&self, auto_run_overlay: bool) {
-        let mirror = {
+    /// Start downloading PP-OCRv6 offline models on demand (from Settings or OCR Popup).
+    pub(crate) fn start_ocr_model_download(&self, auto_run_popup: bool) {
+        let (cancel, mirror) = {
             let mut state = self.state.borrow_mut();
             if state.screenshot.ocr_downloading {
                 return;
@@ -1516,32 +1731,19 @@ impl Controller {
             state.screenshot.ocr_downloading = true;
             state.screenshot.ocr_download_percent = 0;
             state.screenshot.ocr_download_cancel = Some(cancel.clone());
-            state.screenshot.ocr_download_auto_run = auto_run_overlay;
-            let mirror = state.config.screenshot.ocr_mirror.clone();
-            (cancel, mirror)
+            state.screenshot.ocr_download_auto_run = auto_run_popup;
+            (cancel, state.config.screenshot.ocr_mirror.clone())
         };
         self.sync_ocr_model_ui();
-        if auto_run_overlay
-            && let Some(idx) = self
-                .state
-                .borrow()
-                .screenshot
-                .session
-                .as_ref()
-                .map(|s| s.active_surface)
-        {
-            self.set_overlay_ocr_ui(
-                idx,
+        if auto_run_popup {
+            self.set_ocr_popup_ui(
                 2,
                 0,
                 messages::ocr_downloading(0).render(self.locale()),
                 String::new(),
             );
         }
-        self.send(Work::DownloadOcrModel {
-            mirror: mirror.1,
-            cancel: mirror.0,
-        });
+        self.send(Work::DownloadOcrModel { mirror, cancel });
     }
 
     pub(crate) fn cancel_ocr_model_download(&self) {
@@ -1584,24 +1786,18 @@ impl Controller {
     }
 
     pub(crate) fn receive_ocr_download_progress(&self, percent: i32, file: String) {
-        let active_idx = {
-            let mut state = self.state.borrow_mut();
-            state.screenshot.ocr_download_percent = percent.clamp(0, 100);
-            state.screenshot.session.as_ref().map(|s| s.active_surface)
-        };
+        self.state.borrow_mut().screenshot.ocr_download_percent = percent.clamp(0, 100);
         self.sync_ocr_model_ui();
-        if let Some(idx) = active_idx {
-            let status = format!(
-                "{} ({})",
-                messages::ocr_downloading(percent).render(self.locale()),
-                file
-            );
-            self.set_overlay_ocr_ui(idx, 2, percent, status, String::new());
-        }
+        let status = format!(
+            "{} ({})",
+            messages::ocr_downloading(percent).render(self.locale()),
+            file
+        );
+        self.set_ocr_popup_ui(2, percent, status, String::new());
     }
 
     pub(crate) fn receive_ocr_download_done(&self, result: Result<OcrModelInfo, String>) {
-        let (auto_run, active_idx) = {
+        let auto_run = {
             let mut state = self.state.borrow_mut();
             state.screenshot.ocr_downloading = false;
             state.screenshot.ocr_download_cancel = None;
@@ -1610,22 +1806,19 @@ impl Controller {
             if let Ok(info) = &result {
                 state.screenshot.ocr_model_info = info.clone();
             }
-            (
-                auto,
-                state.screenshot.session.as_ref().map(|s| s.active_surface),
-            )
+            auto
         };
         self.sync_ocr_model_ui();
         match result {
             Ok(_) => {
                 self.say(messages::ocr_model_downloaded());
-                if auto_run && let Some(idx) = active_idx {
-                    self.overlay_run_ocr(idx);
+                if auto_run {
+                    self.retry_ocr_popup();
                 }
             }
             Err(err) => {
-                if let Some(idx) = active_idx {
-                    self.set_overlay_ocr_ui(idx, 5, 0, err.clone(), String::new());
+                if self.state.borrow().screenshot.ocr_popup.is_some() {
+                    self.set_ocr_popup_ui(5, 0, err, String::new());
                 } else {
                     self.error(err);
                 }
@@ -1637,41 +1830,35 @@ impl Controller {
     pub(crate) fn receive_ocr_result(
         &self,
         request_id: u64,
-        target: crate::worker::OcrTarget,
+        target: OcrTarget,
         result: Result<OcrOutput, String>,
     ) {
         match target {
-            crate::worker::OcrTarget::Overlay(surface_idx) => {
+            OcrTarget::Overlay(_) => {
                 let is_current = self
                     .state
                     .borrow()
                     .screenshot
-                    .session
+                    .ocr_popup
                     .as_ref()
-                    .is_some_and(|s| s.ocr_request_id == request_id);
+                    .is_some_and(|p| p.request_id == request_id);
                 if !is_current {
                     return;
                 }
                 match result {
                     Ok(output) => {
                         let count = output.blocks.len();
-                        if let Some(session) = self.state.borrow_mut().screenshot.session.as_mut() {
-                            session.ocr_boxes = output.blocks.iter().map(|b| b.rect).collect();
-                        }
                         let status = if count == 0 {
                             messages::ocr_no_text_found().render(self.locale())
                         } else {
                             messages::ocr_blocks_found(count).render(self.locale())
                         };
-                        self.set_overlay_ocr_ui(surface_idx, 4, 100, status, output.full_text);
-                        self.redraw_overlay_surface(surface_idx);
+                        self.set_ocr_popup_ui(4, 100, status, output.full_text);
                     }
-                    Err(err) => {
-                        self.set_overlay_ocr_ui(surface_idx, 5, 0, err, String::new());
-                    }
+                    Err(err) => self.set_ocr_popup_ui(5, 0, err, String::new()),
                 }
             }
-            crate::worker::OcrTarget::Pin(pin_id) => {
+            OcrTarget::Pin(pin_id) => {
                 self.receive_pin_ocr_result(pin_id, result);
             }
         }
@@ -1764,18 +1951,6 @@ fn connect_overlay_callbacks(overlay: &ScreenshotOverlayWindow) {
         with_controller(|c| c.overlay_cancel_text(idx as usize));
     });
     overlay.on_run_ocr(|idx| with_controller(|c| c.overlay_run_ocr(idx as usize)));
-    overlay.on_download_ocr_model(|_idx| {
-        with_controller(|c| c.start_ocr_model_download(true));
-    });
-    overlay.on_cancel_ocr_download(|_idx| {
-        with_controller(Controller::cancel_ocr_model_download);
-    });
-    overlay.on_copy_ocr_text(|idx, text| {
-        with_controller(|c| c.overlay_copy_ocr_text(idx as usize, text.into()));
-    });
-    overlay.on_copy_qr_text(|idx| with_controller(|c| c.overlay_copy_qr_text(idx as usize)));
-    overlay.on_open_qr_url(|idx| with_controller(|c| c.overlay_open_qr_url(idx as usize)));
-    overlay.on_close_ocr_panel(|idx| with_controller(|c| c.overlay_close_ocr_panel(idx as usize)));
     overlay.on_pin_selection(|idx| with_controller(|c| c.overlay_pin_selection(idx as usize)));
     overlay.on_quick_save(|idx| with_controller(|c| c.overlay_quick_save(idx as usize)));
     overlay.on_save_as(|idx| with_controller(|c| c.overlay_save_as(idx as usize)));
@@ -1783,6 +1958,21 @@ fn connect_overlay_callbacks(overlay: &ScreenshotOverlayWindow) {
     overlay.on_cancel_overlay(|_idx| with_controller(|c| c.close_screenshot_overlay(true)));
     overlay.window().on_close_requested(|| {
         with_controller(|c| c.close_screenshot_overlay(true));
+        slint::CloseRequestResponse::HideWindow
+    });
+}
+
+fn connect_ocr_popup_callbacks(popup: &OcrResultWindow) {
+    popup.on_drag_window(|| with_controller(Controller::drag_ocr_popup));
+    popup.on_download_ocr_model(|| with_controller(|c| c.start_ocr_model_download(true)));
+    popup.on_cancel_ocr_download(|| with_controller(Controller::cancel_ocr_model_download));
+    popup.on_retry_ocr(|| with_controller(Controller::retry_ocr_popup));
+    popup.on_copy_ocr_text(|text| with_controller(|c| c.ocr_popup_copy_text(text.into())));
+    popup.on_copy_qr_text(|| with_controller(Controller::ocr_popup_copy_qr));
+    popup.on_open_qr_url(|| with_controller(Controller::ocr_popup_open_qr));
+    popup.on_close_window(|| with_controller(Controller::close_ocr_popup));
+    popup.window().on_close_requested(|| {
+        with_controller(Controller::close_ocr_popup);
         slint::CloseRequestResponse::HideWindow
     });
 }

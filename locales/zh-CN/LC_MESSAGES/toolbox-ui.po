@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Sean Toolbox\n"
 "Report-Msgid-Bugs-To: https://github.com/sean2077/sean-toolbox/issues\n"
-"POT-Creation-Date: 2026-12-19 10:20+0000\n"
+"POT-Creation-Date: 2026-12-19 11:26+0000\n"
 "PO-Revision-Date: 2026-11-07 19:07+0800\n"
 "Last-Translator: Sean Toolbox contributors\n"
 "Language-Team: Simplified Chinese\n"
@@ -1327,177 +1327,197 @@ msgctxt "ui.dialog.file_chooser_hint"
 msgid "Continue in the file chooser"
 msgstr "请在文件选择窗口中继续"
 
-#: crates/toolbox-ui/ui/pin.slint:180
+#: crates/toolbox-ui/ui/pin.slint:186
 msgctxt "ui.pin.copy"
 msgid "Copy image"
 msgstr "复制图片"
 
-#: crates/toolbox-ui/ui/pin.slint:181
+#: crates/toolbox-ui/ui/pin.slint:187
 msgctxt "ui.pin.save"
 msgid "Save as…"
 msgstr "另存为…"
 
-#: crates/toolbox-ui/ui/pin.slint:182
+#: crates/toolbox-ui/ui/pin.slint:188
 msgctxt "ui.pin.ocr"
 msgid "OCR / QR"
 msgstr "识别文字 / 二维码"
 
-#: crates/toolbox-ui/ui/pin.slint:183
+#: crates/toolbox-ui/ui/pin.slint:189
 msgctxt "ui.pin.reset_zoom"
 msgid "Reset 100%"
 msgstr "还原 100%"
 
-#: crates/toolbox-ui/ui/pin.slint:192
+#: crates/toolbox-ui/ui/pin.slint:198
 msgctxt "ui.pin.close"
 msgid "Close pin"
 msgstr "关闭贴图"
 
-#: crates/toolbox-ui/ui/pin.slint:212
+#: crates/toolbox-ui/ui/pin.slint:218
 msgctxt "ui.screenshot.ocr_panel_title"
 msgid "Text & QR Recognition"
 msgstr "文字与二维码识别"
 
-#: crates/toolbox-ui/ui/pin.slint:219
+#: crates/toolbox-ui/ui/pin.slint:225
 msgctxt "ui.screenshot.copy_all_text"
 msgid "Copy text"
 msgstr "复制文字"
 
-#: crates/toolbox-ui/ui/screenshot.slint:273
+#: crates/toolbox-ui/ui/screenshot.slint:390
 msgctxt "ui.screenshot.text_placeholder"
 msgid "Type annotation…"
 msgstr "输入文字标注…"
 
-#: crates/toolbox-ui/ui/screenshot.slint:309
-msgctxt "ui.screenshot.tool_select"
-msgid "Move"
-msgstr "移动"
+#: crates/toolbox-ui/ui/screenshot.slint:397
+msgctxt "ui.screenshot.commit_text"
+msgid "Confirm text (Enter)"
+msgstr "确认文字（Enter）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:310
-msgctxt "ui.screenshot.tool_rect"
-msgid "Rect"
-msgstr "矩形"
+#: crates/toolbox-ui/ui/screenshot.slint:402
+msgctxt "ui.screenshot.cancel"
+msgid "Cancel (Esc)"
+msgstr "取消（Esc）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:311
-msgctxt "ui.screenshot.tool_ellipse"
-msgid "Oval"
-msgstr "椭圆"
+#: crates/toolbox-ui/ui/screenshot.slint:429
+msgctxt "ui.screenshot.tip_select"
+msgid "Move / Select (1)"
+msgstr "移动 / 选择标注（1）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:312
-msgctxt "ui.screenshot.tool_arrow"
-msgid "Arrow"
-msgstr "箭头"
+#: crates/toolbox-ui/ui/screenshot.slint:430
+msgctxt "ui.screenshot.tip_rect"
+msgid "Rectangle (2)"
+msgstr "矩形（2）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:313
-msgctxt "ui.screenshot.tool_brush"
-msgid "Pen"
-msgstr "画笔"
+#: crates/toolbox-ui/ui/screenshot.slint:431
+msgctxt "ui.screenshot.tip_ellipse"
+msgid "Ellipse (3)"
+msgstr "椭圆（3）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:314
-msgctxt "ui.screenshot.tool_highlight"
-msgid "Mark"
-msgstr "荧光"
+#: crates/toolbox-ui/ui/screenshot.slint:432
+msgctxt "ui.screenshot.tip_arrow"
+msgid "Arrow (4)"
+msgstr "箭头（4）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:315
-msgctxt "ui.screenshot.tool_text"
-msgid "Text"
-msgstr "文字"
+#: crates/toolbox-ui/ui/screenshot.slint:433
+msgctxt "ui.screenshot.tip_brush"
+msgid "Brush (5)"
+msgstr "画笔（5）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:316
-msgctxt "ui.screenshot.tool_mosaic"
-msgid "Mosaic"
-msgstr "打码"
+#: crates/toolbox-ui/ui/screenshot.slint:434
+msgctxt "ui.screenshot.tip_highlight"
+msgid "Highlighter (6)"
+msgstr "荧光笔（6）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:317
-msgctxt "ui.screenshot.tool_step"
-msgid "1·2·3"
-msgstr "序号"
+#: crates/toolbox-ui/ui/screenshot.slint:435
+msgctxt "ui.screenshot.tip_text"
+msgid "Text (7)"
+msgstr "文字（7）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:323
-msgctxt "ui.screenshot.delete"
-msgid "Del"
-msgstr "删除"
+#: crates/toolbox-ui/ui/screenshot.slint:436
+msgctxt "ui.screenshot.tip_mosaic"
+msgid "Mosaic / Blur (8)"
+msgstr "马赛克 / 模糊（8）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:327
-msgctxt "ui.screenshot.ocr"
-msgid "OCR"
-msgstr "识别"
+#: crates/toolbox-ui/ui/screenshot.slint:437
+msgctxt "ui.screenshot.tip_step"
+msgid "Step number (9)"
+msgstr "序号标注（9）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:328
-msgctxt "ui.screenshot.pin"
-msgid "Pin"
-msgstr "贴图"
+#: crates/toolbox-ui/ui/screenshot.slint:441
+msgctxt "ui.screenshot.tip_undo"
+msgid "Undo (Ctrl+Z)"
+msgstr "撤销（Ctrl+Z）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:329
-msgctxt "ui.screenshot.quick_save"
-msgid "Quick"
-msgstr "快存"
+#: crates/toolbox-ui/ui/screenshot.slint:442
+msgctxt "ui.screenshot.tip_redo"
+msgid "Redo (Ctrl+Y)"
+msgstr "重做（Ctrl+Y）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:330
-msgctxt "ui.screenshot.save"
-msgid "Save"
-msgstr "保存"
+#: crates/toolbox-ui/ui/screenshot.slint:443
+msgctxt "ui.screenshot.tip_delete"
+msgid "Delete selected (Del)"
+msgstr "删除选中标注（Del）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:335
-msgctxt "ui.screenshot.done"
-msgid "✓ Copy"
-msgstr "✓ 复制"
+#: crates/toolbox-ui/ui/screenshot.slint:447
+msgctxt "ui.screenshot.tip_ocr"
+msgid "Recognize text & QR (O)"
+msgstr "识别文字 / 二维码（O）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:359
+#: crates/toolbox-ui/ui/screenshot.slint:448
+msgctxt "ui.screenshot.tip_pin"
+msgid "Pin to screen (P)"
+msgstr "贴图置顶（P）"
+
+#: crates/toolbox-ui/ui/screenshot.slint:449
+msgctxt "ui.screenshot.tip_quicksave"
+msgid "Quick save (Ctrl+Shift+S)"
+msgstr "快速保存（Ctrl+Shift+S）"
+
+#: crates/toolbox-ui/ui/screenshot.slint:450
+msgctxt "ui.screenshot.tip_save"
+msgid "Save as… (Ctrl+S)"
+msgstr "另存为…（Ctrl+S）"
+
+#: crates/toolbox-ui/ui/screenshot.slint:455
+msgctxt "ui.screenshot.tip_done"
+msgid "Copy to clipboard (Enter / Double-click)"
+msgstr "复制到剪贴板（Enter / 双击）"
+
+#: crates/toolbox-ui/ui/screenshot.slint:480
 msgctxt "ui.screenshot.mosaic_pixelate"
 msgid "Pixelate"
 msgstr "马赛克"
 
-#: crates/toolbox-ui/ui/screenshot.slint:360
+#: crates/toolbox-ui/ui/screenshot.slint:481
 msgctxt "ui.screenshot.mosaic_blur"
 msgid "Blur"
 msgstr "模糊"
 
-#: crates/toolbox-ui/ui/screenshot.slint:379
+#: crates/toolbox-ui/ui/screenshot.slint:500
 msgctxt "ui.screenshot.size_s"
 msgid "S"
 msgstr "细"
 
-#: crates/toolbox-ui/ui/screenshot.slint:380
+#: crates/toolbox-ui/ui/screenshot.slint:501
 msgctxt "ui.screenshot.size_m"
 msgid "M"
 msgstr "中"
 
-#: crates/toolbox-ui/ui/screenshot.slint:381
+#: crates/toolbox-ui/ui/screenshot.slint:502
 msgctxt "ui.screenshot.size_l"
 msgid "L"
 msgstr "粗"
 
-#: crates/toolbox-ui/ui/screenshot.slint:427
+#: crates/toolbox-ui/ui/screenshot.slint:625
 msgctxt "ui.screenshot.qr_detected"
 msgid "QR Code Detected"
 msgstr "已识别二维码"
 
-#: crates/toolbox-ui/ui/screenshot.slint:440
+#: crates/toolbox-ui/ui/screenshot.slint:644
 msgctxt "ui.screenshot.copy_qr"
 msgid "Copy QR"
 msgstr "复制内容"
 
-#: crates/toolbox-ui/ui/screenshot.slint:441
+#: crates/toolbox-ui/ui/screenshot.slint:654
 msgctxt "ui.screenshot.open_url"
 msgid "Open link"
 msgstr "打开链接"
 
-#: crates/toolbox-ui/ui/screenshot.slint:462
+#: crates/toolbox-ui/ui/screenshot.slint:682
 msgctxt "ui.screenshot.download_ocr"
 msgid "Download Offline OCR Model (~30 MB)"
 msgstr "下载离线 OCR 模型（约 30 MB）"
 
-#: crates/toolbox-ui/ui/screenshot.slint:496
+#: crates/toolbox-ui/ui/screenshot.slint:720
 msgctxt "ui.screenshot.cancel_download"
 msgid "Cancel download"
 msgstr "取消下载"
 
-#: crates/toolbox-ui/ui/screenshot.slint:513
+#: crates/toolbox-ui/ui/screenshot.slint:736
 msgctxt "ui.screenshot.ocr_running"
 msgid "Recognizing text offline…"
 msgstr "正在离线识别文字…"
 
-#: crates/toolbox-ui/ui/screenshot.slint:562
+#: crates/toolbox-ui/ui/screenshot.slint:793
 msgctxt "ui.screenshot.retry_ocr"
 msgid "Retry"
 msgstr "重试"
@@ -2795,6 +2815,66 @@ msgctxt "rust.ocr_blocks_found"
 msgid "{count} text block recognized"
 msgid_plural "{count} text blocks recognized"
 msgstr[0] "已识别 {count} 处文字"
+
+#~ msgctxt "ui.screenshot.tool_select"
+#~ msgid "Move"
+#~ msgstr "移动"
+
+#~ msgctxt "ui.screenshot.tool_rect"
+#~ msgid "Rect"
+#~ msgstr "矩形"
+
+#~ msgctxt "ui.screenshot.tool_ellipse"
+#~ msgid "Oval"
+#~ msgstr "椭圆"
+
+#~ msgctxt "ui.screenshot.tool_arrow"
+#~ msgid "Arrow"
+#~ msgstr "箭头"
+
+#~ msgctxt "ui.screenshot.tool_brush"
+#~ msgid "Pen"
+#~ msgstr "画笔"
+
+#~ msgctxt "ui.screenshot.tool_highlight"
+#~ msgid "Mark"
+#~ msgstr "荧光"
+
+#~ msgctxt "ui.screenshot.tool_text"
+#~ msgid "Text"
+#~ msgstr "文字"
+
+#~ msgctxt "ui.screenshot.tool_mosaic"
+#~ msgid "Mosaic"
+#~ msgstr "打码"
+
+#~ msgctxt "ui.screenshot.tool_step"
+#~ msgid "1·2·3"
+#~ msgstr "序号"
+
+#~ msgctxt "ui.screenshot.delete"
+#~ msgid "Del"
+#~ msgstr "删除"
+
+#~ msgctxt "ui.screenshot.ocr"
+#~ msgid "OCR"
+#~ msgstr "识别"
+
+#~ msgctxt "ui.screenshot.pin"
+#~ msgid "Pin"
+#~ msgstr "贴图"
+
+#~ msgctxt "ui.screenshot.quick_save"
+#~ msgid "Quick"
+#~ msgstr "快存"
+
+#~ msgctxt "ui.screenshot.save"
+#~ msgid "Save"
+#~ msgstr "保存"
+
+#~ msgctxt "ui.screenshot.done"
+#~ msgid "✓ Copy"
+#~ msgstr "✓ 复制"
 
 #~ msgctxt "ui.clipboard.mode_field"
 #~ msgid "Transfer timing"

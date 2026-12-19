@@ -1,45 +1,45 @@
 import { LineEdit, TextEdit, Spinner } from "std-widgets.slint";
-import { Theme } from "components.slint";
+import { Hint } from "components.slint";
 
-component ToolChip inherits Rectangle {
-    in property <string> label;
-    in property <string> hint;
+component IconToolButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> tip;
     in property <bool> active: false;
-    in property <bool> accent: false;
+    in property <bool> confirm: false;
     in property <bool> danger: false;
     in property <bool> enabled: true;
     callback clicked();
 
+    width: 30px;
     height: 30px;
-    min-width: 30px;
     border-radius: 6px;
     background: !root.enabled ? transparent
-        : root.accent ? (touch.has-hover ? #2563EB : #3B82F6)
-        : root.danger ? (touch.has-hover ? #DC2626 : #EF444428)
-        : root.active ? #3B82F6
+        : root.confirm ? (touch.has-hover ? #16A34A : #22C55E)
+        : root.danger ? (touch.has-hover ? #DC2626 : transparent)
+        : root.active ? #2563EB
         : touch.has-hover ? #FFFFFF22
         : transparent;
 
-    HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        alignment: center;
-        Text {
-            text: root.label;
-            font-size: 12px;
-            font-weight: root.active || root.accent ? 600 : 500;
-            color: !root.enabled ? #94A3B866
-                : root.danger && !touch.has-hover ? #FCA5A5
-                : #F8FAFC;
-            vertical-alignment: center;
-            horizontal-alignment: center;
-        }
+    Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 17px;
+        height: 17px;
+        source: root.icon;
+        colorize: !root.enabled ? #94A3B855
+            : root.confirm ? #FFFFFF
+            : root.danger && !touch.has-hover ? #F87171
+            : #F8FAFC;
     }
 
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+
+    Tooltip {
+        if root.tip != "": Hint { text: root.tip; }
     }
 }
 
@@ -70,11 +70,55 @@ component ColorDot inherits Rectangle {
     }
 }
 
+component SizeDot inherits Rectangle {
+    in property <length> dot-size: 8px;
+    in property <bool> selected: false;
+    in property <string> tip;
+    callback clicked();
+
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: root.selected ? #2563EB : touch.has-hover ? #FFFFFF22 : transparent;
+
+    Rectangle {
+        x: (parent.width - root.dot-size) / 2;
+        y: (parent.height - root.dot-size) / 2;
+        width: root.dot-size;
+        height: root.dot-size;
+        border-radius: root.dot-size / 2;
+        background: #F8FAFC;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Tooltip {
+        if root.tip != "": Hint { text: root.tip; }
+    }
+}
+
+component HandleDot inherits Rectangle {
+    in property <length> cx;
+    in property <length> cy;
+    in property <MouseCursor> cursor: default;
+    x: root.cx - 4.5px;
+    y: root.cy - 4.5px;
+    width: 9px;
+    height: 9px;
+    border-radius: 4.5px;
+    background: #FFFFFF;
+    border-width: 1.5px;
+    border-color: #2596FF;
+}
+
 export component ScreenshotOverlayWindow inherits Window {
     title: "Sean Toolbox · Screenshot";
     no-frame: true;
     always-on-top: true;
-    background: #000000;
+    background: transparent;
     in property <length> target-width: 100px;
     in property <length> target-height: 100px;
     preferred-width: root.target-width;
@@ -87,8 +131,21 @@ export component ScreenshotOverlayWindow inherits Window {
     default-font-size: 13px;
 
     in property <int> overlay-index: 0;
-    in property <image> canvas-image;
+    // Live transparent overlay cutout rectangle in logical coordinates
+    in property <bool> cutout-visible: false;
+    in property <length> cutout-x: 0px;
+    in property <length> cutout-y: 0px;
+    in property <length> cutout-w: 0px;
+    in property <length> cutout-h: 0px;
     in property <bool> has-selection: false;
+
+    // Transparent vector annotations layer positioned over the selection cutout
+    in property <bool> annotations-visible: false;
+    in property <image> annotations-image;
+
+    // Cursor kind: 0=crosshair, 1=move, 2=nwse, 3=nesw, 4=ns, 5=ew, 6=default
+    in property <int> cursor-kind: 0;
+
     in property <bool> toolbar-visible: false;
     in property <length> toolbar-x: 0px;
     in property <length> toolbar-y: 0px;
@@ -120,21 +177,9 @@ export component ScreenshotOverlayWindow inherits Window {
     in property <length> text-editor-y: 40px;
     in-out property <string> text-editor-value;
 
-    // Toast feedback (color copied, saved path, error)
+    // Toast feedback (color copied, error)
     in property <string> toast-text;
     in property <bool> toast-error: false;
-
-    // V2 OCR & QR panel
-    in-out property <bool> ocr-panel-visible: false;
-    in property <length> ocr-panel-x: 40px;
-    in property <length> ocr-panel-y: 40px;
-    // 0=Idle, 1=NeedModel, 2=Downloading, 3=Running, 4=Ready, 5=Error
-    in property <int> ocr-state: 0;
-    in property <int> ocr-download-percent: 0;
-    in property <string> ocr-status-text;
-    in-out property <string> ocr-result-text;
-    in property <string> qr-result-text;
-    in property <bool> qr-is-url: false;
 
     callback pointer-moved(int, float, float, float, float);
     callback pointer-pressed(int, int, float, float, float, float);
@@ -150,12 +195,6 @@ export component ScreenshotOverlayWindow inherits Window {
     callback commit-text-editor(int, string);
     callback cancel-text-editor(int);
     callback run-ocr(int);
-    callback download-ocr-model(int);
-    callback cancel-ocr-download(int);
-    callback copy-ocr-text(int, string);
-    callback copy-qr-text(int);
-    callback open-qr-url(int);
-    callback close-ocr-panel(int);
     callback pin-selection(int);
     callback quick-save(int);
     callback save-as(int);
@@ -191,17 +230,88 @@ export component ScreenshotOverlayWindow inherits Window {
             accept
         }
 
-        Image {
-            width: 100%;
-            height: 100%;
-            source: root.canvas-image;
+        // 4 translucent dim veil rectangles framing the live transparent cutout
+        if !root.cutout-visible: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            background: #00000068;
+        }
+        if root.cutout-visible: Rectangle {
+            // Top veil
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: max(0px, root.cutout-y);
+            background: #00000072;
+        }
+        if root.cutout-visible: Rectangle {
+            // Bottom veil
+            x: 0px;
+            y: root.cutout-y + root.cutout-h;
+            width: parent.width;
+            height: max(0px, parent.height - root.cutout-y - root.cutout-h);
+            background: #00000072;
+        }
+        if root.cutout-visible: Rectangle {
+            // Left veil
+            x: 0px;
+            y: root.cutout-y;
+            width: max(0px, root.cutout-x);
+            height: root.cutout-h;
+            background: #00000072;
+        }
+        if root.cutout-visible: Rectangle {
+            // Right veil
+            x: root.cutout-x + root.cutout-w;
+            y: root.cutout-y;
+            width: max(0px, parent.width - root.cutout-x - root.cutout-w);
+            height: root.cutout-h;
+            background: #00000072;
+        }
+
+        // Transparent vector annotations layer rendered right over the live selection
+        if root.annotations-visible && root.cutout-visible: Image {
+            x: root.cutout-x;
+            y: root.cutout-y;
+            width: root.cutout-w;
+            height: root.cutout-h;
+            source: root.annotations-image;
             image-fit: fill;
         }
+
+        // Crisp native selection / hover outline
+        if root.cutout-visible: Rectangle {
+            x: root.cutout-x;
+            y: root.cutout-y;
+            width: root.cutout-w;
+            height: root.cutout-h;
+            background: transparent;
+            border-width: root.has-selection ? 2px : 2.5px;
+            border-color: #2596FF;
+        }
+
+        // 8 crisp resize handles when selection is locked
+        if root.has-selection && root.cutout-visible: HandleDot { cx: root.cutout-x; cy: root.cutout-y; }
+        if root.has-selection && root.cutout-visible: HandleDot { cx: root.cutout-x + root.cutout-w / 2; cy: root.cutout-y; }
+        if root.has-selection && root.cutout-visible: HandleDot { cx: root.cutout-x + root.cutout-w; cy: root.cutout-y; }
+        if root.has-selection && root.cutout-visible: HandleDot { cx: root.cutout-x + root.cutout-w; cy: root.cutout-y + root.cutout-h / 2; }
+        if root.has-selection && root.cutout-visible: HandleDot { cx: root.cutout-x + root.cutout-w; cy: root.cutout-y + root.cutout-h; }
+        if root.has-selection && root.cutout-visible: HandleDot { cx: root.cutout-x + root.cutout-w / 2; cy: root.cutout-y + root.cutout-h; }
+        if root.has-selection && root.cutout-visible: HandleDot { cx: root.cutout-x; cy: root.cutout-y + root.cutout-h; }
+        if root.has-selection && root.cutout-visible: HandleDot { cx: root.cutout-x; cy: root.cutout-y + root.cutout-h / 2; }
 
         canvas-touch := TouchArea {
             width: 100%;
             height: 100%;
-            mouse-cursor: root.has-selection && root.active-tool == 0 ? default : crosshair;
+            mouse-cursor: root.cursor-kind == 1 ? move
+                : root.cursor-kind == 2 ? nwse-resize
+                : root.cursor-kind == 3 ? nesw-resize
+                : root.cursor-kind == 4 ? ns-resize
+                : root.cursor-kind == 5 ? ew-resize
+                : root.cursor-kind == 6 ? default
+                : crosshair;
             moved => {
                 root.pointer-moved(
                     root.overlay-index,
@@ -239,13 +349,13 @@ export component ScreenshotOverlayWindow inherits Window {
             }
         }
 
-        // Dimension / smart-region pill above selection
+        // Dimension pill above selection / hover rect
         if root.dim-badge-visible && root.dim-badge-text != "": Rectangle {
             x: root.dim-badge-x;
             y: root.dim-badge-y;
             height: 24px;
             border-radius: 5px;
-            background: #0F172ADD;
+            background: #0F172AE0;
             border-width: 1px;
             border-color: #FFFFFF22;
             HorizontalLayout {
@@ -266,10 +376,10 @@ export component ScreenshotOverlayWindow inherits Window {
             visible: root.text-editor-visible;
             x: root.text-editor-x;
             y: root.text-editor-y;
-            width: 280px;
-            height: 40px;
+            width: 270px;
+            height: 38px;
             border-radius: 7px;
-            background: #0F172AF0;
+            background: #141923F2;
             border-width: 1.5px;
             border-color: #38BDF8;
             HorizontalLayout {
@@ -281,90 +391,94 @@ export component ScreenshotOverlayWindow inherits Window {
                     horizontal-stretch: 1;
                     accepted => { root.commit-text-editor(root.overlay-index, root.text-editor-value); }
                 }
-                ToolChip {
-                    label: "✓";
-                    accent: true;
+                IconToolButton {
+                    icon: @image-url("icons/check.svg");
+                    confirm: true;
+                    tip: @tr("ui.screenshot.commit_text" => "Confirm text (Enter)");
                     clicked => { root.commit-text-editor(root.overlay-index, root.text-editor-value); }
                 }
-                ToolChip {
-                    label: "×";
+                IconToolButton {
+                    icon: @image-url("icons/close.svg");
+                    tip: @tr("ui.screenshot.cancel" => "Cancel (Esc)");
                     clicked => { root.cancel-text-editor(root.overlay-index); }
                 }
             }
         }
 
-        // Floating WeChat/Feishu-style main toolbar
+        // Compact icon-only floating toolbar (WeChat / Feishu / Snipaste style)
         if root.toolbar-visible: Rectangle {
             x: root.toolbar-x;
             y: root.toolbar-y;
-            height: 40px;
+            height: 38px;
             border-radius: 8px;
-            background: #141923EE;
+            background: #181E29F2;
             border-width: 1px;
-            border-color: #FFFFFF28;
+            border-color: #FFFFFF26;
             drop-shadow-blur: 14px;
             drop-shadow-color: #00000077;
             drop-shadow-offset-y: 4px;
 
             HorizontalLayout {
-                padding-left: 6px;
-                padding-right: 6px;
-                padding-top: 5px;
-                padding-bottom: 5px;
+                padding-left: 5px;
+                padding-right: 5px;
+                padding-top: 4px;
+                padding-bottom: 4px;
                 spacing: 2px;
+                alignment: center;
 
-                ToolChip { label: @tr("ui.screenshot.tool_select" => "Move"); active: root.active-tool == 0; clicked => { root.select-tool(root.overlay-index, 0); } }
-                ToolChip { label: @tr("ui.screenshot.tool_rect" => "Rect"); active: root.active-tool == 1; clicked => { root.select-tool(root.overlay-index, 1); } }
-                ToolChip { label: @tr("ui.screenshot.tool_ellipse" => "Oval"); active: root.active-tool == 2; clicked => { root.select-tool(root.overlay-index, 2); } }
-                ToolChip { label: @tr("ui.screenshot.tool_arrow" => "Arrow"); active: root.active-tool == 3; clicked => { root.select-tool(root.overlay-index, 3); } }
-                ToolChip { label: @tr("ui.screenshot.tool_brush" => "Pen"); active: root.active-tool == 4; clicked => { root.select-tool(root.overlay-index, 4); } }
-                ToolChip { label: @tr("ui.screenshot.tool_highlight" => "Mark"); active: root.active-tool == 5; clicked => { root.select-tool(root.overlay-index, 5); } }
-                ToolChip { label: @tr("ui.screenshot.tool_text" => "Text"); active: root.active-tool == 6; clicked => { root.select-tool(root.overlay-index, 6); } }
-                ToolChip { label: @tr("ui.screenshot.tool_mosaic" => "Mosaic"); active: root.active-tool == 7; clicked => { root.select-tool(root.overlay-index, 7); } }
-                ToolChip { label: @tr("ui.screenshot.tool_step" => "1·2·3"); active: root.active-tool == 8; clicked => { root.select-tool(root.overlay-index, 8); } }
+                IconToolButton { icon: @image-url("icons/ss-select.svg"); active: root.active-tool == 0; tip: @tr("ui.screenshot.tip_select" => "Move / Select (1)"); clicked => { root.select-tool(root.overlay-index, 0); } }
+                IconToolButton { icon: @image-url("icons/ss-rect.svg"); active: root.active-tool == 1; tip: @tr("ui.screenshot.tip_rect" => "Rectangle (2)"); clicked => { root.select-tool(root.overlay-index, 1); } }
+                IconToolButton { icon: @image-url("icons/ss-ellipse.svg"); active: root.active-tool == 2; tip: @tr("ui.screenshot.tip_ellipse" => "Ellipse (3)"); clicked => { root.select-tool(root.overlay-index, 2); } }
+                IconToolButton { icon: @image-url("icons/ss-arrow.svg"); active: root.active-tool == 3; tip: @tr("ui.screenshot.tip_arrow" => "Arrow (4)"); clicked => { root.select-tool(root.overlay-index, 3); } }
+                IconToolButton { icon: @image-url("icons/ss-brush.svg"); active: root.active-tool == 4; tip: @tr("ui.screenshot.tip_brush" => "Brush (5)"); clicked => { root.select-tool(root.overlay-index, 4); } }
+                IconToolButton { icon: @image-url("icons/ss-highlight.svg"); active: root.active-tool == 5; tip: @tr("ui.screenshot.tip_highlight" => "Highlighter (6)"); clicked => { root.select-tool(root.overlay-index, 5); } }
+                IconToolButton { icon: @image-url("icons/ss-text.svg"); active: root.active-tool == 6; tip: @tr("ui.screenshot.tip_text" => "Text (7)"); clicked => { root.select-tool(root.overlay-index, 6); } }
+                IconToolButton { icon: @image-url("icons/ss-mosaic.svg"); active: root.active-tool == 7; tip: @tr("ui.screenshot.tip_mosaic" => "Mosaic / Blur (8)"); clicked => { root.select-tool(root.overlay-index, 7); } }
+                IconToolButton { icon: @image-url("icons/ss-step.svg"); active: root.active-tool == 8; tip: @tr("ui.screenshot.tip_step" => "Step number (9)"); clicked => { root.select-tool(root.overlay-index, 8); } }
 
-                Rectangle { width: 1px; height: 20px; background: #FFFFFF26; }
+                Rectangle { width: 1px; height: 18px; background: #FFFFFF24; }
 
-                ToolChip { label: "↶"; enabled: root.can-undo; clicked => { root.undo(root.overlay-index); } }
-                ToolChip { label: "↷"; enabled: root.can-redo; clicked => { root.redo(root.overlay-index); } }
-                if root.has-selected-annotation: ToolChip { label: @tr("ui.screenshot.delete" => "Del"); danger: true; clicked => { root.delete-annotation(root.overlay-index); } }
+                IconToolButton { icon: @image-url("icons/ss-undo.svg"); enabled: root.can-undo; tip: @tr("ui.screenshot.tip_undo" => "Undo (Ctrl+Z)"); clicked => { root.undo(root.overlay-index); } }
+                IconToolButton { icon: @image-url("icons/ss-redo.svg"); enabled: root.can-redo; tip: @tr("ui.screenshot.tip_redo" => "Redo (Ctrl+Y)"); clicked => { root.redo(root.overlay-index); } }
+                if root.has-selected-annotation: IconToolButton { icon: @image-url("icons/trash.svg"); danger: true; tip: @tr("ui.screenshot.tip_delete" => "Delete selected (Del)"); clicked => { root.delete-annotation(root.overlay-index); } }
 
-                Rectangle { width: 1px; height: 20px; background: #FFFFFF26; }
+                Rectangle { width: 1px; height: 18px; background: #FFFFFF24; }
 
-                ToolChip { label: @tr("ui.screenshot.ocr" => "OCR"); active: root.ocr-panel-visible; clicked => { root.run-ocr(root.overlay-index); } }
-                ToolChip { label: @tr("ui.screenshot.pin" => "Pin"); clicked => { root.pin-selection(root.overlay-index); } }
-                ToolChip { label: @tr("ui.screenshot.quick_save" => "Quick"); clicked => { root.quick-save(root.overlay-index); } }
-                ToolChip { label: @tr("ui.screenshot.save" => "Save"); clicked => { root.save-as(root.overlay-index); } }
+                IconToolButton { icon: @image-url("icons/ss-ocr.svg"); tip: @tr("ui.screenshot.tip_ocr" => "Recognize text & QR (O)"); clicked => { root.run-ocr(root.overlay-index); } }
+                IconToolButton { icon: @image-url("icons/ss-pin.svg"); tip: @tr("ui.screenshot.tip_pin" => "Pin to screen (P)"); clicked => { root.pin-selection(root.overlay-index); } }
+                IconToolButton { icon: @image-url("icons/ss-quicksave.svg"); tip: @tr("ui.screenshot.tip_quicksave" => "Quick save (Ctrl+Shift+S)"); clicked => { root.quick-save(root.overlay-index); } }
+                IconToolButton { icon: @image-url("icons/download.svg"); tip: @tr("ui.screenshot.tip_save" => "Save as… (Ctrl+S)"); clicked => { root.save-as(root.overlay-index); } }
 
-                Rectangle { width: 1px; height: 20px; background: #FFFFFF26; }
+                Rectangle { width: 1px; height: 18px; background: #FFFFFF24; }
 
-                ToolChip { label: "×"; danger: true; clicked => { root.cancel-overlay(root.overlay-index); } }
-                ToolChip { label: @tr("ui.screenshot.done" => "✓ Copy"); accent: true; clicked => { root.copy-and-finish(root.overlay-index); } }
+                IconToolButton { icon: @image-url("icons/close.svg"); danger: true; tip: @tr("ui.screenshot.cancel" => "Cancel (Esc)"); clicked => { root.cancel-overlay(root.overlay-index); } }
+                IconToolButton { icon: @image-url("icons/check.svg"); confirm: true; tip: @tr("ui.screenshot.tip_done" => "Copy to clipboard (Enter / Double-click)"); clicked => { root.copy-and-finish(root.overlay-index); } }
             }
         }
 
-        // Style sub-bar (colors, stroke size, mosaic/blur mode)
+        // Compact style sub-bar (visual dot sizes, color swatches, mosaic/blur icons)
         if root.toolbar-visible && root.stylebar-visible: Rectangle {
             x: root.stylebar-x;
             y: root.stylebar-y;
             height: 34px;
             border-radius: 7px;
-            background: #141923EE;
+            background: #181E29F2;
             border-width: 1px;
             border-color: #FFFFFF24;
 
             HorizontalLayout {
                 padding-left: 8px;
                 padding-right: 8px;
-                padding-top: 5px;
-                padding-bottom: 5px;
+                padding-top: 4px;
+                padding-bottom: 4px;
                 spacing: 6px;
                 alignment: center;
 
                 if root.active-tool == 7: HorizontalLayout {
                     spacing: 4px;
-                    ToolChip { label: @tr("ui.screenshot.mosaic_pixelate" => "Pixelate"); active: root.mosaic-style == 0; clicked => { root.select-mosaic-style(root.overlay-index, 0); } }
-                    ToolChip { label: @tr("ui.screenshot.mosaic_blur" => "Blur"); active: root.mosaic-style == 1; clicked => { root.select-mosaic-style(root.overlay-index, 1); } }
+                    alignment: center;
+                    IconToolButton { icon: @image-url("icons/ss-mosaic.svg"); active: root.mosaic-style == 0; tip: @tr("ui.screenshot.mosaic_pixelate" => "Pixelate"); clicked => { root.select-mosaic-style(root.overlay-index, 0); } }
+                    IconToolButton { icon: @image-url("icons/ss-blur.svg"); active: root.mosaic-style == 1; tip: @tr("ui.screenshot.mosaic_blur" => "Blur"); clicked => { root.select-mosaic-style(root.overlay-index, 1); } }
                 }
 
                 if root.active-tool != 7: HorizontalLayout {
@@ -378,50 +492,127 @@ export component ScreenshotOverlayWindow inherits Window {
                     ColorDot { swatch: #FFFFFF; selected: root.active-color == 5; clicked => { root.select-color(root.overlay-index, 5); } }
                 }
 
-                Rectangle { width: 1px; height: 18px; background: #FFFFFF26; }
+                Rectangle { width: 1px; height: 18px; background: #FFFFFF24; }
 
                 HorizontalLayout {
-                    spacing: 4px;
+                    spacing: 3px;
                     alignment: center;
-                    ToolChip { label: @tr("ui.screenshot.size_s" => "S"); active: root.active-size == 0; clicked => { root.select-size(root.overlay-index, 0); } }
-                    ToolChip { label: @tr("ui.screenshot.size_m" => "M"); active: root.active-size == 1; clicked => { root.select-size(root.overlay-index, 1); } }
-                    ToolChip { label: @tr("ui.screenshot.size_l" => "L"); active: root.active-size == 2; clicked => { root.select-size(root.overlay-index, 2); } }
+                    SizeDot { dot-size: 5px; selected: root.active-size == 0; tip: @tr("ui.screenshot.size_s" => "S"); clicked => { root.select-size(root.overlay-index, 0); } }
+                    SizeDot { dot-size: 9px; selected: root.active-size == 1; tip: @tr("ui.screenshot.size_m" => "M"); clicked => { root.select-size(root.overlay-index, 1); } }
+                    SizeDot { dot-size: 13px; selected: root.active-size == 2; tip: @tr("ui.screenshot.size_l" => "L"); clicked => { root.select-size(root.overlay-index, 2); } }
                 }
             }
         }
 
-        // V2 OCR & QR Result Floating Panel
-        if root.ocr-panel-visible: Rectangle {
-            x: root.ocr-panel-x;
-            y: root.ocr-panel-y;
-            width: 360px;
-            height: 300px;
-            border-radius: 10px;
-            background: #141923F5;
+        // Top-center floating toast
+        if root.toast-text != "": Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 18px;
+            height: 32px;
+            border-radius: 16px;
+            background: root.toast-error ? #991B1BEE : #0F172AEE;
             border-width: 1px;
-            border-color: #FFFFFF30;
-            drop-shadow-blur: 18px;
-            drop-shadow-color: #00000099;
-            drop-shadow-offset-y: 6px;
+            border-color: root.toast-error ? #FCA5A566 : #38BDF866;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                Text {
+                    text: root.toast-text;
+                    color: #F8FAFC;
+                    font-size: 12px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+// Standalone movable OCR & QR result popup so the desktop stays live and usable
+export component OcrResultWindow inherits Window {
+    title: "Sean Toolbox · Pin · OCR";
+    no-frame: true;
+    always-on-top: true;
+    background: #141923;
+    preferred-width: 420px;
+    preferred-height: 340px;
+    min-width: 320px;
+    min-height: 220px;
+
+    in property <string> platform-font-family;
+    default-font-family: root.platform-font-family;
+    default-font-size: 13px;
+
+    // 0=Idle, 1=NeedModel, 2=Downloading, 3=Running, 4=Ready, 5=Error
+    in property <int> ocr-state: 0;
+    in property <int> ocr-download-percent: 0;
+    in property <string> ocr-status-text;
+    in-out property <string> ocr-result-text;
+    in property <string> qr-result-text;
+    in property <bool> qr-is-url: false;
+
+    callback drag-window();
+    callback download-ocr-model();
+    callback cancel-ocr-download();
+    callback retry-ocr();
+    callback copy-ocr-text(string);
+    callback copy-qr-text();
+    callback open-qr-url();
+    callback close-window();
+
+    FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-window();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: #141923;
+            border-width: 1px;
+            border-color: #38BDF888;
+            border-radius: 8px;
 
             VerticalLayout {
                 padding: 12px;
-                spacing: 8px;
+                spacing: 10px;
 
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: @tr("ui.screenshot.ocr_panel_title" => "Text & QR Recognition");
-                        color: #F8FAFC;
-                        font-size: 13px;
-                        font-weight: 600;
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
+                // Draggable header bar
+                Rectangle {
+                    height: 30px;
+                    TouchArea {
+                        mouse-cursor: grab;
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                                root.drag-window();
+                            }
+                        }
                     }
-                    ToolChip { label: "×"; clicked => { root.close-ocr-panel(root.overlay-index); } }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: @tr("ui.screenshot.ocr_panel_title" => "Text & QR Recognition");
+                            color: #F8FAFC;
+                            font-size: 13px;
+                            font-weight: 600;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        IconToolButton {
+                            icon: @image-url("icons/close.svg");
+                            danger: true;
+                            tip: @tr("ui.screenshot.cancel" => "Cancel (Esc)");
+                            clicked => { root.close-window(); }
+                        }
+                    }
                 }
 
-                // QR code decoded banner
                 if root.qr-result-text != "": Rectangle {
                     border-radius: 6px;
                     background: #1E3A8A66;
@@ -444,16 +635,33 @@ export component ScreenshotOverlayWindow inherits Window {
                         }
                         HorizontalLayout {
                             spacing: 6px;
-                            ToolChip { label: @tr("ui.screenshot.copy_qr" => "Copy QR"); accent: true; clicked => { root.copy-qr-text(root.overlay-index); } }
-                            if root.qr-is-url: ToolChip { label: @tr("ui.screenshot.open_url" => "Open link"); clicked => { root.open-qr-url(root.overlay-index); } }
+                            Rectangle {
+                                height: 28px;
+                                border-radius: 6px;
+                                background: #2563EB;
+                                HorizontalLayout {
+                                    padding-left: 10px; padding-right: 10px;
+                                    Text { text: @tr("ui.screenshot.copy_qr" => "Copy QR"); color: #FFFFFF; font-size: 12px; vertical-alignment: center; }
+                                }
+                                TouchArea { mouse-cursor: pointer; clicked => { root.copy-qr-text(); } }
+                            }
+                            if root.qr-is-url: Rectangle {
+                                height: 28px;
+                                border-radius: 6px;
+                                background: #FFFFFF22;
+                                HorizontalLayout {
+                                    padding-left: 10px; padding-right: 10px;
+                                    Text { text: @tr("ui.screenshot.open_url" => "Open link"); color: #F8FAFC; font-size: 12px; vertical-alignment: center; }
+                                }
+                                TouchArea { mouse-cursor: pointer; clicked => { root.open-qr-url(); } }
+                            }
                             Rectangle { horizontal-stretch: 1; }
                         }
                     }
                 }
 
-                // OCR State: Need model download
                 if root.ocr-state == 1: VerticalLayout {
-                    spacing: 10px;
+                    spacing: 12px;
                     vertical-stretch: 1;
                     alignment: center;
                     Text {
@@ -465,15 +673,19 @@ export component ScreenshotOverlayWindow inherits Window {
                     }
                     HorizontalLayout {
                         alignment: center;
-                        ToolChip {
-                            label: @tr("ui.screenshot.download_ocr" => "Download Offline OCR Model (~30 MB)");
-                            accent: true;
-                            clicked => { root.download-ocr-model(root.overlay-index); }
+                        Rectangle {
+                            height: 32px;
+                            border-radius: 6px;
+                            background: #2563EB;
+                            HorizontalLayout {
+                                padding-left: 14px; padding-right: 14px;
+                                Text { text: @tr("ui.screenshot.download_ocr" => "Download Offline OCR Model (~30 MB)"); color: #FFFFFF; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                            }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.download-ocr-model(); } }
                         }
                     }
                 }
 
-                // OCR State: Downloading
                 if root.ocr-state == 2: VerticalLayout {
                     spacing: 10px;
                     vertical-stretch: 1;
@@ -499,15 +711,19 @@ export component ScreenshotOverlayWindow inherits Window {
                     }
                     HorizontalLayout {
                         alignment: center;
-                        ToolChip {
-                            label: @tr("ui.screenshot.cancel_download" => "Cancel download");
-                            danger: true;
-                            clicked => { root.cancel-ocr-download(root.overlay-index); }
+                        Rectangle {
+                            height: 30px;
+                            border-radius: 6px;
+                            background: #DC2626;
+                            HorizontalLayout {
+                                padding-left: 12px; padding-right: 12px;
+                                Text { text: @tr("ui.screenshot.cancel_download" => "Cancel download"); color: #FFFFFF; font-size: 12px; vertical-alignment: center; }
+                            }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.cancel-ocr-download(); } }
                         }
                     }
                 }
 
-                // OCR State: Running
                 if root.ocr-state == 3: VerticalLayout {
                     spacing: 10px;
                     vertical-stretch: 1;
@@ -525,7 +741,6 @@ export component ScreenshotOverlayWindow inherits Window {
                     }
                 }
 
-                // OCR State: Ready
                 if root.ocr-state == 4: VerticalLayout {
                     spacing: 8px;
                     vertical-stretch: 1;
@@ -535,7 +750,7 @@ export component ScreenshotOverlayWindow inherits Window {
                         wrap: word-wrap;
                     }
                     HorizontalLayout {
-                        spacing: 6px;
+                        spacing: 8px;
                         Text {
                             text: root.ocr-status-text;
                             color: #94A3B8;
@@ -544,15 +759,19 @@ export component ScreenshotOverlayWindow inherits Window {
                             horizontal-stretch: 1;
                             overflow: elide;
                         }
-                        ToolChip {
-                            label: @tr("ui.screenshot.copy_all_text" => "Copy text");
-                            accent: true;
-                            clicked => { root.copy-ocr-text(root.overlay-index, root.ocr-result-text); }
+                        Rectangle {
+                            height: 30px;
+                            border-radius: 6px;
+                            background: #22C55E;
+                            HorizontalLayout {
+                                padding-left: 12px; padding-right: 12px;
+                                Text { text: @tr("ui.screenshot.copy_all_text" => "Copy text"); color: #FFFFFF; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                            }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.copy-ocr-text(root.ocr-result-text); } }
                         }
                     }
                 }
 
-                // OCR State: Error
                 if root.ocr-state == 5: VerticalLayout {
                     spacing: 10px;
                     vertical-stretch: 1;
@@ -565,34 +784,17 @@ export component ScreenshotOverlayWindow inherits Window {
                     }
                     HorizontalLayout {
                         alignment: center;
-                        ToolChip {
-                            label: @tr("ui.screenshot.retry_ocr" => "Retry");
-                            accent: true;
-                            clicked => { root.run-ocr(root.overlay-index); }
+                        Rectangle {
+                            height: 30px;
+                            border-radius: 6px;
+                            background: #2563EB;
+                            HorizontalLayout {
+                                padding-left: 12px; padding-right: 12px;
+                                Text { text: @tr("ui.screenshot.retry_ocr" => "Retry"); color: #FFFFFF; font-size: 12px; vertical-alignment: center; }
+                            }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.retry-ocr(); } }
                         }
                     }
-                }
-            }
-        }
-
-        // Top-center floating toast
-        if root.toast-text != "": Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: 18px;
-            height: 32px;
-            border-radius: 16px;
-            background: root.toast-error ? #991B1BEE : #0F172AEE;
-            border-width: 1px;
-            border-color: root.toast-error ? #FCA5A566 : #38BDF866;
-            HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                Text {
-                    text: root.toast-text;
-                    color: #F8FAFC;
-                    font-size: 12px;
-                    font-weight: 500;
-                    vertical-alignment: center;
                 }
             }
         }

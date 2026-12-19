@@ -808,9 +808,10 @@ fn arguments() -> Result<(UiPage, String), String> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (page, endpoint) = arguments()?;
     worker::init_dialog_logging();
+    // Prefer femtovg for native transparent screenshot overlays, automatically
+    // falling back to the software renderer when OpenGL/EGL is unavailable (e.g. Xvfb).
     slint::BackendSelector::new()
         .backend_name("winit".into())
-        .renderer_name("software".into())
         .select()?;
     // Wayland and X11 resolve grouping and the window icon from the app id, so
     // it must match the installed desktop entry name (packaging/linux/sean-toolbox.desktop).
