@@ -1239,12 +1239,14 @@ impl Worker {
     // -- local clipboard -------------------------------------------------------
 
     fn local_change(&mut self) {
-        if self.suspend.active() {
-            return;
-        }
+        // Always drain the backend's in-memory `latest` slot (even while
+        // suspended) so paused copies are discarded and do not pin memory.
         let Ok(read) = self.backend.read() else {
             return;
         };
+        if self.suspend.active() {
+            return;
+        }
         if read.remote_origin {
             return;
         }

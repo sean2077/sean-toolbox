@@ -699,10 +699,13 @@ fn duplicate_changed_events_with_take_backend_do_not_drop_copies_or_offered_file
                 .ok_or_else(|| "no unread clipboard change".into())
         }
         fn write(&mut self, _content: &ClipboardContent) -> Result<(), String> {
+            self.inner.lock().unwrap().latest = None;
             Ok(())
         }
         fn offer_files(&mut self, id: &str, fetcher: Fetcher) -> Result<(), String> {
-            self.inner.lock().unwrap().offered = Some((id.to_owned(), fetcher));
+            let mut state = self.inner.lock().unwrap();
+            state.offered = Some((id.to_owned(), fetcher));
+            state.latest = None;
             Ok(())
         }
     }
@@ -790,4 +793,44 @@ fn duplicate_changed_events_with_take_backend_do_not_drop_copies_or_offered_file
         .unwrap();
     let paths = fetcher.fetch(&id, Duration::from_secs(5)).unwrap();
     assert_eq!(paths.len(), 2);
+
+    // Remote write, then copy while suspended (must drain `latest` without
+    // syncing), then resume and copy locally (must sync cleanly).
+    connect_clip.set_local(text("from-peer-before-suspend"));
+    assert!(wait_until(Duration::from_secs(5), || listen
+        .status()
+        .received_count
+        >= 2));
+
+    listen.set_manual_suspend(true);
+    {
+        let mut state = listen_backend.inner.lock().unwrap();
+        state.latest = Some(crate::backend::ReadContent {
+            content: text("copied-while-paused"),
+            remote_origin: false,
+            sensitive: false,
+        });
+        let _ = state.events.as_ref().unwrap().send(BackendEvent::Changed);
+    }
+    assert!(wait_until(Duration::from_secs(2), || listen_backend
+        .inner
+        .lock()
+        .unwrap()
+        .latest
+        .is_none()));
+    assert!(!connect_clip.writes().contains(&text("copied-while-paused")));
+
+    listen.set_manual_suspend(false);
+    {
+        let mut state = listen_backend.inner.lock().unwrap();
+        state.latest = Some(crate::backend::ReadContent {
+            content: text("copied-after-resume"),
+            remote_origin: false,
+            sensitive: false,
+        });
+        let _ = state.events.as_ref().unwrap().send(BackendEvent::Changed);
+    }
+    assert!(wait_until(Duration::from_secs(5), || connect_clip
+        .writes()
+        .contains(&text("copied-after-resume"))));
 }

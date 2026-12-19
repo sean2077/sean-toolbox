@@ -308,10 +308,8 @@ fn notify(inner: &Arc<Inner>) {
 }
 
 fn publish_latest(inner: &Arc<Inner>, read: ReadContent) {
-    let should_notify = inner.latest.lock().unwrap().replace(read).is_none();
-    if should_notify {
-        notify(inner);
-    }
+    *inner.latest.lock().unwrap() = Some(read);
+    notify(inner);
 }
 
 fn open_clipboard(hwnd: HWND) -> bool {
@@ -418,11 +416,7 @@ fn write_clipboard(
     unsafe { CloseClipboard() };
     if result.is_ok() {
         *inner.files.lock().unwrap() = None;
-        *inner.latest.lock().unwrap() = Some(ReadContent {
-            content: ClipboardContent::default(),
-            remote_origin: true,
-            sensitive: false,
-        });
+        *inner.latest.lock().unwrap() = None;
     }
     result
 }
@@ -503,11 +497,7 @@ fn write_files(hwnd: HWND, id: String, fetcher: Fetcher, inner: &Arc<Inner>) -> 
     unsafe { CloseClipboard() };
     if result.is_ok() {
         *inner.files.lock().unwrap() = Some((id, fetcher));
-        *inner.latest.lock().unwrap() = Some(ReadContent {
-            content: ClipboardContent::default(),
-            remote_origin: true,
-            sensitive: false,
-        });
+        *inner.latest.lock().unwrap() = None;
     }
     result
 }

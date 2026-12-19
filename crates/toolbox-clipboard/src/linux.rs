@@ -219,11 +219,7 @@ impl State {
         }
         device.set_selection(Some(&source));
         self.source = Some(source);
-        *inner.latest.lock().unwrap() = Some(ReadContent {
-            content: ClipboardContent::default(),
-            remote_origin: true,
-            sensitive: false,
-        });
+        *inner.latest.lock().unwrap() = None;
         Ok(())
     }
 
@@ -251,11 +247,7 @@ impl State {
         }
         device.set_selection(Some(&source));
         self.source = Some(source);
-        *inner.latest.lock().unwrap() = Some(ReadContent {
-            content: ClipboardContent::default(),
-            remote_origin: true,
-            sensitive: false,
-        });
+        *inner.latest.lock().unwrap() = None;
         Ok(())
     }
 
@@ -369,10 +361,8 @@ fn notify(inner: &Arc<Inner>) {
 }
 
 fn publish_latest(inner: &Arc<Inner>, read: ReadContent) {
-    let should_notify = inner.latest.lock().unwrap().replace(read).is_none();
-    if should_notify {
-        notify(inner);
-    }
+    *inner.latest.lock().unwrap() = Some(read);
+    notify(inner);
 }
 
 fn receive(
