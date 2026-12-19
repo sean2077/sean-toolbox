@@ -116,8 +116,7 @@ pub(crate) fn execute(
                 .prefix(".sean-toolbox-stage-")
                 .tempdir_in(parent)
                 .map_err(|e| e.to_string())?;
-            files::copy_tree(source, temporary.path())?;
-            let hash = files::fingerprint(temporary.path())?;
+            let hash = files::copy_tree(source, temporary.path())?;
             if Some(&hash) != change.replacement.as_ref() {
                 return Err("Skill changed while staging; no installed copy was replaced".into());
             }
@@ -189,19 +188,41 @@ pub(crate) fn execute(
     Ok((!warnings.is_empty()).then(|| warnings.join("; ")))
 }
 
+pub(crate) fn same_canonical_dir(
+    canonical: &Path,
+    expected: &Path,
+    case_insensitive: bool,
+) -> bool {
+    if canonical == expected {
+        return true;
+    }
+    if !case_insensitive {
+        return false;
+    }
+    let norm = |path: &Path| -> String {
+        let text = path.to_string_lossy();
+        files::strip_windows_verbatim(&text)
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase()
+    };
+    norm(canonical) == norm(expected)
+}
+
 fn validate_destination(path: &Path, allowed_parents: &[PathBuf]) -> Result<(), String> {
-    if !path
-        .parent()
-        .is_some_and(|parent| allowed_parents.iter().any(|allowed| allowed == parent))
-    {
+    let case_insensitive = cfg!(any(windows, target_os = "macos"));
+    if !path.parent().is_some_and(|parent| {
+        allowed_parents
+            .iter()
+            .any(|allowed| same_canonical_dir(parent, allowed, case_insensitive))
+    }) {
         return Err("Transaction destination escapes the skills directories".into());
     }
     let parent = path.parent().ok_or("Missing transaction parent")?;
-    if parent
+    let canonical = parent
         .canonicalize()
-        .map_err(|e| format!("Cannot verify transaction directory: {e}"))?
-        != parent
-    {
+        .map_err(|e| format!("Cannot verify transaction directory: {e}"))?;
+    if !same_canonical_dir(&canonical, parent, case_insensitive) {
         return Err("Transaction directory contains a symlink or redirected path".into());
     }
     if !files::metadata(parent)?.is_dir() {
@@ -255,13 +276,18 @@ pub(crate) fn recover(
             .parent()
             .ok_or("Missing destination parent")?;
         // A directory removed after the interruption cannot hold a recoverable
-        // copy. Skip that entry instead of blocking every future command.
-        if !parent.exists() {
-            warnings.push(format!(
-                "Skipped a skills recovery entry because its directory is missing: {}",
-                parent.display()
-            ));
-            continue;
+        // copy. Check symlink_metadata so a dangling symlink replacing the
+        // parent is NOT misclassified as missing.
+        match fs::symlink_metadata(parent) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                warnings.push(format!(
+                    "Skipped a skills recovery entry because its directory is missing: {}",
+                    parent.display()
+                ));
+                continue;
+            }
+            Err(error) => return Err(format!("{}: {error}", parent.display())),
+            Ok(_) => {}
         }
         validate_destination(&entry.destination, allowed_parents)?;
         validate_auxiliary(&entry.backup, &entry, ".sean-toolbox-backup-")?;
@@ -291,7 +317,8 @@ pub(crate) fn recover(
 fn remove_expected(path: &Path, expected: &Option<String>) -> Result<(), String> {
     if files::exists(path)? {
         same(path, expected)?;
-        fs::remove_dir_all(path).map_err(|e| format!("Cannot clean up {}: {e}", path.display()))?;
+        files::remove_dir_all_writable(path)
+            .map_err(|e| format!("Cannot clean up {}: {e}", path.display()))?;
     }
     Ok(())
 }

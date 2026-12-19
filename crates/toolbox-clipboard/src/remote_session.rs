@@ -10,7 +10,7 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -76,7 +76,7 @@ pub fn detect_now(settings: &SuspendSettings) -> Option<String> {
     if !settings.auto {
         return None;
     }
-    detect(settings, &processes())
+    detect(settings, &processes(settings))
 }
 
 /// Watch for an active remote-control session until `stop` is set.
@@ -96,7 +96,7 @@ pub fn watch(
                 if stop.load(Ordering::Acquire) {
                     return;
                 }
-                let current = detect(&settings, &processes());
+                let current = detect(&settings, &processes(&settings));
                 if current != last {
                     last = current.clone();
                     on_change(current);
@@ -108,6 +108,39 @@ pub fn watch(
                 }
             }
         });
+}
+
+/// Same as [`watch`], but wakes immediately via `stop_signal` instead of
+/// polling every 200 ms and returns the thread handle so `Handle::stop` can
+/// join it cleanly.
+pub(crate) fn watch_stoppable(
+    settings: SuspendSettings,
+    stop: Arc<AtomicBool>,
+    stop_signal: Arc<(Mutex<bool>, Condvar)>,
+    on_change: impl Fn(Option<String>) + Send + 'static,
+) -> Option<thread::JoinHandle<()>> {
+    thread::Builder::new()
+        .name("toolbox-clipboard-remote".into())
+        .spawn(move || {
+            let mut last: Option<String> = None;
+            loop {
+                if stop.load(Ordering::Acquire) {
+                    return;
+                }
+                let current = detect(&settings, &processes(&settings));
+                if current != last {
+                    last = current.clone();
+                    on_change(current);
+                }
+                let (lock, cvar) = &*stop_signal;
+                let guard = lock.lock().unwrap();
+                if *guard || stop.load(Ordering::Acquire) {
+                    return;
+                }
+                let _ = cvar.wait_timeout(guard, Duration::from_secs(2)).unwrap();
+            }
+        })
+        .ok()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,26 +182,61 @@ fn detect(settings: &SuspendSettings, processes: &[ProcessInfo]) -> Option<Strin
     None
 }
 
-fn processes() -> Vec<ProcessInfo> {
+fn processes(settings: &SuspendSettings) -> Vec<ProcessInfo> {
     #[cfg(target_os = "linux")]
     {
-        linux_processes()
+        linux_processes(settings)
     }
     #[cfg(windows)]
     {
+        let _ = settings;
         windows_processes()
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
+        let _ = settings;
         Vec::new()
     }
 }
 
+/// Extract the executable basename from a Linux `/proc/<pid>/cmdline` buffer
+/// (`argv[0]` before the first NUL).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn extract_cmdline_basename(cmdline: &[u8]) -> Option<String> {
+    let first = cmdline.split(|&b| b == 0).next()?;
+    let text = std::str::from_utf8(first).ok()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let base = text.rsplit('/').next().unwrap_or(text);
+    (!base.is_empty()).then(|| base.to_owned())
+}
+
 #[cfg(target_os = "linux")]
-fn linux_processes() -> Vec<ProcessInfo> {
+fn resolve_long_name(proc_dir: &std::path::Path) -> Option<String> {
+    if let Ok(exe) = std::fs::read_link(proc_dir.join("exe"))
+        && let Some(name) = exe.file_name().and_then(|n| n.to_str())
+    {
+        let name = name.strip_suffix(" (deleted)").unwrap_or(name);
+        if !name.is_empty() {
+            return Some(name.to_owned());
+        }
+    }
+    std::fs::read(proc_dir.join("cmdline"))
+        .ok()
+        .and_then(|bytes| extract_cmdline_basename(&bytes))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_processes(settings: &SuspendSettings) -> Vec<ProcessInfo> {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
+    let need_long_names = settings
+        .processes
+        .iter()
+        .chain(&settings.uu_child)
+        .any(|wanted| wanted.len() > 15);
     let mut result = Vec::new();
     for entry in entries.flatten() {
         let Some(pid) = entry
@@ -178,17 +246,37 @@ fn linux_processes() -> Vec<ProcessInfo> {
         else {
             continue;
         };
-        let Ok(comm) = std::fs::read_to_string(entry.path().join("comm")) else {
+        let proc_dir = entry.path();
+        let Ok(comm) = std::fs::read_to_string(proc_dir.join("comm")) else {
             continue;
         };
-        let name = comm.trim_end().to_owned();
+        let mut name = comm.trim_end().to_owned();
         if name.is_empty() {
             continue;
         }
-        let parent = std::fs::read_to_string(entry.path().join("stat"))
-            .ok()
-            .and_then(|stat| parse_parent(&stat))
-            .unwrap_or(0);
+        // Linux `/proc/<pid>/comm` truncates names at 15 bytes (TASK_COMM_LEN-1).
+        // Resolve the full executable basename only when a configured name is
+        // longer than 15 bytes and `comm` hit the truncation boundary.
+        if need_long_names
+            && name.len() >= 15
+            && let Some(full) = resolve_long_name(&proc_dir)
+        {
+            name = full;
+        }
+        // Only read `/proc/<pid>/stat` (for parent PID) when the process
+        // matches a `uu_child` name; avoids hundreds of stat opens every 2 s.
+        let need_parent = settings
+            .uu_child
+            .iter()
+            .any(|child| name.eq_ignore_ascii_case(child));
+        let parent = if need_parent {
+            std::fs::read_to_string(proc_dir.join("stat"))
+                .ok()
+                .and_then(|stat| parse_parent(&stat))
+                .unwrap_or(0)
+        } else {
+            0
+        };
         result.push(ProcessInfo { pid, parent, name });
     }
     result
@@ -323,5 +411,18 @@ mod tests {
                 "{viewer} is a viewer role and must not auto-pause the host bridge"
             );
         }
+    }
+
+    #[test]
+    fn long_process_names_extract_basename_from_cmdline() {
+        assert_eq!(
+            extract_cmdline_basename(b"/usr/bin/teamviewer-daemon\0--foreground\0").as_deref(),
+            Some("teamviewer-daemon")
+        );
+        assert_eq!(
+            extract_cmdline_basename(b"uuremote-service\0").as_deref(),
+            Some("uuremote-service")
+        );
+        assert_eq!(extract_cmdline_basename(b"\0"), None);
     }
 }
