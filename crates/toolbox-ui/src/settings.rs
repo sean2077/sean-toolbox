@@ -176,12 +176,20 @@ impl Controller {
         };
         config.clipboard.listen = ui.get_setting_clipboard_listen().trim().to_owned();
         config.clipboard.peer = ui.get_setting_clipboard_peer().trim().to_owned();
-        let limit_mib = ui
-            .get_setting_clipboard_limit()
-            .trim()
-            .parse::<u64>()
-            .map_err(|_| UiText::from(messages::clipboard_limit_integer()))?;
-        config.clipboard.max_transfer_bytes = limit_mib.saturating_mul(1024 * 1024);
+        let limit_text = ui.get_setting_clipboard_limit();
+        let limit_trimmed = limit_text.trim();
+        let current_bytes = config.clipboard.max_transfer_bytes;
+        if (1..=1024 * 1024 * 1024).contains(&current_bytes)
+            && limit_trimmed == format_transfer_limit_mib(current_bytes)
+        {
+            // Preserve valid sub-1 MiB or non-whole-MiB byte limits from
+            // config.json when the user did not change the MiB field.
+        } else {
+            let limit_mib = limit_trimmed
+                .parse::<u64>()
+                .map_err(|_| UiText::from(messages::clipboard_limit_integer()))?;
+            config.clipboard.max_transfer_bytes = limit_mib.saturating_mul(1024 * 1024);
+        }
         config.clipboard.suspend.auto = ui.get_setting_clipboard_auto_suspend();
         config.check()?;
         Ok(config)
@@ -336,11 +344,13 @@ impl Controller {
                 }
             }
             Some(ConfirmAction::Reload) => {
+                self.close_skill_details();
                 self.cancel_editor();
                 self.sync_settings();
                 self.send(Work::Load { force: true });
             }
             Some(ConfirmAction::Import) => {
+                self.close_skill_details();
                 self.sync_settings();
                 self.cancel_editor();
                 self.start_dialog(DialogKind::Import);
@@ -577,6 +587,37 @@ mod tests {
             assert!(ui.get_settings_dirty());
             assert_eq!(ui.get_setting_code_path(), "/usr/bin/code");
             assert_eq!(ui.get_settings_error(), "");
+        });
+    }
+
+    #[test]
+    fn confirmed_reload_clears_pending_skill_import_and_applies_reloaded_config() {
+        crate::tests::with_test_ui(|ui, controller, receive| {
+            controller.import_skill_folder(Ok(Some("/tmp/pending-skill".into())));
+            assert!(controller.dirty());
+            controller.reload_config();
+            assert!(ui.get_confirm_visible());
+            controller.confirm(true);
+            assert!(!controller.state.borrow().skills.has_pending_import());
+            assert!(!controller.dirty());
+            assert!(matches!(
+                receive.try_recv().unwrap(),
+                Work::Load { force: true }
+            ));
+
+            let mut reloaded = toolbox_core::Config::default();
+            reloaded.ui.idle_seconds = 90;
+            controller.handle(Event::Loaded {
+                response: Ok(Response {
+                    ok: true,
+                    config: Some(reloaded),
+                    revision: 5,
+                    ..Response::default()
+                }),
+                force: true,
+            });
+            assert_eq!(controller.state.borrow().revision, 5);
+            assert_eq!(ui.get_setting_idle(), "90");
         });
     }
 }

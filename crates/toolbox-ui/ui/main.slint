@@ -123,8 +123,8 @@ component ClipboardSettingsCard inherits Card {
         Divider {}
         if root.role == 0: SettingRow {
             private property <int> focus-token: root.address-focus-token;
-            changed focus-token => { if self.focus-token > 0 { listen-input.focus(); } }
-            init => { if self.focus-token > 0 { listen-input.focus(); } }
+            changed focus-token => { if self.focus-token > 0 { listen-input.focus(); root.address-focus-token = 0; } }
+            init => { if self.focus-token > 0 { listen-input.focus(); root.address-focus-token = 0; } }
             title: @tr("ui.clipboard.listen_field" => "Listen address");
             description: @tr("ui.clipboard.listen_hint" => "Address and port this PC accepts the other PC on. 0.0.0.0 listens on every network.");
             control-width: 200px;
@@ -132,8 +132,8 @@ component ClipboardSettingsCard inherits Card {
         }
         if root.role == 1: SettingRow {
             private property <int> focus-token: root.address-focus-token;
-            changed focus-token => { if self.focus-token > 0 { peer-input.focus(); } }
-            init => { if self.focus-token > 0 { peer-input.focus(); } }
+            changed focus-token => { if self.focus-token > 0 { peer-input.focus(); root.address-focus-token = 0; } }
+            init => { if self.focus-token > 0 { peer-input.focus(); root.address-focus-token = 0; } }
             title: @tr("ui.clipboard.peer_field" => "Peer address");
             description: @tr("ui.clipboard.peer_hint" => "IP address or host name of the listening PC, with its port. A host name is resolved again on every reconnect.");
             control-width: 200px;

@@ -336,7 +336,24 @@ mod tests {
             ui.set_setting_theme(2);
             controller.settings_changed();
             controller.save_settings();
-            assert!(matches!(receive.try_recv().unwrap(), Work::Save { .. }));
+            let Work::Save { config: saved, .. } = receive.try_recv().unwrap() else {
+                panic!("expected settings save");
+            };
+            assert_eq!(
+                saved.clipboard.max_transfer_bytes,
+                512 * 1024,
+                "untouched sub-1 MiB byte limit must be preserved"
+            );
+
+            // Explicitly editing the field updates max_transfer_bytes.
+            ui.set_saving(false);
+            ui.set_setting_clipboard_limit("2".into());
+            controller.settings_changed();
+            controller.save_settings();
+            let Work::Save { config: saved, .. } = receive.try_recv().unwrap() else {
+                panic!("expected settings save");
+            };
+            assert_eq!(saved.clipboard.max_transfer_bytes, 2 * 1024 * 1024);
         });
     }
 }

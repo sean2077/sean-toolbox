@@ -183,6 +183,7 @@ impl Controller {
         let launcher = self.launcher();
         let locale = self.locale();
         let (
+            launcher_visible,
             launcher_query,
             launcher_status_error,
             launcher_status_message,
@@ -191,6 +192,7 @@ impl Controller {
         ) = {
             let state = self.state.borrow();
             (
+                state.launcher_visible,
                 state.launcher_query.clone(),
                 state.launcher_status_error,
                 state.launcher_status_message.clone(),
@@ -214,17 +216,22 @@ impl Controller {
             if let Some(message) = launcher_status_message {
                 launcher.set_status_message(message.render(locale).into());
             } else {
-                launcher.set_status_message(ui.get_status_message());
+                launcher.set_status_message("".into());
             }
         } else {
             launcher.set_status_error(false);
-            launcher.set_status_message(ui.get_status_message());
+            // Never leak an unrelated AppWindow error message into the launcher.
+            if ui.get_status_error() {
+                launcher.set_status_message("".into());
+            } else {
+                launcher.set_status_message(ui.get_status_message());
+            }
         }
-        // Reveal selection only when the selected row or result generation
-        // actually changed, so unrelated background events do not snap a
-        // mouse-scrolled launcher list back to the selected item.
+        // Reveal selection only while the launcher is visible and the selected
+        // row or result generation actually changed, so unrelated background
+        // events do not snap a mouse-scrolled launcher list back to selection.
         let current_reveal = (selected, rendered_generation);
-        if current_reveal != last_revealed {
+        if launcher_visible && current_reveal != last_revealed {
             self.state.borrow_mut().launcher_revealed = current_reveal;
             launcher.invoke_reveal_selection();
         }
@@ -321,7 +328,9 @@ impl Controller {
         }
         let launcher = self.launcher();
         let mut resize_request = None;
-        let scale_overridden = std::env::var_os("SLINT_SCALE_FACTOR").is_some();
+        let mut deferred_for_scale = false;
+        let scale_overridden = std::env::var_os("SLINT_SCALE_FACTOR").is_some()
+            || std::env::var_os("WINIT_X11_SCALE_FACTOR").is_some();
         let placed = launcher.window().with_winit_window(|window| {
             let monitor = requested_area
                 .and_then(|area| {
@@ -366,6 +375,7 @@ impl Controller {
             // Skip this wait when an explicit scale override is active or after
             // bounded attempts so fractional/X11 scale mismatches never loop.
             if !scale_overridden && attempts < 4 && (window.scale_factor() - scale).abs() > 1e-3 {
+                deferred_for_scale = true;
                 return false;
             }
             if window.inner_size() != size {
@@ -384,8 +394,10 @@ impl Controller {
             window.set_resizable(false);
             true
         });
-        if let Some(size) = resize_request {
+        if resize_request.is_some() || deferred_for_scale {
             self.state.borrow_mut().launcher_placement_attempts += 1;
+        }
+        if let Some(size) = resize_request {
             // Slint records an explicit, in-flight size request, preventing a
             // later property update from restoring obsolete logical dimensions.
             launcher.window().set_size(size);
@@ -528,12 +540,15 @@ impl Controller {
             ui.set_project_total(0);
             drop(state);
             self.sync_project_message();
-            self.sync_launcher();
+            if self.state.borrow().launcher_visible {
+                self.sync_launcher();
+            }
             return;
         }
         ui.set_project_loading(true);
         ui.set_selected_project(-1);
-        let query = if state.launcher_visible {
+        let launcher_visible = state.launcher_visible;
+        let query = if launcher_visible {
             state.launcher_query.to_string()
         } else {
             ui.get_query().into()
@@ -541,7 +556,9 @@ impl Controller {
         let code_path = state.config.projects.vscode_path.clone();
         drop(state);
         self.sync_project_message();
-        self.sync_launcher();
+        if launcher_visible {
+            self.sync_launcher();
+        }
         self.send(Work::Discover {
             generation,
             query,
@@ -593,7 +610,9 @@ impl Controller {
         ui.set_project_loading(true);
         ui.set_project_error(false);
         self.sync_project_message();
-        self.sync_launcher();
+        if launcher_visible {
+            self.sync_launcher();
+        }
         self.send(Work::Search { generation, query });
     }
 
@@ -605,7 +624,9 @@ impl Controller {
         }
         ui.set_selected_project((ui.get_selected_project() + delta).clamp(0, count - 1));
         ui.invoke_reveal_selection();
-        self.sync_launcher();
+        if self.state.borrow().launcher_visible {
+            self.sync_launcher();
+        }
     }
 
     pub(crate) fn open_project(&self, index: i32) {
@@ -655,7 +676,9 @@ impl Controller {
         ui.set_selected_project(index);
         ui.set_project_opening(true);
         self.state.borrow_mut().project_open_target = Some(target);
-        self.sync_launcher();
+        if self.state.borrow().launcher_visible {
+            self.sync_launcher();
+        }
         let code_path = self.state.borrow().config.projects.vscode_path.clone();
         self.send(Work::Open {
             id: item.id.into(),
@@ -679,9 +702,15 @@ mod tests {
             controller.show(UiPage::Projects, false).unwrap();
             assert_eq!(controller.launcher().get_query(), "");
             assert!(!controller.launcher().get_status_error());
+            assert_eq!(
+                controller.launcher().get_status_message(),
+                "",
+                "unrelated manager error text must not leak into the launcher"
+            );
             // Manager's own query and error flag must remain intact.
             assert_eq!(ui.get_query(), "manager-search");
             assert!(ui.get_status_error());
+            assert_eq!(ui.get_status_message(), "save failed in manager");
         });
     }
 }

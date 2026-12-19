@@ -442,7 +442,9 @@ impl Controller {
                         if ui.get_page() == 0 || self.state.borrow().launcher_visible {
                             self.refresh_projects();
                         }
-                        self.sync_launcher();
+                        if self.state.borrow().launcher_visible {
+                            self.sync_launcher();
+                        }
                         return;
                     }
                     let changed = response.revision != self.state.borrow().revision;
@@ -466,21 +468,24 @@ impl Controller {
                     if ui.get_page() == 0 || self.state.borrow().launcher_visible {
                         self.refresh_projects();
                     }
-                    self.sync_launcher();
                     if self.state.borrow().launcher_visible {
+                        self.sync_launcher();
                         self.launcher().invoke_focus_search();
                     }
                     self.schedule_unload();
                 }
                 Err(error) => {
                     let message = UiText::from(messages::host_connection_failed(error));
-                    if self.state.borrow().launcher_visible {
+                    let launcher_visible = self.state.borrow().launcher_visible;
+                    if launcher_visible {
                         let mut state = self.state.borrow_mut();
                         state.launcher_status_error = true;
                         state.launcher_status_message = Some(message.clone());
                     }
                     self.error(message);
-                    self.sync_launcher();
+                    if launcher_visible {
+                        self.sync_launcher();
+                    }
                 }
             },
             Event::Saved {
@@ -621,7 +626,9 @@ impl Controller {
                         self.error(error);
                     }
                 }
-                self.sync_launcher();
+                if self.state.borrow().launcher_visible {
+                    self.sync_launcher();
+                }
                 self.schedule_unload();
             }
             Event::Toggled(result) => {
