@@ -104,6 +104,91 @@ pub fn render_export(
     canvas
 }
 
+/// Render all vector annotations (plus selected-item dashed outline) onto a
+/// transparent RGBA buffer (`[0, 0, 0, 0]`) for a live non-frozen transparent
+/// overlay. Mosaic/Blur items display a crisp frosted-checker redaction preview
+/// on the live overlay and bake real pixelation/Gaussian blur upon capture.
+pub fn render_annotations_layer(
+    width: u32,
+    height: u32,
+    offset_x: f32,
+    offset_y: f32,
+    doc: &AnnotationDoc,
+    draft: Option<&Annotation>,
+) -> image::RgbaImage {
+    let mut canvas =
+        image::RgbaImage::from_pixel(width.max(1), height.max(1), image::Rgba([0, 0, 0, 0]));
+    for item in doc.items() {
+        draw_live_annotation(&mut canvas, item, offset_x, offset_y);
+    }
+    if let Some(item) = draft {
+        draw_live_annotation(&mut canvas, item, offset_x, offset_y);
+    }
+    if let Some(selected_item) = doc.selected() {
+        let bbox = selected_item
+            .bounding_box()
+            .translate(offset_x.round() as i32, offset_y.round() as i32);
+        draw_dashed_rect(&mut canvas, bbox, RgbaColor::rgb(56, 189, 248));
+    }
+    canvas
+}
+
+fn draw_live_annotation(canvas: &mut image::RgbaImage, item: &Annotation, ox: f32, oy: f32) {
+    match &item.kind {
+        AnnotationKind::Mosaic {
+            start,
+            end,
+            style,
+            strength,
+        } => {
+            let rect = RectI::from_points(
+                (start.x + ox).floor() as i32,
+                (start.y + oy).floor() as i32,
+                (end.x + ox).ceil() as i32,
+                (end.y + oy).ceil() as i32,
+            );
+            draw_live_redaction_preview(canvas, rect, *style, (*strength).clamp(6, 24));
+        }
+        _ => draw_annotation(canvas, item, ox, oy),
+    }
+}
+
+fn draw_live_redaction_preview(
+    canvas: &mut image::RgbaImage,
+    rect: RectI,
+    style: MosaicKind,
+    cell: u32,
+) {
+    let bounds = RectI::new(0, 0, canvas.width(), canvas.height());
+    let Some(area) = rect.intersect(bounds) else {
+        return;
+    };
+    match style {
+        MosaicKind::Pixelate => {
+            let step = cell.max(6) as i32;
+            for y in area.y..area.bottom() {
+                for x in area.x..area.right() {
+                    let even = (((x - area.x) / step) + ((y - area.y) / step)) % 2 == 0;
+                    let px = if even {
+                        image::Rgba([226, 232, 240, 175])
+                    } else {
+                        image::Rgba([148, 163, 184, 175])
+                    };
+                    canvas.put_pixel(x as u32, y as u32, px);
+                }
+            }
+        }
+        MosaicKind::GaussianBlur => {
+            for y in area.y..area.bottom() {
+                for x in area.x..area.right() {
+                    canvas.put_pixel(x as u32, y as u32, image::Rgba([203, 213, 225, 165]));
+                }
+            }
+        }
+    }
+    draw_rect_outline(canvas, area, RgbaColor::rgba(148, 163, 184, 220), 1);
+}
+
 /// Parameters for rendering an interactive full-screen overlay frame.
 pub struct OverlayRenderState<'a> {
     pub hover_rect: Option<RectI>,

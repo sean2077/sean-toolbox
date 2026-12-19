@@ -2,7 +2,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: toolbox-ui VERSION\n"
-"POT-Creation-Date: 2026-12-19 10:20+0000\n"
+"POT-Creation-Date: 2026-12-19 11:26+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1385,179 +1385,201 @@ msgctxt "ui.dialog.file_chooser_hint"
 msgid "Continue in the file chooser"
 msgstr ""
 
-#: crates/toolbox-ui/ui/pin.slint:180
+#: crates/toolbox-ui/ui/pin.slint:186
 msgctxt "ui.pin.copy"
 msgid "Copy image"
 msgstr ""
 
-#: crates/toolbox-ui/ui/pin.slint:181
+#: crates/toolbox-ui/ui/pin.slint:187
 msgctxt "ui.pin.save"
 msgid "Save as…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/pin.slint:182
+#: crates/toolbox-ui/ui/pin.slint:188
 msgctxt "ui.pin.ocr"
 msgid "OCR / QR"
 msgstr ""
 
-#: crates/toolbox-ui/ui/pin.slint:183
+#: crates/toolbox-ui/ui/pin.slint:189
 msgctxt "ui.pin.reset_zoom"
 msgid "Reset 100%"
 msgstr ""
 
-#: crates/toolbox-ui/ui/pin.slint:192
+#: crates/toolbox-ui/ui/pin.slint:198
 msgctxt "ui.pin.close"
 msgid "Close pin"
 msgstr ""
 
-#: crates/toolbox-ui/ui/pin.slint:212
-#: crates/toolbox-ui/ui/pin.slint:212
+#: crates/toolbox-ui/ui/pin.slint:218
+#: crates/toolbox-ui/ui/pin.slint:218
 msgctxt "ui.screenshot.ocr_panel_title"
 msgid "Text & QR Recognition"
 msgstr ""
 
-#: crates/toolbox-ui/ui/pin.slint:219
-#: crates/toolbox-ui/ui/pin.slint:219
+#: crates/toolbox-ui/ui/pin.slint:225
+#: crates/toolbox-ui/ui/pin.slint:225
 msgctxt "ui.screenshot.copy_all_text"
 msgid "Copy text"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:273
+#: crates/toolbox-ui/ui/screenshot.slint:390
 msgctxt "ui.screenshot.text_placeholder"
 msgid "Type annotation…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:309
-msgctxt "ui.screenshot.tool_select"
-msgid "Move"
+#: crates/toolbox-ui/ui/screenshot.slint:397
+msgctxt "ui.screenshot.commit_text"
+msgid "Confirm text (Enter)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:310
-msgctxt "ui.screenshot.tool_rect"
-msgid "Rect"
+#: crates/toolbox-ui/ui/screenshot.slint:402
+#: crates/toolbox-ui/ui/screenshot.slint:402
+#: crates/toolbox-ui/ui/screenshot.slint:402
+msgctxt "ui.screenshot.cancel"
+msgid "Cancel (Esc)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:311
-msgctxt "ui.screenshot.tool_ellipse"
-msgid "Oval"
+#: crates/toolbox-ui/ui/screenshot.slint:429
+msgctxt "ui.screenshot.tip_select"
+msgid "Move / Select (1)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:312
-msgctxt "ui.screenshot.tool_arrow"
-msgid "Arrow"
+#: crates/toolbox-ui/ui/screenshot.slint:430
+msgctxt "ui.screenshot.tip_rect"
+msgid "Rectangle (2)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:313
-msgctxt "ui.screenshot.tool_brush"
-msgid "Pen"
+#: crates/toolbox-ui/ui/screenshot.slint:431
+msgctxt "ui.screenshot.tip_ellipse"
+msgid "Ellipse (3)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:314
-msgctxt "ui.screenshot.tool_highlight"
-msgid "Mark"
+#: crates/toolbox-ui/ui/screenshot.slint:432
+msgctxt "ui.screenshot.tip_arrow"
+msgid "Arrow (4)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:315
-msgctxt "ui.screenshot.tool_text"
-msgid "Text"
+#: crates/toolbox-ui/ui/screenshot.slint:433
+msgctxt "ui.screenshot.tip_brush"
+msgid "Brush (5)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:316
-msgctxt "ui.screenshot.tool_mosaic"
-msgid "Mosaic"
+#: crates/toolbox-ui/ui/screenshot.slint:434
+msgctxt "ui.screenshot.tip_highlight"
+msgid "Highlighter (6)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:317
-msgctxt "ui.screenshot.tool_step"
-msgid "1·2·3"
+#: crates/toolbox-ui/ui/screenshot.slint:435
+msgctxt "ui.screenshot.tip_text"
+msgid "Text (7)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:323
-msgctxt "ui.screenshot.delete"
-msgid "Del"
+#: crates/toolbox-ui/ui/screenshot.slint:436
+msgctxt "ui.screenshot.tip_mosaic"
+msgid "Mosaic / Blur (8)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:327
-msgctxt "ui.screenshot.ocr"
-msgid "OCR"
+#: crates/toolbox-ui/ui/screenshot.slint:437
+msgctxt "ui.screenshot.tip_step"
+msgid "Step number (9)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:328
-msgctxt "ui.screenshot.pin"
-msgid "Pin"
+#: crates/toolbox-ui/ui/screenshot.slint:441
+msgctxt "ui.screenshot.tip_undo"
+msgid "Undo (Ctrl+Z)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:329
-msgctxt "ui.screenshot.quick_save"
-msgid "Quick"
+#: crates/toolbox-ui/ui/screenshot.slint:442
+msgctxt "ui.screenshot.tip_redo"
+msgid "Redo (Ctrl+Y)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:330
-msgctxt "ui.screenshot.save"
-msgid "Save"
+#: crates/toolbox-ui/ui/screenshot.slint:443
+msgctxt "ui.screenshot.tip_delete"
+msgid "Delete selected (Del)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:335
-msgctxt "ui.screenshot.done"
-msgid "✓ Copy"
+#: crates/toolbox-ui/ui/screenshot.slint:447
+msgctxt "ui.screenshot.tip_ocr"
+msgid "Recognize text & QR (O)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:359
+#: crates/toolbox-ui/ui/screenshot.slint:448
+msgctxt "ui.screenshot.tip_pin"
+msgid "Pin to screen (P)"
+msgstr ""
+
+#: crates/toolbox-ui/ui/screenshot.slint:449
+msgctxt "ui.screenshot.tip_quicksave"
+msgid "Quick save (Ctrl+Shift+S)"
+msgstr ""
+
+#: crates/toolbox-ui/ui/screenshot.slint:450
+msgctxt "ui.screenshot.tip_save"
+msgid "Save as… (Ctrl+S)"
+msgstr ""
+
+#: crates/toolbox-ui/ui/screenshot.slint:455
+msgctxt "ui.screenshot.tip_done"
+msgid "Copy to clipboard (Enter / Double-click)"
+msgstr ""
+
+#: crates/toolbox-ui/ui/screenshot.slint:480
 msgctxt "ui.screenshot.mosaic_pixelate"
 msgid "Pixelate"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:360
+#: crates/toolbox-ui/ui/screenshot.slint:481
 msgctxt "ui.screenshot.mosaic_blur"
 msgid "Blur"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:379
+#: crates/toolbox-ui/ui/screenshot.slint:500
 msgctxt "ui.screenshot.size_s"
 msgid "S"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:380
+#: crates/toolbox-ui/ui/screenshot.slint:501
 msgctxt "ui.screenshot.size_m"
 msgid "M"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:381
+#: crates/toolbox-ui/ui/screenshot.slint:502
 msgctxt "ui.screenshot.size_l"
 msgid "L"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:427
+#: crates/toolbox-ui/ui/screenshot.slint:625
 msgctxt "ui.screenshot.qr_detected"
 msgid "QR Code Detected"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:440
+#: crates/toolbox-ui/ui/screenshot.slint:644
 msgctxt "ui.screenshot.copy_qr"
 msgid "Copy QR"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:441
+#: crates/toolbox-ui/ui/screenshot.slint:654
 msgctxt "ui.screenshot.open_url"
 msgid "Open link"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:462
+#: crates/toolbox-ui/ui/screenshot.slint:682
 msgctxt "ui.screenshot.download_ocr"
 msgid "Download Offline OCR Model (~30 MB)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:496
+#: crates/toolbox-ui/ui/screenshot.slint:720
 msgctxt "ui.screenshot.cancel_download"
 msgid "Cancel download"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:513
+#: crates/toolbox-ui/ui/screenshot.slint:736
 msgctxt "ui.screenshot.ocr_running"
 msgid "Recognizing text offline…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:562
+#: crates/toolbox-ui/ui/screenshot.slint:793
 msgctxt "ui.screenshot.retry_ocr"
 msgid "Retry"
 msgstr ""

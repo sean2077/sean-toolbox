@@ -11,8 +11,9 @@ pub mod render;
 pub mod smart_detect;
 
 pub use capture::{
-    WaylandWindowSnapshot, capture_desktop, read_fresh_wayland_window_snapshot,
-    wayland_windows_snapshot_path, write_wayland_window_snapshot,
+    DesktopLayout, WaylandWindowSnapshot, capture_desktop, query_desktop_layout,
+    read_fresh_wayland_window_snapshot, read_wayland_snapshot_parts, wayland_windows_snapshot_path,
+    write_wayland_window_snapshot,
 };
 pub use io::{
     ImageFormat, copy_image_to_clipboard, copy_text_to_clipboard, default_quick_save_dir,
@@ -27,5 +28,7 @@ pub use ocr::{
     delete_models, download_models, expected_total_bytes, model_status,
 };
 pub use qr::{QrCodeResult, decode_qr_codes};
-pub use render::{OverlayRenderState, render_export, render_overlay_frame};
+pub use render::{
+    OverlayRenderState, render_annotations_layer, render_export, render_overlay_frame,
+};
 pub use smart_detect::{RegionSource, SmartRegion, detect_region_at};

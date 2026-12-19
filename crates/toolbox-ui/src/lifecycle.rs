@@ -254,7 +254,9 @@ impl Controller {
             exit_requested: state.exit_requested,
             visible: state.visible,
             launcher_visible: state.launcher_visible,
-            screenshot_active: state.screenshot.session.is_some(),
+            screenshot_active: state.screenshot.session.is_some()
+                || state.screenshot.ocr_popup.is_some()
+                || state.screenshot.capture_in_flight,
             has_pins: !state.pins.pins.is_empty(),
             ocr_downloading: state.screenshot.ocr_downloading,
             toggling: state.toggling,

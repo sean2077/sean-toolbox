@@ -95,7 +95,7 @@ Skills 场景包括详情、问题恢复、本机导入、链接来源、带隐�
 
 ### Windows 软件渲染重绘回归
 
-管理窗口与项目面板共用 winit 软件渲染后端。Slint 1.19.1 起已原生包含上游
+界面进程通过 Slint winit 后端启用 `renderer-femtovg`（为实时透明截图覆盖层提供原生透明表面）并保留 `renderer-software` 回退（用于无 OpenGL/EGL 环境及离线预览）。Slint 1.19.1 起已原生包含上游
 [#13568](https://github.com/slint-ui/slint/pull/13568) 的 Windows 失效区域重绘修复
 （`i-slint-backend-winit` 直接从 crates.io 解析），用于防止窗口尺寸调整、缩放或从最小化
 恢复后残留未绘制的底部或右侧区域。仓库保留原生回归探针作为持续验证。
