@@ -130,6 +130,7 @@ pub(crate) struct OverlaySurface {
     pub windows: Vec<WindowRect>,
     pub monitor_name: Option<String>,
     pub monitor_index: Option<usize>,
+    pub primary: bool,
     /// Current Slint window logical size (used to keep toolbar/badges inside the window).
     pub logical_size: (f32, f32),
 }
@@ -644,6 +645,15 @@ impl Controller {
             let target_lh = spec.expected_logical_size.1.round().max(100.0);
             overlay.set_target_width(target_lw);
             overlay.set_target_height(target_lh);
+            if !wayland {
+                // Set initial outer position BEFORE `show()` so Win32/X11 creates the
+                // window directly at `screen_origin` instead of `CW_USEDEFAULT` cascade
+                // coordinates when `show()` defers winit window creation on cold start.
+                overlay.window().set_position(slint::PhysicalPosition::new(
+                    spec.screen_origin.0,
+                    spec.screen_origin.1,
+                ));
+            }
             overlay
                 .window()
                 .set_size(slint::LogicalSize::new(target_lw, target_lh));
@@ -656,68 +666,81 @@ impl Controller {
                 window_origin_offset: (0, 0),
             };
             let mut effective_scale = spec.scale_factor;
-            overlay.window().with_winit_window(|win| {
-                win.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
-                #[cfg(windows)]
-                {
-                    use winit::platform::windows::WindowExtWindows;
-                    win.set_skip_taskbar(true);
-                }
-                if wayland {
-                    let target_mon = find_winit_monitor(
+            let activate = spec.primary || idx == 0;
+            let configured_immediately = overlay
+                .window()
+                .with_winit_window(|win| {
+                    apply_overlay_winit_window(
                         win,
+                        wayland,
+                        spec.screen_origin,
+                        spec.physical_size,
                         spec.monitor_name.as_deref(),
                         spec.monitor_index,
-                        spec.expected_logical_size,
-                        &claimed_monitors,
+                        activate,
+                        &mut claimed_monitors,
+                        &mut mapping,
+                        &mut effective_scale,
+                        &mut logical_size,
                     );
-                    if let Some(ref mon) = target_mon {
-                        claimed_monitors.push(mon.clone());
+                })
+                .is_some();
+
+            if !configured_immediately {
+                // Cold-start `show()` queues winit window creation until the event loop
+                // resumes; wait for the native window handle and apply placement/topmost/
+                // skip-taskbar (or Wayland fullscreen) the instant it materializes.
+                let weak = overlay.as_weak();
+                let _ = slint::spawn_local(async move {
+                    let Some(window_handle) = weak.upgrade() else {
+                        return;
+                    };
+                    if let Ok(win) = window_handle.window().winit_window().await {
+                        with_controller(|controller| {
+                            let mut state = controller.state.borrow_mut();
+                            let Some(session) = state.screenshot.session.as_mut() else {
+                                return;
+                            };
+                            let mut claimed: Vec<winit::monitor::MonitorHandle> = Vec::new();
+                            if wayland {
+                                for (other_idx, other) in session.surfaces.iter().enumerate() {
+                                    if other_idx != idx {
+                                        other.window.window().with_winit_window(|w| {
+                                            if let Some(winit::window::Fullscreen::Borderless(
+                                                Some(m),
+                                            )) = w.fullscreen()
+                                            {
+                                                claimed.push(m);
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                            let Some(surface) = session.surfaces.get_mut(idx) else {
+                                return;
+                            };
+                            let mon_name = surface.monitor_name.clone();
+                            apply_overlay_winit_window(
+                                &win,
+                                wayland,
+                                surface.screen_origin,
+                                surface.physical_size,
+                                mon_name.as_deref(),
+                                surface.monitor_index,
+                                surface.primary || idx == 0,
+                                &mut claimed,
+                                &mut surface.mapping,
+                                &mut surface.scale_factor,
+                                &mut surface.logical_size,
+                            );
+                            surface.window.window().request_redraw();
+                            surface.window.invoke_focus_canvas();
+                        });
                     }
-                    win.set_fullscreen(Some(winit::window::Fullscreen::Borderless(target_mon)));
-                } else {
-                    win.set_resizable(true);
-                    win.set_outer_position(winit::dpi::PhysicalPosition::new(
-                        spec.screen_origin.0,
-                        spec.screen_origin.1,
-                    ));
-                    let _ = win.request_inner_size(winit::dpi::PhysicalSize::new(
-                        spec.physical_size.0,
-                        spec.physical_size.1,
-                    ));
-                    #[cfg(windows)]
-                    if let Some((actual_x, actual_y)) = force_windows_topmost_rect(
-                        win,
-                        spec.screen_origin.0,
-                        spec.screen_origin.1,
-                        spec.physical_size.0 as i32,
-                        spec.physical_size.1 as i32,
-                        spec.primary || idx == 0,
-                    ) {
-                        mapping.window_origin_offset = (
-                            actual_x - spec.screen_origin.0,
-                            actual_y - spec.screen_origin.1,
-                        );
-                    }
-                }
-                let scale = win.scale_factor().max(0.5) as f32;
-                if !wayland {
-                    effective_scale = scale;
-                    mapping.expected_logical_size = (
-                        spec.physical_size.0 as f32 / scale,
-                        spec.physical_size.1 as f32 / scale,
-                    );
-                }
-                let inner = win.inner_size();
-                if inner.width > 10 && inner.height > 10 {
-                    logical_size = (inner.width as f32 / scale, inner.height as f32 / scale);
-                }
-                if spec.primary || idx == 0 {
-                    win.focus_window();
-                }
-            });
+                });
+            }
             #[cfg(not(windows))]
-            if !wayland {
+            if !wayland && configured_immediately {
                 overlay.window().set_size(slint::PhysicalSize::new(
                     spec.physical_size.0,
                     spec.physical_size.1,
@@ -738,6 +761,7 @@ impl Controller {
                 windows: spec.windows,
                 monitor_name: spec.monitor_name,
                 monitor_index: spec.monitor_index,
+                primary: spec.primary,
                 logical_size,
             });
         }
@@ -748,7 +772,7 @@ impl Controller {
                 let mut state = controller.state.borrow_mut();
                 if let Some(session) = state.screenshot.session.as_mut() {
                     let mut claimed: Vec<winit::monitor::MonitorHandle> = Vec::new();
-                    for surface in &mut session.surfaces {
+                    for (idx, surface) in session.surfaces.iter_mut().enumerate() {
                         if wayland {
                             let mon_name = surface.monitor_name.as_deref();
                             let mon_idx = surface.monitor_index;
@@ -773,18 +797,41 @@ impl Controller {
                         } else {
                             let screen_origin = surface.screen_origin;
                             let phys = surface.physical_size;
+                            let activate = surface.primary || idx == 0;
                             surface.window.window().with_winit_window(|win| {
+                                #[cfg(windows)]
+                                {
+                                    use winit::platform::windows::WindowExtWindows;
+                                    win.set_skip_taskbar(true);
+                                    let needs_reposition = windows_window_origin(win)
+                                        != Some(screen_origin)
+                                        || win.inner_size().width != phys.0
+                                        || win.inner_size().height != phys.1;
+                                    if needs_reposition {
+                                        if let Some((ax, ay)) = force_windows_topmost_rect(
+                                            win,
+                                            screen_origin.0,
+                                            screen_origin.1,
+                                            phys.0 as i32,
+                                            phys.1 as i32,
+                                            activate,
+                                        ) {
+                                            surface.mapping.window_origin_offset =
+                                                (ax - screen_origin.0, ay - screen_origin.1);
+                                        }
+                                    } else if let Some((ax, ay)) = windows_window_origin(win) {
+                                        surface.mapping.window_origin_offset =
+                                            (ax - screen_origin.0, ay - screen_origin.1);
+                                    }
+                                }
+                                #[cfg(not(windows))]
+                                {
+                                    let _ = (screen_origin, activate);
+                                }
                                 let scale = win.scale_factor().max(0.5) as f32;
                                 surface.scale_factor = scale;
                                 surface.mapping.expected_logical_size =
                                     (phys.0 as f32 / scale, phys.1 as f32 / scale);
-                                #[cfg(windows)]
-                                if let Some((ax, ay)) = windows_window_origin(win) {
-                                    surface.mapping.window_origin_offset =
-                                        (ax - screen_origin.0, ay - screen_origin.1);
-                                }
-                                #[cfg(not(windows))]
-                                let _ = screen_origin;
                             });
                         }
                         let scale = surface.window.window().scale_factor().max(0.5);
@@ -1832,19 +1879,47 @@ impl Controller {
             popup.set_qr_is_url(first_qr.is_url);
         }
 
+        if let Some((px, py)) = screen_pos {
+            popup
+                .window()
+                .set_position(slint::PhysicalPosition::new(px, py));
+        }
         popup.show().map_err(|e| e.to_string())?;
-        popup.window().with_winit_window(|win| {
-            win.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
-            #[cfg(windows)]
-            {
-                use winit::platform::windows::WindowExtWindows;
-                win.set_skip_taskbar(true);
-            }
-            if let Some((px, py)) = screen_pos {
-                win.set_outer_position(winit::dpi::PhysicalPosition::new(px, py));
-            }
-            win.focus_window();
-        });
+        let configured = popup
+            .window()
+            .with_winit_window(|win| {
+                win.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
+                #[cfg(windows)]
+                {
+                    use winit::platform::windows::WindowExtWindows;
+                    win.set_skip_taskbar(true);
+                }
+                if let Some((px, py)) = screen_pos {
+                    win.set_outer_position(winit::dpi::PhysicalPosition::new(px, py));
+                }
+                win.focus_window();
+            })
+            .is_some();
+        if !configured {
+            let weak = popup.as_weak();
+            let _ = slint::spawn_local(async move {
+                let Some(handle) = weak.upgrade() else {
+                    return;
+                };
+                if let Ok(win) = handle.window().winit_window().await {
+                    win.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
+                    #[cfg(windows)]
+                    {
+                        use winit::platform::windows::WindowExtWindows;
+                        win.set_skip_taskbar(true);
+                    }
+                    if let Some((px, py)) = screen_pos {
+                        win.set_outer_position(winit::dpi::PhysicalPosition::new(px, py));
+                    }
+                    win.focus_window();
+                }
+            });
+        }
         popup.window().request_redraw();
 
         let root = toolbox_screenshot::default_models_root();
@@ -2254,6 +2329,77 @@ fn rescale_selection_and_doc(
         scaled_doc.add(item.color, item.stroke_width * avg, kind);
     }
     (scaled_sel, scaled_doc)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_overlay_winit_window(
+    win: &winit::window::Window,
+    wayland: bool,
+    screen_origin: (i32, i32),
+    physical_size: (u32, u32),
+    monitor_name: Option<&str>,
+    monitor_index: Option<usize>,
+    activate: bool,
+    claimed_monitors: &mut Vec<winit::monitor::MonitorHandle>,
+    mapping: &mut SurfaceMapping,
+    effective_scale: &mut f32,
+    logical_size: &mut (f32, f32),
+) {
+    win.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
+    #[cfg(windows)]
+    {
+        use winit::platform::windows::WindowExtWindows;
+        win.set_skip_taskbar(true);
+    }
+    if wayland {
+        let target_mon = find_winit_monitor(
+            win,
+            monitor_name,
+            monitor_index,
+            mapping.expected_logical_size,
+            claimed_monitors,
+        );
+        if let Some(ref mon) = target_mon {
+            claimed_monitors.push(mon.clone());
+        }
+        win.set_fullscreen(Some(winit::window::Fullscreen::Borderless(target_mon)));
+    } else {
+        win.set_resizable(true);
+        win.set_outer_position(winit::dpi::PhysicalPosition::new(
+            screen_origin.0,
+            screen_origin.1,
+        ));
+        let _ = win.request_inner_size(winit::dpi::PhysicalSize::new(
+            physical_size.0,
+            physical_size.1,
+        ));
+        #[cfg(windows)]
+        if let Some((actual_x, actual_y)) = force_windows_topmost_rect(
+            win,
+            screen_origin.0,
+            screen_origin.1,
+            physical_size.0 as i32,
+            physical_size.1 as i32,
+            activate,
+        ) {
+            mapping.window_origin_offset = (actual_x - screen_origin.0, actual_y - screen_origin.1);
+        }
+    }
+    let scale = win.scale_factor().max(0.5) as f32;
+    if !wayland {
+        *effective_scale = scale;
+        mapping.expected_logical_size = (
+            physical_size.0 as f32 / scale,
+            physical_size.1 as f32 / scale,
+        );
+    }
+    let inner = win.inner_size();
+    if inner.width > 10 && inner.height > 10 {
+        *logical_size = (inner.width as f32 / scale, inner.height as f32 / scale);
+    }
+    if activate {
+        win.focus_window();
+    }
 }
 
 fn find_winit_monitor(
