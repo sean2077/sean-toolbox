@@ -15,6 +15,9 @@ pub struct DesktopLayout {
     pub height: u32,
     pub monitors: Vec<MonitorInfo>,
     pub windows: Vec<WindowRect>,
+    /// True when `monitors` comes from a live query or a fresh (<8s) compositor
+    /// snapshot rather than a stale cached snapshot or hardcoded fallback.
+    pub monitors_fresh: bool,
 }
 
 /// Query monitors and visible top-level windows without taking a full screenshot.
@@ -87,26 +90,31 @@ pub fn write_wayland_window_snapshot(snapshot: &WaylandWindowSnapshot) -> Result
     Ok(())
 }
 
+const WAYLAND_SNAPSHOT_FRESH_MS: u64 = 8_000;
+
 /// Read the KWin window geometry snapshot. Returns `(monitors, fresh_windows)`
 /// where window rects are used only if the snapshot is within 8 seconds, while
-/// monitor topology/scale stays reusable even when triggered from the UI directly.
+/// monitor topology/scale stays reusable as a fallback when no fresher source exists.
 pub fn read_wayland_snapshot_parts() -> (Vec<MonitorInfo>, Vec<WindowRect>) {
+    let (monitors, windows, _fresh) = read_wayland_snapshot_with_freshness();
+    (monitors, windows)
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn read_wayland_snapshot_with_freshness() -> (Vec<MonitorInfo>, Vec<WindowRect>, bool) {
     let path = wayland_windows_snapshot_path();
     let Ok(bytes) = std::fs::read(&path) else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), false);
     };
     let Ok(snap) = serde_json::from_slice::<WaylandWindowSnapshot>(&bytes) else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), false);
     };
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
-    let windows = if now_ms.saturating_sub(snap.timestamp_ms) <= 8_000 {
-        snap.windows
-    } else {
-        Vec::new()
-    };
-    (snap.monitors, windows)
+    let fresh = now_ms.saturating_sub(snap.timestamp_ms) <= WAYLAND_SNAPSHOT_FRESH_MS;
+    let windows = if fresh { snap.windows } else { Vec::new() };
+    (snap.monitors, windows, fresh)
 }
 
 /// Read the KWin window geometry snapshot if it is fresh (within 8 seconds).
@@ -118,11 +126,205 @@ pub fn read_fresh_wayland_window_snapshot() -> Option<WaylandWindowSnapshot> {
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
         .as_millis() as u64;
-    if now_ms.saturating_sub(snap.timestamp_ms) <= 8_000 {
+    if now_ms.saturating_sub(snap.timestamp_ms) <= WAYLAND_SNAPSHOT_FRESH_MS {
         Some(snap)
     } else {
         None
     }
+}
+
+/// Normalize KWin Wayland logical monitor and window geometries into a single
+/// consistent coordinate space of size `(out_w, out_h)` starting at `(0, 0)`.
+///
+/// KWin's `s.geometry` and `w.frameGeometry` always share the same logical
+/// workspace coordinate space (which may have negative `min_x`/`min_y` when a
+/// secondary monitor is placed left of or above the primary). Using one global
+/// affine transform from logical workspace coordinates to `target_size` (or
+/// `logical_extent * max_scale` when pre-capture) preserves exact alignment
+/// across negative origins, mixed-DPI monitors, and windows dragged partially
+/// past screen edges.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub(crate) fn normalize_wayland_topology(
+    snap_monitors: &[MonitorInfo],
+    snap_windows: &[WindowRect],
+    target_size: Option<(u32, u32)>,
+) -> (u32, u32, Vec<MonitorInfo>, Vec<WindowRect>) {
+    if snap_monitors.is_empty() {
+        let (w, h) = target_size.unwrap_or((1920, 1080));
+        let (w, h) = (w.max(1), h.max(1));
+        return (
+            w,
+            h,
+            vec![MonitorInfo {
+                name: "Primary".into(),
+                rect: RectI::new(0, 0, w, h),
+                scale_factor: 1.0,
+                primary: true,
+                logical_size: Some((w, h)),
+            }],
+            Vec::new(),
+        );
+    }
+
+    let min_x = snap_monitors.iter().map(|m| m.rect.x).min().unwrap_or(0);
+    let min_y = snap_monitors.iter().map(|m| m.rect.y).min().unwrap_or(0);
+    let max_r = snap_monitors
+        .iter()
+        .map(|m| m.rect.right())
+        .max()
+        .unwrap_or(min_x + 1);
+    let max_b = snap_monitors
+        .iter()
+        .map(|m| m.rect.bottom())
+        .max()
+        .unwrap_or(min_y + 1);
+    let logical_w = (max_r - min_x).max(1) as f64;
+    let logical_h = (max_b - min_y).max(1) as f64;
+
+    let (out_w, out_h) = match target_size {
+        Some((w, h)) => (w.max(1), h.max(1)),
+        None => {
+            let max_scale = snap_monitors
+                .iter()
+                .map(|m| f64::from(m.scale_factor.max(0.5)))
+                .fold(1.0_f64, f64::max);
+            (
+                (logical_w * max_scale).round().max(1.0) as u32,
+                (logical_h * max_scale).round().max(1.0) as u32,
+            )
+        }
+    };
+
+    let sx = f64::from(out_w) / logical_w;
+    let sy = f64::from(out_h) / logical_h;
+    let bounds = RectI::new(0, 0, out_w, out_h);
+
+    let monitors: Vec<MonitorInfo> = snap_monitors
+        .iter()
+        .map(|m| {
+            let left = ((m.rect.x - min_x) as f64 * sx).round() as i32;
+            let top = ((m.rect.y - min_y) as f64 * sy).round() as i32;
+            let right = ((m.rect.right() - min_x) as f64 * sx).round() as i32;
+            let bottom = ((m.rect.bottom() - min_y) as f64 * sy).round() as i32;
+            MonitorInfo {
+                name: m.name.clone(),
+                rect: RectI::new(
+                    left,
+                    top,
+                    (right - left).max(1) as u32,
+                    (bottom - top).max(1) as u32,
+                ),
+                scale_factor: m.scale_factor.max(0.5),
+                primary: m.primary,
+                logical_size: Some((m.rect.width.max(1), m.rect.height.max(1))),
+            }
+        })
+        .collect();
+
+    let windows: Vec<WindowRect> = snap_windows
+        .iter()
+        .filter_map(|w| {
+            let left = ((w.rect.x - min_x) as f64 * sx).round() as i32;
+            let top = ((w.rect.y - min_y) as f64 * sy).round() as i32;
+            let right = ((w.rect.right() - min_x) as f64 * sx).round() as i32;
+            let bottom = ((w.rect.bottom() - min_y) as f64 * sy).round() as i32;
+            if right <= left || bottom <= top {
+                return None;
+            }
+            let mapped = RectI::new(left, top, (right - left) as u32, (bottom - top) as u32);
+            let clipped = mapped.intersect(bounds)?;
+            if clipped.width < 24 || clipped.height < 24 {
+                return None;
+            }
+            Some(WindowRect {
+                title: w.title.clone(),
+                rect: clipped,
+            })
+        })
+        .collect();
+
+    (out_w, out_h, monitors, windows)
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) struct WindowsWindowFilter<'a> {
+    pub visible: bool,
+    pub iconic: bool,
+    pub cloaked: u32,
+    pub ex_style: u32,
+    pub layered_zero_alpha: bool,
+    pub empty_region: bool,
+    pub is_own_process: bool,
+    pub class_name: &'a str,
+    pub title: &'a str,
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const WIN_EX_TRANSPARENT: u32 = 0x0000_0020;
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const WIN_EX_TOOLWINDOW: u32 = 0x0000_0080;
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const WIN_EX_LAYERED: u32 = 0x0008_0000;
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const WIN_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000;
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const WIN_EX_NOACTIVATE: u32 = 0x0800_0000;
+
+/// Decide whether a top-level Win32 window represents a real visible capture
+/// target rather than an invisible overlay, zero-alpha layered window, shell
+/// desktop host, or Sean Toolbox's own auxiliary window.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn should_include_windows_window(input: &WindowsWindowFilter<'_>) -> bool {
+    if !input.visible || input.iconic || input.cloaked != 0 {
+        return false;
+    }
+    if (input.ex_style & WIN_EX_TOOLWINDOW) != 0 {
+        return false;
+    }
+    // Click-through layered overlays (HUDs, remote-control borders, IME/app helpers)
+    // sit at the top of the Z-order and would hijack hover detection.
+    if (input.ex_style & WIN_EX_LAYERED) != 0 && (input.ex_style & WIN_EX_TRANSPARENT) != 0 {
+        return false;
+    }
+    if input.layered_zero_alpha || input.empty_region {
+        return false;
+    }
+    const IGNORED_CLASSES: &[&str] = &[
+        "Progman",
+        "WorkerW",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "NotifyIconOverflowWindow",
+        "Windows.UI.Core.CoreWindow",
+        "EdgeUiInputTopWndClass",
+        "DummyDWMListenerWindow",
+        "TaskListThumbnailWnd",
+        "ThumbnailDeviceHelperWnd",
+        "MultitaskingViewFrame",
+        "ForegroundStaging",
+        "ApplicationManager_ImmersiveShellWindow",
+        "Xaml_WindowedPopupClass",
+        "Winit Thread Event Target",
+    ];
+    if IGNORED_CLASSES
+        .iter()
+        .any(|ignored| input.class_name.eq_ignore_ascii_case(ignored))
+    {
+        return false;
+    }
+    if input.title.starts_with("Sean Toolbox · ") {
+        return false;
+    }
+    if input.is_own_process && input.title.is_empty() {
+        return false;
+    }
+    if input.title.is_empty()
+        && ((input.ex_style & WIN_EX_NOACTIVATE) != 0
+            || (input.ex_style & WIN_EX_NOREDIRECTIONBITMAP) != 0)
+    {
+        return false;
+    }
+    true
 }
 
 #[cfg(windows)]
@@ -136,17 +338,18 @@ mod windows {
             Gdi::{
                 BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap,
                 CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors,
-                GetDC, GetDIBits, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW, ReleaseDC,
-                SRCCOPY, SelectObject,
+                GetDC, GetDIBits, GetMonitorInfoW, GetWindowRgnBox, HDC, HMONITOR, MONITORINFOEXW,
+                NULLREGION, ReleaseDC, SRCCOPY, SelectObject,
             },
         },
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             WindowsAndMessaging::{
-                EnumWindows, GWL_EXSTYLE, GetSystemMetrics, GetWindowLongW, GetWindowRect,
-                GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindowVisible,
+                EnumWindows, GWL_EXSTYLE, GetClassNameW, GetLayeredWindowAttributes,
+                GetSystemMetrics, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
+                GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, LWA_ALPHA,
                 MONITORINFOF_PRIMARY, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-                SM_YVIRTUALSCREEN, WS_EX_TOOLWINDOW,
+                SM_YVIRTUALSCREEN, WS_EX_LAYERED,
             },
         },
     };
@@ -162,7 +365,7 @@ mod windows {
         }
         let (uw, uh) = (width as u32, height as u32);
         let monitors = enum_monitors(origin_x, origin_y, uw, uh);
-        let windows = enum_windows(origin_x, origin_y);
+        let windows = enum_windows(origin_x, origin_y, uw, uh);
         Ok(DesktopLayout {
             origin_x,
             origin_y,
@@ -170,6 +373,7 @@ mod windows {
             height: uh,
             monitors,
             windows,
+            monitors_fresh: true,
         })
     }
 
@@ -255,7 +459,7 @@ mod windows {
             .ok_or_else(|| "Failed to build RGBA image buffer".to_owned())?;
 
         let monitors = enum_monitors(origin_x, origin_y, uw, uh);
-        let windows = enum_windows(origin_x, origin_y);
+        let windows = enum_windows(origin_x, origin_y, uw, uh);
         Ok(CapturedScreen {
             origin_x,
             origin_y,
@@ -309,6 +513,7 @@ mod windows {
                     ),
                     scale_factor: scale,
                     primary: (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0,
+                    logical_size: None,
                 });
             }
             1
@@ -332,26 +537,30 @@ mod windows {
                 rect: RectI::new(0, 0, total_w, total_h),
                 scale_factor: 1.0,
                 primary: true,
+                logical_size: None,
             });
         }
+        // Keep primary monitor first for deterministic fallback ordering.
+        ctx.monitors.sort_by_key(|m| !m.primary);
         ctx.monitors
     }
 
-    fn enum_windows(origin_x: i32, origin_y: i32) -> Vec<WindowRect> {
+    fn enum_windows(origin_x: i32, origin_y: i32, total_w: u32, total_h: u32) -> Vec<WindowRect> {
         struct Context {
             origin_x: i32,
             origin_y: i32,
+            bounds: RectI,
+            current_pid: u32,
             windows: Vec<WindowRect>,
         }
         unsafe extern "system" fn callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
             let ctx = unsafe { &mut *(lparam as *mut Context) };
-            if unsafe { IsWindowVisible(hwnd) } == 0 || unsafe { IsIconic(hwnd) } != 0 {
+            let visible = unsafe { IsWindowVisible(hwnd) } != 0;
+            let iconic = unsafe { IsIconic(hwnd) } != 0;
+            if !visible || iconic {
                 return 1;
             }
             let ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
-            if (ex_style & WS_EX_TOOLWINDOW) != 0 {
-                return 1;
-            }
             let mut cloaked: u32 = 0;
             let _ = unsafe {
                 DwmGetWindowAttribute(
@@ -361,9 +570,60 @@ mod windows {
                     size_of::<u32>() as u32,
                 )
             };
-            if cloaked != 0 {
+            let mut layered_zero_alpha = false;
+            if (ex_style & WS_EX_LAYERED) != 0 {
+                let mut key: u32 = 0;
+                let mut alpha: u8 = 255;
+                let mut flags: u32 = 0;
+                if unsafe { GetLayeredWindowAttributes(hwnd, &mut key, &mut alpha, &mut flags) }
+                    != 0
+                    && (flags & LWA_ALPHA) != 0
+                    && alpha == 0
+                {
+                    layered_zero_alpha = true;
+                }
+            }
+            let mut rgn_rect: RECT = unsafe { zeroed() };
+            let empty_region = unsafe { GetWindowRgnBox(hwnd, &mut rgn_rect) } == NULLREGION;
+
+            let mut class_buf = [0u16; 256];
+            let class_len =
+                unsafe { GetClassNameW(hwnd, class_buf.as_mut_ptr(), class_buf.len() as i32) };
+            let class_name = if class_len > 0 {
+                String::from_utf16_lossy(&class_buf[..class_len as usize])
+            } else {
+                String::new()
+            };
+
+            let len = unsafe { GetWindowTextLengthW(hwnd) };
+            let mut title = String::new();
+            if len > 0 {
+                let mut buf = vec![0u16; (len as usize) + 1];
+                let copied = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+                if copied > 0 {
+                    title = String::from_utf16_lossy(&buf[..copied as usize]);
+                }
+            }
+
+            let mut pid: u32 = 0;
+            unsafe {
+                GetWindowThreadProcessId(hwnd, &mut pid);
+            }
+
+            if !should_include_windows_window(&WindowsWindowFilter {
+                visible,
+                iconic,
+                cloaked,
+                ex_style,
+                layered_zero_alpha,
+                empty_region,
+                is_own_process: pid == ctx.current_pid,
+                class_name: &class_name,
+                title: &title,
+            }) {
                 return 1;
             }
+
             let mut rect: RECT = unsafe { zeroed() };
             let got_dwm = unsafe {
                 DwmGetWindowAttribute(
@@ -381,29 +641,24 @@ mod windows {
             if w < 24 || h < 24 {
                 return 1;
             }
-            let len = unsafe { GetWindowTextLengthW(hwnd) };
-            let mut title = String::new();
-            if len > 0 {
-                let mut buf = vec![0u16; (len as usize) + 1];
-                let copied = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
-                if copied > 0 {
-                    title = String::from_utf16_lossy(&buf[..copied as usize]);
-                }
-            }
-            if title.starts_with("Sean Toolbox · Screenshot")
-                || title.starts_with("Sean Toolbox · Pin")
-            {
+            let local_rect = RectI::new(rect.left - ctx.origin_x, rect.top - ctx.origin_y, w, h);
+            let Some(clipped) = local_rect.intersect(ctx.bounds) else {
+                return 1;
+            };
+            if clipped.width < 24 || clipped.height < 24 {
                 return 1;
             }
             ctx.windows.push(WindowRect {
                 title,
-                rect: RectI::new(rect.left - ctx.origin_x, rect.top - ctx.origin_y, w, h),
+                rect: clipped,
             });
             1
         }
         let mut ctx = Context {
             origin_x,
             origin_y,
+            bounds: RectI::new(0, 0, total_w, total_h),
+            current_pid: std::process::id(),
             windows: Vec::new(),
         };
         unsafe {
@@ -429,36 +684,18 @@ mod linux {
             || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
 
         if is_wayland {
-            let (snap_monitors, snap_windows) = read_wayland_snapshot_parts();
+            let (snap_monitors, snap_windows, fresh) = read_wayland_snapshot_with_freshness();
             if !snap_monitors.is_empty() {
-                let min_x = snap_monitors.iter().map(|m| m.rect.x).min().unwrap_or(0);
-                let min_y = snap_monitors.iter().map(|m| m.rect.y).min().unwrap_or(0);
-                let mut monitors = Vec::with_capacity(snap_monitors.len());
-                let mut max_r = 1u32;
-                let mut max_b = 1u32;
-                for m in &snap_monitors {
-                    let s = f64::from(m.scale_factor.max(0.5));
-                    let rx = ((f64::from(m.rect.x - min_x)) * s).round() as i32;
-                    let ry = ((f64::from(m.rect.y - min_y)) * s).round() as i32;
-                    let rw = (f64::from(m.rect.width) * s).round().max(1.0) as u32;
-                    let rh = (f64::from(m.rect.height) * s).round().max(1.0) as u32;
-                    max_r = max_r.max((rx.max(0) as u32) + rw);
-                    max_b = max_b.max((ry.max(0) as u32) + rh);
-                    monitors.push(MonitorInfo {
-                        name: m.name.clone(),
-                        rect: RectI::new(rx, ry, rw, rh),
-                        scale_factor: m.scale_factor,
-                        primary: m.primary,
-                    });
-                }
-                let windows = normalize_wayland_windows(snap_windows, &monitors, max_r, max_b);
+                let (width, height, monitors, windows) =
+                    normalize_wayland_topology(&snap_monitors, &snap_windows, None);
                 return Ok(DesktopLayout {
                     origin_x: 0,
                     origin_y: 0,
-                    width: max_r,
-                    height: max_b,
+                    width,
+                    height,
                     monitors,
                     windows,
+                    monitors_fresh: fresh,
                 });
             }
             return Ok(DesktopLayout {
@@ -471,8 +708,10 @@ mod linux {
                     rect: RectI::new(0, 0, 1920, 1080),
                     scale_factor: 1.0,
                     primary: true,
+                    logical_size: Some((1920, 1080)),
                 }],
                 windows: Vec::new(),
+                monitors_fresh: false,
             });
         }
 
@@ -539,8 +778,10 @@ mod linux {
                 rect: RectI::new(0, 0, width, height),
                 scale_factor: 1.0,
                 primary: true,
+                logical_size: None,
             }],
             windows,
+            monitors_fresh: true,
         })
     }
 
@@ -589,22 +830,9 @@ mod linux {
         let h = image.height();
 
         // Load KWin monitor topology and fresh window geometry snapshot if available.
-        let (snap_monitors, snap_windows) = read_wayland_snapshot_parts();
-        let monitors = if snap_monitors.is_empty() {
-            vec![MonitorInfo {
-                name: "Primary".into(),
-                rect: RectI::new(0, 0, w, h),
-                scale_factor: 1.0,
-                primary: true,
-            }]
-        } else {
-            normalize_wayland_monitors(snap_monitors, w, h)
-        };
-        let windows = if snap_windows.is_empty() {
-            Vec::new()
-        } else {
-            normalize_wayland_windows(snap_windows, &monitors, w, h)
-        };
+        let (snap_monitors, snap_windows, _fresh) = read_wayland_snapshot_with_freshness();
+        let (_, _, monitors, windows) =
+            normalize_wayland_topology(&snap_monitors, &snap_windows, Some((w, h)));
 
         Ok(CapturedScreen {
             origin_x: 0,
@@ -613,75 +841,6 @@ mod linux {
             monitors,
             windows,
         })
-    }
-
-    /// Map KWin logical workspace coordinates to physical captured image pixels.
-    fn normalize_wayland_monitors(
-        monitors: Vec<MonitorInfo>,
-        img_w: u32,
-        img_h: u32,
-    ) -> Vec<MonitorInfo> {
-        let min_x = monitors.iter().map(|m| m.rect.x).min().unwrap_or(0);
-        let min_y = monitors.iter().map(|m| m.rect.y).min().unwrap_or(0);
-        let max_r = monitors
-            .iter()
-            .map(|m| m.rect.right())
-            .max()
-            .unwrap_or(img_w as i32);
-        let max_b = monitors
-            .iter()
-            .map(|m| m.rect.bottom())
-            .max()
-            .unwrap_or(img_h as i32);
-        let logical_w = (max_r - min_x).max(1) as f64;
-        let logical_h = (max_b - min_y).max(1) as f64;
-        let sx = f64::from(img_w) / logical_w;
-        let sy = f64::from(img_h) / logical_h;
-        monitors
-            .into_iter()
-            .map(|mut m| {
-                m.rect = RectI::new(
-                    (((m.rect.x - min_x) as f64) * sx).round() as i32,
-                    (((m.rect.y - min_y) as f64) * sy).round() as i32,
-                    ((f64::from(m.rect.width)) * sx).round().max(1.0) as u32,
-                    ((f64::from(m.rect.height)) * sy).round().max(1.0) as u32,
-                );
-                m
-            })
-            .collect()
-    }
-
-    fn normalize_wayland_windows(
-        windows: Vec<WindowRect>,
-        monitors: &[MonitorInfo],
-        img_w: u32,
-        img_h: u32,
-    ) -> Vec<WindowRect> {
-        // Compute scale ratio from average monitor scale when KWin reports logical coordinates.
-        let avg_scale = monitors
-            .first()
-            .map_or(1.0_f64, |m| f64::from(m.scale_factor.max(0.5)));
-        let max_win_r = windows.iter().map(|w| w.rect.right()).max().unwrap_or(0);
-        let max_win_b = windows.iter().map(|w| w.rect.bottom()).max().unwrap_or(0);
-        let needs_scale = avg_scale > 1.05
-            && (max_win_r as f64 * avg_scale) <= f64::from(img_w) * 1.15
-            && (max_win_b as f64 * avg_scale) <= f64::from(img_h) * 1.15;
-        let factor = if needs_scale { avg_scale } else { 1.0 };
-        let bounds = RectI::new(0, 0, img_w, img_h);
-        windows
-            .into_iter()
-            .filter_map(|mut w| {
-                w.rect = RectI::new(
-                    (f64::from(w.rect.x) * factor).round() as i32,
-                    (f64::from(w.rect.y) * factor).round() as i32,
-                    (f64::from(w.rect.width) * factor).round().max(1.0) as u32,
-                    (f64::from(w.rect.height) * factor).round().max(1.0) as u32,
-                );
-                let clipped = w.rect.intersect(bounds)?;
-                w.rect = clipped;
-                Some(w)
-            })
-            .collect()
     }
 
     fn capture_kwin_screenshot2() -> Result<image::RgbaImage, String> {
@@ -947,6 +1106,7 @@ mod linux {
                 rect: RectI::new(0, 0, width, height),
                 scale_factor: 1.0,
                 primary: true,
+                logical_size: None,
             }],
             windows,
         })
@@ -967,6 +1127,7 @@ mod macos {
             height: cap.image.height(),
             monitors: cap.monitors,
             windows: cap.windows,
+            monitors_fresh: true,
         })
     }
 
@@ -996,8 +1157,157 @@ mod macos {
                 rect: RectI::new(0, 0, w, h),
                 scale_factor: 1.0,
                 primary: true,
+                logical_size: None,
             }],
             windows: Vec::new(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mon(name: &str, x: i32, y: i32, w: u32, h: u32, scale: f32, primary: bool) -> MonitorInfo {
+        MonitorInfo {
+            name: name.into(),
+            rect: RectI::new(x, y, w, h),
+            scale_factor: scale,
+            primary,
+            logical_size: None,
+        }
+    }
+
+    fn win(title: &str, x: i32, y: i32, w: u32, h: u32) -> WindowRect {
+        WindowRect {
+            title: title.into(),
+            rect: RectI::new(x, y, w, h),
+        }
+    }
+
+    #[test]
+    fn wayland_normalization_scales_windows_even_when_one_extends_past_screen_edge() {
+        // Reproduces u26 dual 2560x1440 @ 1.25x (logical 2048x1152 each) where one
+        // window overhangs 250 logical px past the bottom edge — previously flipped
+        // the `needs_scale` heuristic to false and shrank every window mask to 80%.
+        let monitors = vec![
+            mon("HDMI-A-1", 0, 0, 2048, 1152, 1.25, true),
+            mon("HDMI-A-2", 2048, 0, 2048, 1152, 1.25, false),
+        ];
+        let windows = vec![
+            win("Overhanging", 100, 400, 800, 1000), // bottom = 1400 > 1152 * 1.15
+            win("RightMonitorFull", 2048, 0, 2048, 1152),
+        ];
+
+        let (w, h, norm_mons, norm_wins) = normalize_wayland_topology(&monitors, &windows, None);
+        assert_eq!((w, h), (5120, 1440));
+        assert_eq!(norm_mons[0].rect, RectI::new(0, 0, 2560, 1440));
+        assert_eq!(norm_mons[0].logical_size, Some((2048, 1152)));
+        assert_eq!(norm_mons[1].rect, RectI::new(2560, 0, 2560, 1440));
+        assert_eq!(norm_mons[1].logical_size, Some((2048, 1152)));
+
+        // Overhanging window is scaled by 1.25x and clipped cleanly to workspace bottom.
+        assert_eq!(norm_wins[0].rect, RectI::new(125, 500, 1000, 940));
+        // Second monitor window maps cleanly to HDMI-A-2 without bleeding into HDMI-A-1.
+        assert_eq!(norm_wins[1].rect, RectI::new(2560, 0, 2560, 1440));
+    }
+
+    #[test]
+    fn wayland_normalization_handles_negative_origins_and_mixed_dpi_without_gaps() {
+        // Left monitor at negative x (1.0x), primary right monitor at x=0 (1.25x).
+        let monitors = vec![
+            mon("DP-1", -1920, 0, 1920, 1080, 1.0, false),
+            mon("HDMI-A-1", 0, 0, 2048, 1152, 1.25, true),
+        ];
+        let windows = vec![
+            win("LeftWin", -1720, 100, 800, 600),
+            win("RightWin", 200, 120, 1000, 700),
+        ];
+
+        let (w, h, norm_mons, norm_wins) = normalize_wayland_topology(&monitors, &windows, None);
+        assert_eq!((w, h), (4960, 1440));
+        // Adjacent monitors touch with zero gap or overlap.
+        assert_eq!(norm_mons[0].rect, RectI::new(0, 0, 2400, 1350));
+        assert_eq!(norm_mons[1].rect, RectI::new(2400, 0, 2560, 1440));
+        assert_eq!(norm_mons[0].rect.right(), norm_mons[1].rect.x);
+        assert_eq!(norm_mons[0].logical_size, Some((1920, 1080)));
+        assert_eq!(norm_mons[1].logical_size, Some((2048, 1152)));
+
+        // Both windows subtract min_x (-1920) before scaling by 1.25x.
+        assert_eq!(norm_wins[0].rect, RectI::new(250, 125, 1000, 750));
+        assert_eq!(norm_wins[1].rect, RectI::new(2650, 150, 1250, 875));
+    }
+
+    #[test]
+    fn windows_filter_rejects_transparent_overlays_zero_alpha_shell_and_own_aux_windows() {
+        let base = WindowsWindowFilter {
+            visible: true,
+            iconic: false,
+            cloaked: 0,
+            ex_style: 0x0000_0100,
+            layered_zero_alpha: false,
+            empty_region: false,
+            is_own_process: false,
+            class_name: "Chrome_WidgetWin_1",
+            title: "Docs - Google Chrome",
+        };
+        assert!(should_include_windows_window(&base));
+
+        // Click-through transparent overlay without WS_EX_TOOLWINDOW.
+        assert!(!should_include_windows_window(&WindowsWindowFilter {
+            ex_style: WIN_EX_LAYERED | WIN_EX_TRANSPARENT,
+            title: "Overlay HUD",
+            ..base
+        }));
+
+        // Layered window with alpha == 0.
+        assert!(!should_include_windows_window(&WindowsWindowFilter {
+            ex_style: WIN_EX_LAYERED,
+            layered_zero_alpha: true,
+            ..base
+        }));
+
+        // Desktop wallpaper host / taskbar / UWP CoreWindow.
+        for cls in [
+            "WorkerW",
+            "Progman",
+            "Shell_TrayWnd",
+            "Windows.UI.Core.CoreWindow",
+            "Winit Thread Event Target",
+        ] {
+            assert!(
+                !should_include_windows_window(&WindowsWindowFilter {
+                    class_name: cls,
+                    title: "",
+                    ..base
+                }),
+                "class {cls} should be excluded"
+            );
+        }
+
+        // Empty-title non-activating helper window.
+        assert!(!should_include_windows_window(&WindowsWindowFilter {
+            ex_style: WIN_EX_NOACTIVATE,
+            title: "",
+            ..base
+        }));
+
+        // Sean Toolbox auxiliary windows (Screenshot, Pin, OCR, Launcher) are excluded,
+        // while the visible main "Sean Toolbox" window remains capturable via hotkey.
+        assert!(!should_include_windows_window(&WindowsWindowFilter {
+            is_own_process: true,
+            title: "Sean Toolbox · Recent Projects",
+            ..base
+        }));
+        assert!(!should_include_windows_window(&WindowsWindowFilter {
+            is_own_process: true,
+            title: "Sean Toolbox · Pin · OCR",
+            ..base
+        }));
+        assert!(should_include_windows_window(&WindowsWindowFilter {
+            is_own_process: true,
+            title: "Sean Toolbox",
+            ..base
+        }));
     }
 }

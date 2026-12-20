@@ -127,6 +127,8 @@ pub enum Work {
         cancel: Arc<AtomicBool>,
     },
     UnloadOcrEngine,
+    /// Ask the host to trigger a screenshot (refreshes the KWin window snapshot on Wayland).
+    RequestScreenshot(u64),
 }
 
 pub enum Event {
@@ -172,6 +174,10 @@ pub enum Event {
         request_id: u64,
         target: OcrTarget,
         result: Result<toolbox_screenshot::OcrOutput, String>,
+    },
+    ScreenshotRequested {
+        request_id: u64,
+        result: Result<Response, String>,
     },
     ServerError(String),
     Ready {
@@ -367,6 +373,11 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
             ),
             Work::ImportFile(path) => Event::Imported(import_file_at(&path).map(Some)),
             Work::ExportFile(path) => Event::Exported(export_file_at(path).map(Some)),
+            Work::RequestScreenshot(request_id) => Event::ScreenshotRequested {
+                request_id,
+                result: toolbox_ipc::call(HostCommand::Show(UiPage::Screenshot))
+                    .and_then(successful),
+            },
         };
         crate::post(event);
     }

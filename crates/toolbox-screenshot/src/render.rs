@@ -1127,6 +1127,7 @@ mod tests {
                 rect: RectI::new(0, 0, 240, 180),
                 scale_factor: 1.0,
                 primary: true,
+                logical_size: None,
             }],
             windows: Vec::new(),
         };

@@ -66,17 +66,62 @@ function show_projects() {
     start_unit('sean-toolbox-show@projects.service');
 }
 
+function is_window_on_current_desktop(w) {
+    if (w.onAllDesktops) {
+        return true;
+    }
+    const cur = workspace.currentDesktop;
+    if (cur === undefined || cur === null) {
+        return true;
+    }
+    if (w.desktops && typeof w.desktops.length === 'number') {
+        if (w.desktops.length === 0) {
+            return true;
+        }
+        for (let j = 0; j < w.desktops.length; j += 1) {
+            const d = w.desktops[j];
+            if (d === cur || (d && cur && d.id !== undefined && d.id === cur.id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (typeof w.desktop === 'number') {
+        return w.desktop === -1 || w.desktop === cur;
+    }
+    return true;
+}
+
+function is_window_on_current_activity(w) {
+    const cur = workspace.currentActivity;
+    if (!cur || !w.activities || typeof w.activities.length !== 'number' || w.activities.length === 0) {
+        return true;
+    }
+    for (let j = 0; j < w.activities.length; j += 1) {
+        if (w.activities[j] === cur) {
+            return true;
+        }
+    }
+    return false;
+}
+
 function collect_screenshot_snapshot() {
     const windows = [];
     const list = workspace.stackingOrder ? workspace.stackingOrder : workspace.windowList();
     for (let i = list.length - 1; i >= 0; i -= 1) {
         const w = list[i];
-        if (!w || w.minimized || !(w.normalWindow || w.dialog)) {
+        if (!w || w.minimized || w.deleted || w.hidden || w.shade ||
+            !(w.normalWindow || w.dialog)) {
+            continue;
+        }
+        if (typeof w.opacity === 'number' && w.opacity <= 0.01) {
+            continue;
+        }
+        if (!is_window_on_current_desktop(w) || !is_window_on_current_activity(w)) {
             continue;
         }
         const caption = String(w.caption || '');
-        if (caption.indexOf('Sean Toolbox · Screenshot') === 0 ||
-            caption.indexOf('Sean Toolbox · Pin') === 0) {
+        if (caption.indexOf('Sean Toolbox · ') === 0) {
             continue;
         }
         const g = w.frameGeometry;
@@ -98,7 +143,7 @@ function collect_screenshot_snapshot() {
         for (let i = 0; i < workspace.screens.length; i += 1) {
             const s = workspace.screens[i];
             const g = s.geometry;
-            if (!g) {
+            if (!g || g.width < 1 || g.height < 1) {
                 continue;
             }
             monitors.push({

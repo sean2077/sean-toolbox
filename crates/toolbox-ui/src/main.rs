@@ -746,6 +746,9 @@ impl Controller {
             } => {
                 self.receive_ocr_result(request_id, target, result);
             }
+            Event::ScreenshotRequested { request_id, result } => {
+                self.receive_screenshot_request_result(request_id, result);
+            }
             Event::SkillsLoaded(result) => self.receive_skills(result, false),
             Event::SkillsSubmitted(result) => self.receive_skills(result, true),
             Event::SkillFolderPicked(path) => self.import_skill_folder(path),

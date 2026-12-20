@@ -383,6 +383,7 @@ mod tests {
                 rect: RectI::new(0, 0, 640, 480),
                 scale_factor: 1.0,
                 primary: true,
+                logical_size: None,
             }],
             windows: vec![WindowRect {
                 title: "Browser".into(),

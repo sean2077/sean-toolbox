@@ -169,6 +169,11 @@ pub struct MonitorInfo {
     pub rect: RectI,
     pub scale_factor: f32,
     pub primary: bool,
+    /// Original logical dimensions `(width, height)` when the display server reports
+    /// logical coordinates (e.g. KWin Wayland). Kept optional for backward-compatible
+    /// snapshot JSON deserialization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logical_size: Option<(u32, u32)>,
 }
 
 /// Visible top-level window rectangle in virtual screen coordinates (front-to-back z-order).
@@ -239,6 +244,7 @@ impl CapturedScreen {
             rect: RectI::new(0, 0, clamped.width, clamped.height),
             scale_factor: matched_monitor.map_or(1.0, |m| m.scale_factor),
             primary: matched_monitor.is_some_and(|m| m.primary),
+            logical_size: matched_monitor.and_then(|m| m.logical_size),
         }];
         Self {
             origin_x: self.origin_x + clamped.x,
