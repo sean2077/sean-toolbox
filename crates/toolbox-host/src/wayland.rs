@@ -1358,4 +1358,14 @@ mod tests {
         assert!(script.contains("function apply_pending_maximize(window)"));
         assert!(script.contains("workspace.windowAdded.connect(on_window_added);"));
     }
+
+    #[test]
+    fn screenshot_snapshot_script_filters_other_desktops_activities_and_hidden_windows() {
+        let script = render(&Config::default());
+        assert!(script.contains("function is_window_on_current_desktop(w)"));
+        assert!(script.contains("function is_window_on_current_activity(w)"));
+        assert!(script.contains("w.minimized || w.deleted || w.hidden || w.shade"));
+        assert!(script.contains("w.opacity <= 0.01"));
+        assert!(script.contains("caption.indexOf('Sean Toolbox · ') === 0"));
+    }
 }

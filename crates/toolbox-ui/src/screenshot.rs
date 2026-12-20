@@ -73,19 +73,64 @@ enum PendingAction {
     Ocr,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SurfaceMapping {
+    /// Physical/layout pixel dimensions represented by this surface.
+    physical_size: (u32, u32),
+    /// Expected full-surface logical dimensions corresponding to `physical_size`
+    /// (KWin logical monitor size on Wayland, or `physical_size / scale` on Win32).
+    expected_logical_size: (f32, f32),
+    /// Offset of the actual overlay window's top-left corner relative to the surface's
+    /// expected screen origin, in physical pixels.
+    window_origin_offset: (i32, i32),
+}
+
+impl SurfaceMapping {
+    fn scales(&self) -> (f32, f32) {
+        let sx = self.physical_size.0.max(1) as f32 / self.expected_logical_size.0.max(1.0);
+        let sy = self.physical_size.1.max(1) as f32 / self.expected_logical_size.1.max(1.0);
+        (sx, sy)
+    }
+
+    fn logical_to_physical(&self, mx: f32, my: f32) -> (i32, i32) {
+        let (sx, sy) = self.scales();
+        let x = self.window_origin_offset.0 + (mx * sx).round() as i32;
+        let y = self.window_origin_offset.1 + (my * sy).round() as i32;
+        (
+            x.clamp(0, self.physical_size.0.saturating_sub(1) as i32),
+            y.clamp(0, self.physical_size.1.saturating_sub(1) as i32),
+        )
+    }
+
+    fn physical_to_logical(&self, px: i32, py: i32) -> (f32, f32) {
+        let (sx, sy) = self.scales();
+        (
+            (px - self.window_origin_offset.0) as f32 / sx,
+            (py - self.window_origin_offset.1) as f32 / sy,
+        )
+    }
+}
+
 pub(crate) struct OverlaySurface {
     pub window: ScreenshotOverlayWindow,
-    /// Offset of this surface inside the full captured desktop image (physical pixels).
+    /// Offset of this surface inside the full captured desktop layout (physical/layout pixels).
     pub capture_offset: (i32, i32),
+    /// Full desktop layout size matching `capture_offset` and `physical_size`.
+    pub layout_size: (u32, u32),
     /// Virtual desktop screen origin of this surface (for positioning Pin/OCR windows).
     pub screen_origin: (i32, i32),
-    /// Physical pixel dimensions of this surface.
+    /// Physical/layout pixel dimensions of this surface.
     pub physical_size: (u32, u32),
+    /// Coordinate transform between Slint logical space and surface physical/layout space.
+    mapping: SurfaceMapping,
     pub scale_factor: f32,
+    /// Individual monitor rectangles clipped to this surface (local physical coords).
+    pub monitors: Vec<RectI>,
     /// Visible top-level windows clipped to this surface in local physical coords.
     pub windows: Vec<WindowRect>,
     pub monitor_name: Option<String>,
     pub monitor_index: Option<usize>,
+    /// Current Slint window logical size (used to keep toolbar/badges inside the window).
     pub logical_size: (f32, f32),
 }
 
@@ -124,6 +169,9 @@ pub(crate) struct ScreenshotUiState {
     pub session: Option<ScreenshotSession>,
     pub ocr_popup: Option<OcrPopupState>,
     pub capture_in_flight: bool,
+    pub pending_restore_manager: bool,
+    pub pending_wayland_request: Option<u64>,
+    pub next_wayland_request_id: u64,
     pub ocr_model_info: OcrModelInfo,
     pub ocr_downloading: bool,
     pub ocr_download_percent: i32,
@@ -140,6 +188,9 @@ impl Default for ScreenshotUiState {
             session: None,
             ocr_popup: None,
             capture_in_flight: false,
+            pending_restore_manager: false,
+            pending_wayland_request: None,
+            next_wayland_request_id: 1,
             ocr_model_info,
             ocr_downloading: false,
             ocr_download_percent: 0,
@@ -210,26 +261,14 @@ fn logical_to_physical(
     surface: &OverlaySurface,
     mx: f32,
     my: f32,
-    win_w: f32,
-    win_h: f32,
+    _win_w: f32,
+    _win_h: f32,
 ) -> (i32, i32) {
-    let pw = surface.physical_size.0.max(1) as f32;
-    let ph = surface.physical_size.1.max(1) as f32;
-    let lw = win_w.max(1.0);
-    let lh = win_h.max(1.0);
-    let x = ((mx * pw) / lw).round() as i32;
-    let y = ((my * ph) / lh).round() as i32;
-    (
-        x.clamp(0, surface.physical_size.0.saturating_sub(1) as i32),
-        y.clamp(0, surface.physical_size.1.saturating_sub(1) as i32),
-    )
+    surface.mapping.logical_to_physical(mx, my)
 }
 
 fn physical_to_logical(surface: &OverlaySurface, px: i32, py: i32) -> (f32, f32) {
-    let pw = surface.physical_size.0.max(1) as f32;
-    let ph = surface.physical_size.1.max(1) as f32;
-    let (lw, lh) = surface.logical_size;
-    ((px as f32) * lw / pw, (py as f32) * lh / ph)
+    surface.mapping.physical_to_logical(px, py)
 }
 
 fn hit_resize_handle(sel: RectI, px: i32, py: i32) -> Option<ResizeHandle> {
@@ -302,9 +341,14 @@ fn apply_resize_handle(
     RectI::new(next.x, next.y, next.width.max(8), next.height.max(8))
 }
 
-fn detect_window_at(surface: &OverlaySurface, px: i32, py: i32) -> (RectI, bool) {
-    let bounds = surface.bounds();
-    for win in &surface.windows {
+fn detect_window_in_surface(
+    bounds: RectI,
+    monitors: &[RectI],
+    windows: &[WindowRect],
+    px: i32,
+    py: i32,
+) -> (RectI, bool) {
+    for win in windows {
         if win.rect.contains(px, py)
             && let Some(clipped) = win.rect.intersect(bounds)
             && clipped.width >= 24
@@ -313,7 +357,25 @@ fn detect_window_at(surface: &OverlaySurface, px: i32, py: i32) -> (RectI, bool)
             return (clipped, true);
         }
     }
+    for mon in monitors {
+        if mon.contains(px, py)
+            && let Some(clipped) = mon.intersect(bounds)
+            && !clipped.is_empty()
+        {
+            return (clipped, false);
+        }
+    }
     (bounds, false)
+}
+
+fn detect_window_at(surface: &OverlaySurface, px: i32, py: i32) -> (RectI, bool) {
+    detect_window_in_surface(
+        surface.bounds(),
+        &surface.monitors,
+        &surface.windows,
+        px,
+        py,
+    )
 }
 
 fn is_wayland_session() -> bool {
@@ -335,44 +397,165 @@ impl Controller {
         self.close_screenshot_overlay(false);
         self.hide_launcher();
 
-        let restore_manager_after = if from_manager_button && self.state.borrow().visible {
-            let _ = self.ui().hide();
-            self.state.borrow_mut().visible = false;
-            true
-        } else {
-            false
-        };
+        if from_manager_button {
+            let restore_manager_after = if self.state.borrow().visible {
+                let _ = self.ui().hide();
+                self.state.borrow_mut().visible = false;
+                true
+            } else {
+                false
+            };
 
-        if restore_manager_after {
-            Timer::single_shot(Duration::from_millis(80), move || {
-                with_controller(|controller| {
-                    if let Err(err) = controller.open_live_overlay(true) {
-                        let _ = controller.show(toolbox_core::UiPage::Settings, false);
-                        controller.error(err);
-                    }
+            if is_wayland_session() {
+                // Route through the host -> KWin script so the Wayland window/monitor
+                // snapshot is refreshed *after* the manager window has been hidden.
+                let req_id = {
+                    let mut state = self.state.borrow_mut();
+                    state.screenshot.pending_restore_manager = restore_manager_after;
+                    state.screenshot.next_wayland_request_id += 1;
+                    let id = state.screenshot.next_wayland_request_id;
+                    state.screenshot.pending_wayland_request = Some(id);
+                    id
+                };
+                Timer::single_shot(Duration::from_millis(80), move || {
+                    with_controller(|controller| {
+                        let still_pending =
+                            controller.state.borrow().screenshot.pending_wayland_request
+                                == Some(req_id);
+                        if still_pending {
+                            controller.send(Work::RequestScreenshot(req_id));
+                            // Safety fallback if the KWin callback does not arrive promptly.
+                            Timer::single_shot(Duration::from_millis(550), move || {
+                                with_controller(|c| c.fallback_pending_wayland_screenshot(req_id));
+                            });
+                        }
+                    });
                 });
-            });
-            return Ok(());
+                return Ok(());
+            }
+
+            if restore_manager_after {
+                Timer::single_shot(Duration::from_millis(80), move || {
+                    with_controller(|controller| {
+                        if let Err(err) = controller.open_live_overlay(true) {
+                            let _ = controller.show(toolbox_core::UiPage::Settings, false);
+                            controller.error(err);
+                        }
+                    });
+                });
+                return Ok(());
+            }
+
+            return self.open_live_overlay(false);
         }
 
-        self.open_live_overlay(false)
+        let restore_manager_after = {
+            let mut state = self.state.borrow_mut();
+            state.screenshot.pending_wayland_request = None;
+            std::mem::take(&mut state.screenshot.pending_restore_manager)
+        };
+        self.open_live_overlay(restore_manager_after)
+    }
+
+    pub(crate) fn receive_screenshot_request_result(
+        &self,
+        request_id: u64,
+        result: Result<toolbox_core::Response, String>,
+    ) {
+        if result.is_err() {
+            self.fallback_pending_wayland_screenshot(request_id);
+        }
+    }
+
+    fn fallback_pending_wayland_screenshot(&self, request_id: u64) {
+        let restore = {
+            let mut state = self.state.borrow_mut();
+            if state.screenshot.pending_wayland_request != Some(request_id)
+                || state.screenshot.session.is_some()
+            {
+                return;
+            }
+            state.screenshot.pending_wayland_request = None;
+            std::mem::take(&mut state.screenshot.pending_restore_manager)
+        };
+        if let Err(err) = self.open_live_overlay(restore) {
+            if restore {
+                let _ = self.show(toolbox_core::UiPage::Settings, false);
+            }
+            self.error(err);
+        }
     }
 
     fn open_live_overlay(&self, restore_manager_after: bool) -> Result<(), String> {
-        let layout = toolbox_screenshot::query_desktop_layout()?;
+        let mut layout = toolbox_screenshot::query_desktop_layout()?;
         let wayland = is_wayland_session();
+
+        // When triggered from the manager UI button, suppress any residual "Sean Toolbox"
+        // manager window entry that may still be finishing a hide transition.
+        if restore_manager_after {
+            layout.windows.retain(|w| w.title != "Sean Toolbox");
+        }
+
+        // On Wayland, if the KWin snapshot is missing or stale (e.g. monitors were
+        // plugged/unplugged since the last hotkey trigger), prefer winit's live monitor
+        // list over cached monitor geometry.
+        if wayland && !layout.monitors_fresh {
+            let mut live_monitors = Vec::new();
+            self.ui().window().with_winit_window(|win| {
+                for (idx, m) in win.available_monitors().enumerate() {
+                    let pos = m.position();
+                    let sz = m.size();
+                    let scale = m.scale_factor().max(0.5) as f32;
+                    if sz.width > 0 && sz.height > 0 {
+                        live_monitors.push(toolbox_screenshot::MonitorInfo {
+                            name: m.name().unwrap_or_else(|| format!("Screen {}", idx + 1)),
+                            rect: RectI::new(pos.x, pos.y, sz.width, sz.height),
+                            scale_factor: scale,
+                            primary: idx == 0,
+                            logical_size: Some((
+                                (sz.width as f32 / scale).round().max(1.0) as u32,
+                                (sz.height as f32 / scale).round().max(1.0) as u32,
+                            )),
+                        });
+                    }
+                }
+            });
+            if !live_monitors.is_empty() {
+                let min_x = live_monitors.iter().map(|m| m.rect.x).min().unwrap_or(0);
+                let min_y = live_monitors.iter().map(|m| m.rect.y).min().unwrap_or(0);
+                let mut max_r = 1u32;
+                let mut max_b = 1u32;
+                for m in &mut live_monitors {
+                    m.rect = m.rect.translate(-min_x, -min_y);
+                    max_r = max_r.max(m.rect.right().max(1) as u32);
+                    max_b = max_b.max(m.rect.bottom().max(1) as u32);
+                }
+                layout.origin_x = 0;
+                layout.origin_y = 0;
+                layout.width = max_r;
+                layout.height = max_b;
+                layout.monitors = live_monitors;
+                layout.windows.clear();
+            }
+        }
 
         struct SurfaceSpec {
             capture_offset: (i32, i32),
+            layout_size: (u32, u32),
             screen_origin: (i32, i32),
             physical_size: (u32, u32),
+            expected_logical_size: (f32, f32),
             scale_factor: f32,
+            monitors: Vec<RectI>,
             windows: Vec<WindowRect>,
             monitor_name: Option<String>,
             monitor_index: Option<usize>,
+            primary: bool,
         }
 
-        let specs: Vec<SurfaceSpec> = if wayland && layout.monitors.len() > 1 {
+        let layout_size = (layout.width.max(1), layout.height.max(1));
+        let per_monitor = (wayland || cfg!(windows)) && layout.monitors.len() > 1;
+        let specs: Vec<SurfaceSpec> = if per_monitor {
             layout
                 .monitors
                 .iter()
@@ -383,39 +566,73 @@ impl Controller {
                         .iter()
                         .filter_map(|w| {
                             let inter = w.rect.intersect(mon.rect)?;
+                            if inter.width < 24 || inter.height < 24 {
+                                return None;
+                            }
                             Some(WindowRect {
                                 title: w.title.clone(),
                                 rect: inter.translate(-mon.rect.x, -mon.rect.y),
                             })
                         })
                         .collect();
+                    let phys = (mon.rect.width.max(1), mon.rect.height.max(1));
+                    let scale = mon.scale_factor.max(0.5);
+                    let expected_logical = mon.logical_size.map_or_else(
+                        || (phys.0 as f32 / scale, phys.1 as f32 / scale),
+                        |(lw, lh)| (lw.max(1) as f32, lh.max(1) as f32),
+                    );
                     SurfaceSpec {
                         capture_offset: (mon.rect.x, mon.rect.y),
+                        layout_size,
                         screen_origin: (layout.origin_x + mon.rect.x, layout.origin_y + mon.rect.y),
-                        physical_size: (mon.rect.width.max(1), mon.rect.height.max(1)),
-                        scale_factor: mon.scale_factor.max(0.5),
+                        physical_size: phys,
+                        expected_logical_size: expected_logical,
+                        scale_factor: scale,
+                        monitors: vec![RectI::new(0, 0, phys.0, phys.1)],
                         windows,
                         monitor_name: (!mon.name.is_empty()).then(|| mon.name.clone()),
                         monitor_index: Some(idx),
+                        primary: mon.primary,
                     }
                 })
                 .collect()
         } else {
             let first_mon = layout.monitors.first();
+            let scale = first_mon.map_or(1.0, |m| m.scale_factor.max(0.5));
+            let expected_logical = first_mon
+                .and_then(|m| {
+                    (layout.monitors.len() == 1)
+                        .then_some(m.logical_size)
+                        .flatten()
+                })
+                .map_or_else(
+                    || (layout_size.0 as f32 / scale, layout_size.1 as f32 / scale),
+                    |(lw, lh)| (lw.max(1) as f32, lh.max(1) as f32),
+                );
+            let monitors = if layout.monitors.is_empty() {
+                vec![RectI::new(0, 0, layout_size.0, layout_size.1)]
+            } else {
+                layout.monitors.iter().map(|m| m.rect).collect()
+            };
             vec![SurfaceSpec {
                 capture_offset: (0, 0),
+                layout_size,
                 screen_origin: (layout.origin_x, layout.origin_y),
-                physical_size: (layout.width.max(1), layout.height.max(1)),
-                scale_factor: first_mon.map_or(1.0, |m| m.scale_factor.max(0.5)),
+                physical_size: layout_size,
+                expected_logical_size: expected_logical,
+                scale_factor: scale,
+                monitors,
                 windows: layout.windows,
                 monitor_name: first_mon
                     .filter(|m| !m.name.is_empty())
                     .map(|m| m.name.clone()),
-                monitor_index: None,
+                monitor_index: Some(0),
+                primary: true,
             }]
         };
 
         let mut surfaces = Vec::with_capacity(specs.len());
+        let mut claimed_monitors: Vec<winit::monitor::MonitorHandle> = Vec::new();
         for (idx, spec) in specs.into_iter().enumerate() {
             let overlay = ScreenshotOverlayWindow::new().map_err(|e| e.to_string())?;
             #[cfg(windows)]
@@ -423,12 +640,8 @@ impl Controller {
             overlay.set_overlay_index(idx as i32);
             connect_overlay_callbacks(&overlay);
 
-            let target_lw = (spec.physical_size.0 as f32 / spec.scale_factor)
-                .round()
-                .max(100.0);
-            let target_lh = (spec.physical_size.1 as f32 / spec.scale_factor)
-                .round()
-                .max(100.0);
+            let target_lw = spec.expected_logical_size.0.round().max(100.0);
+            let target_lh = spec.expected_logical_size.1.round().max(100.0);
             overlay.set_target_width(target_lw);
             overlay.set_target_height(target_lh);
             overlay
@@ -437,6 +650,12 @@ impl Controller {
             overlay.show().map_err(|e| e.to_string())?;
 
             let mut logical_size = (target_lw, target_lh);
+            let mut mapping = SurfaceMapping {
+                physical_size: spec.physical_size,
+                expected_logical_size: spec.expected_logical_size,
+                window_origin_offset: (0, 0),
+            };
+            let mut effective_scale = spec.scale_factor;
             overlay.window().with_winit_window(|win| {
                 win.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
                 #[cfg(windows)]
@@ -445,8 +664,16 @@ impl Controller {
                     win.set_skip_taskbar(true);
                 }
                 if wayland {
-                    let target_mon =
-                        find_winit_monitor(win, spec.monitor_name.as_deref(), spec.monitor_index);
+                    let target_mon = find_winit_monitor(
+                        win,
+                        spec.monitor_name.as_deref(),
+                        spec.monitor_index,
+                        spec.expected_logical_size,
+                        &claimed_monitors,
+                    );
+                    if let Some(ref mon) = target_mon {
+                        claimed_monitors.push(mon.clone());
+                    }
                     win.set_fullscreen(Some(winit::window::Fullscreen::Borderless(target_mon)));
                 } else {
                     win.set_resizable(true);
@@ -459,21 +686,37 @@ impl Controller {
                         spec.physical_size.1,
                     ));
                     #[cfg(windows)]
-                    force_windows_topmost_rect(
+                    if let Some((actual_x, actual_y)) = force_windows_topmost_rect(
                         win,
                         spec.screen_origin.0,
                         spec.screen_origin.1,
                         spec.physical_size.0 as i32,
                         spec.physical_size.1 as i32,
-                    );
+                        spec.primary || idx == 0,
+                    ) {
+                        mapping.window_origin_offset = (
+                            actual_x - spec.screen_origin.0,
+                            actual_y - spec.screen_origin.1,
+                        );
+                    }
                 }
                 let scale = win.scale_factor().max(0.5) as f32;
+                if !wayland {
+                    effective_scale = scale;
+                    mapping.expected_logical_size = (
+                        spec.physical_size.0 as f32 / scale,
+                        spec.physical_size.1 as f32 / scale,
+                    );
+                }
                 let inner = win.inner_size();
                 if inner.width > 10 && inner.height > 10 {
                     logical_size = (inner.width as f32 / scale, inner.height as f32 / scale);
                 }
-                win.focus_window();
+                if spec.primary || idx == 0 {
+                    win.focus_window();
+                }
             });
+            #[cfg(not(windows))]
             if !wayland {
                 overlay.window().set_size(slint::PhysicalSize::new(
                     spec.physical_size.0,
@@ -486,9 +729,12 @@ impl Controller {
             surfaces.push(OverlaySurface {
                 window: overlay,
                 capture_offset: spec.capture_offset,
+                layout_size: spec.layout_size,
                 screen_origin: spec.screen_origin,
                 physical_size: spec.physical_size,
-                scale_factor: spec.scale_factor,
+                mapping,
+                scale_factor: effective_scale,
+                monitors: spec.monitors,
                 windows: spec.windows,
                 monitor_name: spec.monitor_name,
                 monitor_index: spec.monitor_index,
@@ -496,22 +742,49 @@ impl Controller {
             });
         }
 
-        // Re-verify Wayland fullscreen & exact mapped logical size on the next turn.
+        // Re-verify Wayland fullscreen & exact mapped logical size / Win32 rect on the next turn.
         Timer::single_shot(Duration::from_millis(25), move || {
             with_controller(|controller| {
                 let mut state = controller.state.borrow_mut();
                 if let Some(session) = state.screenshot.session.as_mut() {
+                    let mut claimed: Vec<winit::monitor::MonitorHandle> = Vec::new();
                     for surface in &mut session.surfaces {
                         if wayland {
                             let mon_name = surface.monitor_name.as_deref();
                             let mon_idx = surface.monitor_index;
+                            let expected_logical = surface.mapping.expected_logical_size;
                             surface.window.window().with_winit_window(|win| {
-                                let target_mon = find_winit_monitor(win, mon_name, mon_idx);
+                                let target_mon = find_winit_monitor(
+                                    win,
+                                    mon_name,
+                                    mon_idx,
+                                    expected_logical,
+                                    &claimed,
+                                );
+                                if let Some(ref mon) = target_mon {
+                                    claimed.push(mon.clone());
+                                }
                                 if win.fullscreen().is_none() {
                                     win.set_fullscreen(Some(
                                         winit::window::Fullscreen::Borderless(target_mon),
                                     ));
                                 }
+                            });
+                        } else {
+                            let screen_origin = surface.screen_origin;
+                            let phys = surface.physical_size;
+                            surface.window.window().with_winit_window(|win| {
+                                let scale = win.scale_factor().max(0.5) as f32;
+                                surface.scale_factor = scale;
+                                surface.mapping.expected_logical_size =
+                                    (phys.0 as f32 / scale, phys.1 as f32 / scale);
+                                #[cfg(windows)]
+                                if let Some((ax, ay)) = windows_window_origin(win) {
+                                    surface.mapping.window_origin_offset =
+                                        (ax - screen_origin.0, ay - screen_origin.1);
+                                }
+                                #[cfg(not(windows))]
+                                let _ = screen_origin;
                             });
                         }
                         let scale = surface.window.window().scale_factor().max(0.5);
@@ -1191,7 +1464,11 @@ impl Controller {
             let Some((cx, cy)) = session.cursor else {
                 return;
             };
-            (surface.capture_offset.0 + cx, surface.capture_offset.1 + cy)
+            (
+                surface.capture_offset.0 + cx,
+                surface.capture_offset.1 + cy,
+                surface.layout_size,
+            )
         };
         // Temporarily hide overlay to sample the true live desktop pixel cleanly.
         self.close_screenshot_overlay(false);
@@ -1201,7 +1478,13 @@ impl Controller {
                 controller.state.borrow_mut().screenshot.capture_in_flight = false;
                 match toolbox_screenshot::capture_desktop() {
                     Ok(screen) => {
-                        if let Some(px) = screen.pixel_at(target.0, target.1) {
+                        let (sx, sy) = (
+                            screen.image.width() as f64 / f64::from(target.2.0.max(1)),
+                            screen.image.height() as f64 / f64::from(target.2.1.max(1)),
+                        );
+                        let px_x = (f64::from(target.0) * sx).round() as i32;
+                        let px_y = (f64::from(target.1) * sy).round() as i32;
+                        if let Some(px) = screen.pixel_at(px_x, px_y) {
                             let hex = px.to_hex();
                             match toolbox_screenshot::copy_text_to_clipboard(&hex) {
                                 Ok(()) => controller.say(messages::screenshot_color_copied(&hex)),
@@ -1365,6 +1648,7 @@ impl Controller {
                 surface.screen_origin.1 + local_sel.y,
             );
             let scale = surface.scale_factor;
+            let layout_size = surface.layout_size;
             let restore_manager = session.restore_manager_after;
 
             // Translate annotations from local surface coords to full captured image coords.
@@ -1381,14 +1665,21 @@ impl Controller {
                 }
                 doc = shifted;
             }
-            (abs_sel, screen_pos, scale, doc, restore_manager)
+            (
+                abs_sel,
+                layout_size,
+                screen_pos,
+                scale,
+                doc,
+                restore_manager,
+            )
         };
 
         // Hide overlay first so the captured pixels contain zero dim veil or handles.
         self.close_screenshot_overlay(false);
         self.state.borrow_mut().screenshot.capture_in_flight = true;
 
-        let (abs_sel, screen_pos, scale, doc, restore_manager) = plan;
+        let (abs_sel, layout_size, screen_pos, scale, doc, restore_manager) = plan;
         Timer::single_shot(Duration::from_millis(75), move || {
             with_controller(|controller| {
                 controller.state.borrow_mut().screenshot.capture_in_flight = false;
@@ -1403,7 +1694,13 @@ impl Controller {
                         return;
                     }
                 };
-                let cropped = render_export(&screen, abs_sel, &doc, None);
+                let (scaled_sel, scaled_doc) = rescale_selection_and_doc(
+                    abs_sel,
+                    &doc,
+                    layout_size,
+                    (screen.image.width(), screen.image.height()),
+                );
+                let cropped = render_export(&screen, scaled_sel, &scaled_doc, None);
                 match action {
                     PendingAction::Copy => {
                         match toolbox_screenshot::copy_image_to_clipboard(&cropped) {
@@ -1872,27 +2169,132 @@ impl Controller {
     }
 }
 
+fn rescale_selection_and_doc(
+    sel: RectI,
+    doc: &AnnotationDoc,
+    from_size: (u32, u32),
+    to_size: (u32, u32),
+) -> (RectI, AnnotationDoc) {
+    if from_size == to_size || from_size.0 == 0 || from_size.1 == 0 {
+        return (sel, doc.clone());
+    }
+    let sx = f64::from(to_size.0) / f64::from(from_size.0);
+    let sy = f64::from(to_size.1) / f64::from(from_size.1);
+    let left = (f64::from(sel.x) * sx).round() as i32;
+    let top = (f64::from(sel.y) * sy).round() as i32;
+    let right = (f64::from(sel.right()) * sx).round() as i32;
+    let bottom = (f64::from(sel.bottom()) * sy).round() as i32;
+    let scaled_sel = RectI::new(
+        left,
+        top,
+        (right - left).max(1) as u32,
+        (bottom - top).max(1) as u32,
+    );
+
+    let fsx = sx as f32;
+    let fsy = sy as f32;
+    let avg = (fsx + fsy) * 0.5;
+    let mut scaled_doc = AnnotationDoc::new();
+    for item in doc.items() {
+        let kind = match &item.kind {
+            AnnotationKind::Rect { start, end } => AnnotationKind::Rect {
+                start: PointF::new(start.x * fsx, start.y * fsy),
+                end: PointF::new(end.x * fsx, end.y * fsy),
+            },
+            AnnotationKind::Ellipse { start, end } => AnnotationKind::Ellipse {
+                start: PointF::new(start.x * fsx, start.y * fsy),
+                end: PointF::new(end.x * fsx, end.y * fsy),
+            },
+            AnnotationKind::Arrow { start, end } => AnnotationKind::Arrow {
+                start: PointF::new(start.x * fsx, start.y * fsy),
+                end: PointF::new(end.x * fsx, end.y * fsy),
+            },
+            AnnotationKind::Brush { points } => AnnotationKind::Brush {
+                points: points
+                    .iter()
+                    .map(|p| PointF::new(p.x * fsx, p.y * fsy))
+                    .collect(),
+            },
+            AnnotationKind::Highlighter { points } => AnnotationKind::Highlighter {
+                points: points
+                    .iter()
+                    .map(|p| PointF::new(p.x * fsx, p.y * fsy))
+                    .collect(),
+            },
+            AnnotationKind::Text {
+                position,
+                content,
+                font_size,
+            } => AnnotationKind::Text {
+                position: PointF::new(position.x * fsx, position.y * fsy),
+                content: content.clone(),
+                font_size: font_size * avg,
+            },
+            AnnotationKind::Mosaic {
+                start,
+                end,
+                style,
+                strength,
+            } => AnnotationKind::Mosaic {
+                start: PointF::new(start.x * fsx, start.y * fsy),
+                end: PointF::new(end.x * fsx, end.y * fsy),
+                style: *style,
+                strength: ((f64::from(*strength) * (sx + sy) * 0.5).round().max(4.0)) as u32,
+            },
+            AnnotationKind::StepNumber {
+                center,
+                number,
+                radius,
+            } => AnnotationKind::StepNumber {
+                center: PointF::new(center.x * fsx, center.y * fsy),
+                number: *number,
+                radius: radius * avg,
+            },
+        };
+        scaled_doc.add(item.color, item.stroke_width * avg, kind);
+    }
+    (scaled_sel, scaled_doc)
+}
+
 fn find_winit_monitor(
     win: &winit::window::Window,
     name: Option<&str>,
     index: Option<usize>,
+    expected_logical_size: (f32, f32),
+    claimed: &[winit::monitor::MonitorHandle],
 ) -> Option<winit::monitor::MonitorHandle> {
+    let available: Vec<_> = win.available_monitors().collect();
+    let unclaimed = |m: &&winit::monitor::MonitorHandle| !claimed.iter().any(|c| c == *m);
+
     if let Some(target_name) = name {
-        if let Some(matched) = win
-            .available_monitors()
+        if let Some(matched) = available
+            .iter()
+            .filter(unclaimed)
             .find(|m| m.name().as_deref() == Some(target_name))
         {
-            return Some(matched);
+            return Some(matched.clone());
         }
-        if let Some(matched) = win
-            .available_monitors()
+        if let Some(matched) = available
+            .iter()
+            .filter(unclaimed)
             .find(|m| m.name().is_some_and(|n| n.contains(target_name)))
         {
-            return Some(matched);
+            return Some(matched.clone());
         }
     }
+    // Match by logical dimensions when connector names are unavailable or formatted differently.
+    if let Some(matched) = available.iter().filter(unclaimed).find(|m| {
+        let s = m.scale_factor().max(0.5) as f32;
+        let sz = m.size();
+        let lw = sz.width as f32 / s;
+        let lh = sz.height as f32 / s;
+        (lw - expected_logical_size.0).abs() <= 4.0 && (lh - expected_logical_size.1).abs() <= 4.0
+    }) {
+        return Some(matched.clone());
+    }
     index
-        .and_then(|i| win.available_monitors().nth(i))
+        .and_then(|i| available.get(i).filter(unclaimed).cloned())
+        .or_else(|| available.iter().find(unclaimed).cloned())
         .or_else(|| win.current_monitor())
         .or_else(|| win.primary_monitor())
 }
@@ -1985,25 +2387,145 @@ fn connect_ocr_popup_callbacks(popup: &OcrResultWindow) {
 }
 
 #[cfg(windows)]
-fn force_windows_topmost_rect(window: &winit::window::Window, x: i32, y: i32, w: i32, h: i32) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, SWP_SHOWWINDOW, SetWindowPos};
+fn windows_window_origin(window: &winit::window::Window) -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     if let Ok(handle) = window.window_handle()
         && let RawWindowHandle::Win32(win32) = handle.as_raw()
     {
-        unsafe {
-            SetWindowPos(
-                win32.hwnd.get() as _,
-                HWND_TOPMOST,
-                x,
-                y,
-                w,
-                h,
-                SWP_SHOWWINDOW,
-            );
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if unsafe { GetWindowRect(win32.hwnd.get() as _, &mut rect) } != 0 {
+            return Some((rect.left, rect.top));
         }
     }
+    None
+}
+
+#[cfg(windows)]
+fn force_windows_topmost_rect(
+    window: &winit::window::Window,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    activate: bool,
+) -> Option<(i32, i32)> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSENDCHANGING, SWP_SHOWWINDOW, SetWindowPos,
+    };
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Ok(handle) = window.window_handle()
+        && let RawWindowHandle::Win32(win32) = handle.as_raw()
+    {
+        let mut flags = SWP_NOSENDCHANGING | SWP_SHOWWINDOW;
+        if !activate {
+            flags |= SWP_NOACTIVATE;
+        }
+        unsafe {
+            SetWindowPos(win32.hwnd.get() as _, HWND_TOPMOST, x, y, w, h, flags);
+        }
+        return windows_window_origin(window);
+    }
+    None
 }
 
 #[allow(dead_code)]
 pub(crate) fn _ensure_event_import(_e: Option<Event>) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn surface_mapping_does_not_distort_when_window_is_smaller_than_full_monitor() {
+        // KWin 2560x1440 @ 1.25x (logical 2048x1152). Even if the overlay window is
+        // temporarily clamped to work-area height (1106px) above a 46px panel, using
+        // expected_logical_size preserves exact 1.25x pixel density without shifting up.
+        let mapping = SurfaceMapping {
+            physical_size: (2560, 1440),
+            expected_logical_size: (2048.0, 1152.0),
+            window_origin_offset: (0, 0),
+        };
+        assert_eq!(mapping.logical_to_physical(460.0, 143.0), (575, 179));
+        let (lx, ly) = mapping.physical_to_logical(575, 179);
+        assert!((lx - 460.0).abs() < 0.5);
+        assert!((ly - 143.2).abs() < 0.5);
+    }
+
+    #[test]
+    fn surface_mapping_compensates_for_non_zero_window_origin_offset() {
+        // If OS shifts a borderless window 40 physical px down on a 2.0x monitor,
+        // a window rect at physical y=200 maps to logical y=(200 - 40)/2 = 80.
+        let mapping = SurfaceMapping {
+            physical_size: (2880, 1800),
+            expected_logical_size: (1440.0, 900.0),
+            window_origin_offset: (0, 40),
+        };
+        assert_eq!(mapping.logical_to_physical(100.0, 80.0), (200, 200));
+        assert_eq!(mapping.physical_to_logical(200, 200), (100.0, 80.0));
+    }
+
+    #[test]
+    fn detect_window_in_surface_falls_back_to_cursor_monitor_not_whole_virtual_desktop() {
+        let bounds = RectI::new(0, 0, 4800, 1800);
+        let monitors = vec![
+            RectI::new(0, 0, 1920, 1080),
+            RectI::new(1920, 0, 2880, 1800),
+        ];
+        let windows = vec![WindowRect {
+            title: "Editor".into(),
+            rect: RectI::new(2000, 100, 1200, 900),
+        }];
+
+        // Inside window hits window.
+        assert_eq!(
+            detect_window_in_surface(bounds, &monitors, &windows, 2200, 300),
+            (RectI::new(2000, 100, 1200, 900), true)
+        );
+        // Empty desktop on left monitor snaps to left monitor, not 4800x1800 virtual desktop.
+        assert_eq!(
+            detect_window_in_surface(bounds, &monitors, &windows, 500, 500),
+            (RectI::new(0, 0, 1920, 1080), false)
+        );
+        // Empty desktop on right monitor snaps to right monitor.
+        assert_eq!(
+            detect_window_in_surface(bounds, &monitors, &windows, 4000, 1500),
+            (RectI::new(1920, 0, 2880, 1800), false)
+        );
+    }
+
+    #[test]
+    fn rescale_selection_and_doc_aligns_layout_space_to_actual_capture_dimensions() {
+        let mut doc = AnnotationDoc::new();
+        doc.add(
+            RgbaColor::RED,
+            4.0,
+            AnnotationKind::Rect {
+                start: PointF::new(125.0, 250.0),
+                end: PointF::new(625.0, 500.0),
+            },
+        );
+        let (sel, scaled) = rescale_selection_and_doc(
+            RectI::new(125, 250, 1000, 500),
+            &doc,
+            (5120, 1440),
+            (4096, 1152),
+        );
+        assert_eq!(sel, RectI::new(100, 200, 800, 400));
+        match &scaled.items()[0].kind {
+            AnnotationKind::Rect { start, end } => {
+                assert!((start.x - 100.0).abs() < 0.01);
+                assert!((start.y - 200.0).abs() < 0.01);
+                assert!((end.x - 500.0).abs() < 0.01);
+                assert!((end.y - 400.0).abs() < 0.01);
+            }
+            other => panic!("unexpected kind: {other:?}"),
+        }
+    }
+}
