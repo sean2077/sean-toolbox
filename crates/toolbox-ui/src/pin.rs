@@ -64,20 +64,47 @@ impl Controller {
         pin.set_pin_opacity(1.0);
         connect_pin_callbacks(&pin);
 
+        if let Some((px, py)) = screen_pos {
+            pin.window()
+                .set_position(slint::PhysicalPosition::new(px, py));
+        }
         pin.window().set_size(slint::LogicalSize::new(lw, lh));
         pin.show().map_err(|e| e.to_string())?;
-        pin.window().with_winit_window(|win| {
-            win.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
-            #[cfg(windows)]
-            {
-                use winit::platform::windows::WindowExtWindows;
-                win.set_skip_taskbar(true);
-            }
-            if let Some((px, py)) = screen_pos {
-                win.set_outer_position(winit::dpi::PhysicalPosition::new(px, py));
-            }
-            win.focus_window();
-        });
+        let configured = pin
+            .window()
+            .with_winit_window(|win| {
+                win.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
+                #[cfg(windows)]
+                {
+                    use winit::platform::windows::WindowExtWindows;
+                    win.set_skip_taskbar(true);
+                }
+                if let Some((px, py)) = screen_pos {
+                    win.set_outer_position(winit::dpi::PhysicalPosition::new(px, py));
+                }
+                win.focus_window();
+            })
+            .is_some();
+        if !configured {
+            let weak = pin.as_weak();
+            let _ = slint::spawn_local(async move {
+                let Some(handle) = weak.upgrade() else {
+                    return;
+                };
+                if let Ok(win) = handle.window().winit_window().await {
+                    win.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
+                    #[cfg(windows)]
+                    {
+                        use winit::platform::windows::WindowExtWindows;
+                        win.set_skip_taskbar(true);
+                    }
+                    if let Some((px, py)) = screen_pos {
+                        win.set_outer_position(winit::dpi::PhysicalPosition::new(px, py));
+                    }
+                    win.focus_window();
+                }
+            });
+        }
         pin.window().request_redraw();
 
         self.state.borrow_mut().pins.pins.push(PinInstance {
