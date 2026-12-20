@@ -82,7 +82,9 @@ other path. Managed symlink deployments verify that an enabled app entry still
 resolves to the master copy; managed copies are checked by their SHA-256 tree
 fingerprint. Updating or removing an owned copy checks the fingerprint first;
 local edits, links, reparse points, and conflicting names produce errors
-without overwriting them. Updating a symlinked deployment replaces the master
+without overwriting them. Ephemeral Python bytecode caches (`__pycache__`,
+`*.pyc`, `*.pyo`) are ignored by the fingerprint and skipped when copying (links
+with those names are still rejected). Updating a symlinked deployment replaces the master
 copy and leaves the app links in place. POSIX executable bits are preserved and
 included in the fingerprint. Linked skills verify that every enabled app entry
 is still a link to the recorded source; a replaced entry stops the operation.
