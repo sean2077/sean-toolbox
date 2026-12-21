@@ -4733,6 +4733,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
+name = "reis"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b967ec6489a42067a20724f11987bb96178ea796873cbe1afd25fb93ee6f85f"
+dependencies = [
+ "enumflags2",
+ "log",
+ "rustix 1.1.6",
+]
+
+[[package]]
 name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5850,6 +5861,7 @@ dependencies = [
  "sha2",
  "snow",
  "tempfile",
+ "toolbox-link-net",
  "url",
  "wayland-client",
  "wayland-protocols",
@@ -5928,6 +5940,8 @@ dependencies = [
  "toolbox-core",
  "toolbox-i18n",
  "toolbox-ipc",
+ "toolbox-kvm",
+ "toolbox-link-net",
  "toolbox-memos",
  "toolbox-skills",
  "toolbox-windows",
@@ -5956,6 +5970,46 @@ dependencies = [
  "thiserror 2.0.21",
  "toolbox-core",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "toolbox-kvm"
+version = "0.5.0"
+dependencies = [
+ "core-foundation",
+ "core-graphics",
+ "libc",
+ "reis",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-link-net",
+ "windows-sys 0.61.2",
+ "x11rb",
+ "zbus",
+]
+
+[[package]]
+name = "toolbox-kvm-service"
+version = "0.5.0"
+dependencies = [
+ "toolbox-kvm",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "toolbox-link-net"
+version = "0.5.0"
+dependencies = [
+ "hmac",
+ "libc",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "sha2",
+ "snow",
+ "tempfile",
 ]
 
 [[package]]

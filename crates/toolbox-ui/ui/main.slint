@@ -7,6 +7,7 @@ import { EmojiCustomAliasRow } from "emoji.slint";
 import { MemoState, MemoListRow, MemoTagChip, CodeLine, CodeToken } from "memo-types.slint";
 import { MemoPanelWindow } from "memo-panel.slint";
 import { MemosPage } from "memos-page.slint";
+import { LinkGridCell, LinkPeerRow, DiscoveredHubRow, LinkSettingsCard, LinkTopologyCard } from "link-page.slint";
 import { DevToolsWindow, DevToolRow, DevKvRow, DevDiffLineRow, DevRegexMatchRow } from "devtools.slint";
 
 export { Palette } from "std-widgets.slint";
@@ -20,6 +21,7 @@ export { EmojiWindow, EmojiTile, EmojiGridRow, EmojiCategoryTab, EmojiCustomAlia
 export { MemoPanelWindow } from "memo-panel.slint";
 export { MemoState, MemoListRow, MemoTagChip, CodeLine, CodeToken } from "memo-types.slint";
 export { SkillsState, SkillListRow, SkillAppRow, SkillRepositoryRow } from "skills.slint";
+export { LinkGridCell, LinkPeerRow, DiscoveredHubRow } from "link-page.slint";
 export { DevToolsWindow, DevToolRow, DevKvRow, DevDiffLineRow, DevRegexMatchRow } from "devtools.slint";
 export struct ProfileRow { source-index: int, name: string, detail: string, hotkey: string, platform: string, enabled: bool, available: bool, docked: bool }
 export struct OcrModelRow {
@@ -95,85 +97,6 @@ component ShortcutEditor inherits Rectangle {
             primary: root.recording;
             clicked => { root.record(); }
         }
-    }
-}
-
-// Cross-machine clipboard settings, shown on the Settings page and on the
-// clipboard page. Both bind the same AppWindow properties.
-component ClipboardSettingsCard inherits Card {
-    in-out property <bool> sync-enabled;
-    in-out property <bool> auto-suspend;
-    in-out property <int> role;
-    in-out property <string> listen;
-    in-out property <string> peer;
-    in-out property <string> limit;
-    in property <string> error;
-    in property <bool> editable;
-    private property <int> address-focus-token: 0;
-    callback changed();
-    public function focus-field(field: int) {
-        if field == 1 {
-            limit-input.focus();
-        } else {
-            root.address-focus-token += 1;
-        }
-    }
-    VerticalLayout {
-        spacing: 0px;
-        SettingRow {
-            title: @tr("ui.clipboard.enable_title" => "Enable cross-machine clipboard");
-            description: @tr("ui.clipboard.enable_hint" => "Uses an encrypted Noise connection. The key file is separate from config.json and is never shown here.");
-            Switch { checked <=> root.sync-enabled; accessible-label: @tr("ui.clipboard.enable_title" => "Enable cross-machine clipboard"); enabled: root.editable; toggled => { root.changed(); } }
-        }
-        Divider {}
-        SettingRow {
-            title: @tr("ui.clipboard.auto_suspend_title" => "Pause during remote control");
-            description: @tr("ui.clipboard.auto_suspend_hint" => "While a remote-control session is active, stop reading and writing the clipboard so the two synchronizers do not overwrite each other. The process list is in config.json.");
-            Switch { checked <=> root.auto-suspend; accessible-label: @tr("ui.clipboard.auto_suspend_title" => "Pause during remote control"); enabled: root.editable; toggled => { root.changed(); } }
-        }
-        Divider {}
-        SettingRow {
-            title: @tr("ui.clipboard.role_field" => "Role");
-            description: @tr("ui.clipboard.role_hint" => "Listen waits for the other PC. Connect dials the listening PC.");
-            control-width: 200px;
-            ComboBox {
-                model: [@tr("ui.clipboard.role_listen" => "Listen (server)"), @tr("ui.clipboard.role_connect" => "Connect (client)")];
-                current-index <=> root.role;
-                accessible-label: @tr("ui.clipboard.role_field" => "Role");
-                enabled: root.editable;
-                selected => { root.changed(); }
-            }
-        }
-        Divider {}
-        if root.role == 0: SettingRow {
-            private property <int> focus-token: root.address-focus-token;
-            changed focus-token => { if self.focus-token > 0 { listen-input.focus(); root.address-focus-token = 0; } }
-            init => { if self.focus-token > 0 { listen-input.focus(); root.address-focus-token = 0; } }
-            title: @tr("ui.clipboard.listen_field" => "Listen address");
-            description: @tr("ui.clipboard.listen_hint" => "Address and port this PC accepts the other PC on. 0.0.0.0 listens on every network.");
-            control-width: 200px;
-            listen-input := LineEdit { height: 34px; text <=> root.listen; placeholder-text: "0.0.0.0:24802"; accessible-label: @tr("ui.clipboard.listen_field" => "Listen address"); enabled: root.editable; edited => { root.changed(); } }
-        }
-        if root.role == 1: SettingRow {
-            private property <int> focus-token: root.address-focus-token;
-            changed focus-token => { if self.focus-token > 0 { peer-input.focus(); root.address-focus-token = 0; } }
-            init => { if self.focus-token > 0 { peer-input.focus(); root.address-focus-token = 0; } }
-            title: @tr("ui.clipboard.peer_field" => "Peer address");
-            description: @tr("ui.clipboard.peer_hint" => "IP address or host name of the listening PC, with its port. A host name is resolved again on every reconnect.");
-            control-width: 200px;
-            peer-input := LineEdit { height: 34px; text <=> root.peer; placeholder-text: "192.168.1.10:24802"; accessible-label: @tr("ui.clipboard.peer_field" => "Peer address"); enabled: root.editable; edited => { root.changed(); } }
-        }
-        Divider {}
-        SettingRow {
-            title: @tr("ui.clipboard.limit_title" => "Maximum transfer");
-            description: @tr("ui.clipboard.limit_hint" => "Text, HTML and images are sent right after a copy. Files up to this size are sent when you paste them on the other PC.");
-            HorizontalLayout {
-                spacing: 6px;
-                limit-input := LineEdit { height: 34px; width: 110px; text <=> root.limit; input-type: number; accessible-label: @tr("ui.clipboard.limit_title" => "Maximum transfer"); enabled: root.editable; edited => { root.changed(); } }
-                Text { text: "MiB"; color: Theme.secondary; font-size: 13px; vertical-alignment: center; }
-            }
-        }
-        if root.error != "": VerticalLayout { padding-left: 14px; padding-right: 14px; padding-bottom: 12px; Caption { text: root.error; color: Theme.danger; } }
     }
 }
 
@@ -929,29 +852,60 @@ export component AppWindow inherits Window {
     in-out property <bool> setting-windows;
     in-out property <string> setting-idle: "0";
     in-out property <string> setting-code-path;
-    in-out property <bool> setting-clipboard-enabled: false;
-    in-out property <bool> setting-clipboard-auto-suspend: true;
-    in-out property <int> setting-clipboard-role: 0;
-    in-out property <string> setting-clipboard-listen;
-    in-out property <string> setting-clipboard-peer;
-    in-out property <string> setting-clipboard-limit: "1024";
-    in-out property <string> clipboard-error;
-    in-out property <bool> clipboard-enabled: false;
-    in-out property <bool> clipboard-loaded: false;
-    in-out property <bool> clipboard-connected: false;
-    in-out property <string> clipboard-role-label;
-    in-out property <string> clipboard-peer-label;
-    in-out property <string> clipboard-last-sent;
-    in-out property <string> clipboard-last-received;
-    in-out property <string> clipboard-sent-count;
-    in-out property <string> clipboard-received-count;
-    in-out property <bool> clipboard-transfer-active: false;
-    in-out property <bool> clipboard-transfer-receiving: false;
-    in-out property <string> clipboard-transfer-progress;
-    in-out property <string> clipboard-cache-size: "0 KB";
-    in-out property <string> clipboard-status-error;
-    in-out property <bool> clipboard-suspended: false;
-    in-out property <string> clipboard-suspend-reason;
+    in-out property <bool> setting-link-enabled: false;
+    in-out property <int> setting-link-role: 0;
+    in-out property <string> setting-link-device-id;
+    in-out property <string> setting-link-device-name;
+    in-out property <string> setting-link-listen-host: "0.0.0.0";
+    in-out property <string> setting-link-hub-address;
+    in-out property <string> setting-link-clipboard-port: "24802";
+    in-out property <string> setting-link-kvm-port: "24803";
+    in-out property <bool> setting-link-discovery-enabled: true;
+    in-out property <bool> setting-link-clipboard-enabled: true;
+    in-out property <bool> setting-link-kvm-enabled: true;
+    in-out property <string> setting-link-limit: "1024";
+    in-out property <bool> setting-link-prevent-sleep: true;
+    in-out property <bool> setting-link-wake-on-enter: true;
+    in-out property <string> setting-link-switch-delay: "0";
+    in-out property <string> setting-link-double-tap: "0";
+    in-out property <string> setting-link-corner-dead-zone: "16";
+    in-out property <bool> setting-link-windows-elevated: false;
+    in-out property <bool> setting-link-auto-suspend: false;
+    in-out property <string> setting-link-lock-hotkey: "ScrollLock";
+    in-out property <string> setting-link-cycle-hotkey;
+    in-out property <string> setting-link-emergency-hotkey: "Ctrl+Alt+Shift+Escape";
+    in-out property <string> link-error;
+    in-out property <bool> link-enabled: false;
+    in-out property <bool> link-loaded: false;
+    in-out property <bool> link-connected: false;
+    in-out property <string> link-role-label;
+    in-out property <bool> link-key-present: false;
+    in-out property <string> link-kvm-backend;
+    in-out property <string> link-kvm-active-device;
+    in-out property <bool> link-kvm-elevated: false;
+    in-out property <string> link-kvm-permission-hint;
+    in-out property <string> link-last-sent;
+    in-out property <string> link-last-received;
+    in-out property <string> link-sent-count: "0";
+    in-out property <string> link-received-count: "0";
+    in-out property <bool> link-transfer-active: false;
+    in-out property <bool> link-transfer-receiving: false;
+    in-out property <string> link-transfer-progress;
+    in-out property <string> link-cache-size: "0 KB";
+    in-out property <string> link-status-error;
+    in-out property <bool> link-suspended: false;
+    in-out property <string> link-suspend-reason;
+    in-out property <[LinkGridCell]> link-grid-cells;
+    in-out property <bool> link-has-selected-peer: false;
+    in-out property <string> link-peer-device-id;
+    in-out property <string> link-peer-device-name;
+    in-out property <bool> link-peer-kvm-enabled: true;
+    in-out property <bool> link-peer-clipboard-enabled: true;
+    in-out property <string> link-peer-edge-monitor;
+    in-out property <string> link-peer-switch-hotkey;
+    in-out property <int> link-peer-modifier-preset: 0;
+    in-out property <[LinkPeerRow]> link-peers;
+    in-out property <[DiscoveredHubRow]> link-discovered-hubs;
     in-out property <bool> setting-screenshot-enabled: true;
     in-out property <string> setting-screenshot-hotkey: "Ctrl+Alt+A";
     in-out property <string> setting-screenshot-hotkey-error;
@@ -1052,8 +1006,14 @@ export component AppWindow inherits Window {
     callback apply-import(bool);
     callback cancel-import;
     callback refresh-status;
-    callback clear-clipboard-cache;
-    callback set-clipboard-suspended(bool);
+    callback clear-link-cache;
+    callback set-link-suspended(bool);
+    callback switch-link-kvm(string);
+    callback use-discovered-hub(string);
+    callback link-grid-cell-clicked(int, int);
+    callback link-peer-edited;
+    callback link-move-peer(int, int);
+    callback link-remove-peer;
     callback take-screenshot;
     callback open-screenshot-save-dir;
     callback select-ocr-model(string);
@@ -1106,7 +1066,7 @@ export component AppWindow inherits Window {
     private property <bool> show-projects: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.projects" => "Recent projects launcher shortcut hotkey VS Code path location cache memory seconds")) : root.settings-category == 1;
     private property <bool> show-windows: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.windows" => "Window switcher apps applications shortcut dock quake")) : root.settings-category == 2;
     private property <bool> show-skills-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.skills" => "Skills agents daily update deployment symlink copy repositories")) : root.settings-category == 3;
-    private property <bool> show-clipboard-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.clipboard" => "Cross-machine clipboard copy paste peer address IP host port listen connect transfer files")) : root.settings-category == 5;
+    private property <bool> show-link-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.link" => "Cross-machine link KVM mouse keyboard clipboard copy paste peer address IP host port hub client transfer files topology")) : root.settings-category == 5;
     private property <bool> show-configuration: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search_configuration" => "Configuration import export backup reload JSON INI")) : root.settings-category == 4;
     private property <bool> show-screenshot-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.screenshot" => "Screenshot capture annotate pin OCR model PP-OCRv6 PP-OCRv5 orientation system WinRT Vision QR code quick save PNG JPEG mirror")) : root.settings-category == 6;
     private property <bool> show-emoji-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.emoji" => "Emoji picker smart search pinyin shortcode skin tone semantic model alias history")) : root.settings-category == 7;
@@ -1114,8 +1074,8 @@ export component AppWindow inherits Window {
     private property <bool> show-devtools-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.devtools" => "DevTools developer tools JSON TOML Base64 URL Hash HMAC JWT timestamp regex diff UUID password radix CIDR color QR code")) : root.settings-category == 9;
     callback reset-settings;
     private property <bool> blocked: root.confirm-visible || root.import-visible || root.dialog-busy;
-    private property <string> page-title: root.page == 0 ? (SharedMessages.recent-projects) : root.page == 1 ? (@tr("ui.navigation.windows" => "Window switcher")) : root.page == 2 ? (SharedMessages.settings) : root.page == 4 ? (SharedMessages.skills) : root.page == 5 ? (@tr("ui.navigation.clipboard" => "Cross-machine clipboard")) : root.page == 6 ? (SharedMessages.screenshot) : root.page == 7 ? (SharedMessages.emoji) : root.page == 8 ? (SharedMessages.memos) : root.page == 9 ? (SharedMessages.devtools) : (@tr("ui.navigation.status" => "Status & about"));
-    private property <string> page-description: root.page == 0 ? (@tr("ui.page.projects_description" => "Pick up where you left off in VS Code.")) : root.page == 1 ? (@tr("ui.page.windows_description" => "Your everyday apps, one shortcut away.")) : root.page == 2 ? (@tr("ui.page.settings_description" => "Make the toolbox work your way.")) : root.page == 4 ? (@tr("ui.page.skills_description" => "Manage skills across your agents and keep them up to date.")) : root.page == 5 ? (@tr("ui.page.clipboard_description" => "Copy on one PC, paste on the other. Choose whether payloads travel immediately or only when you paste.")) : root.page == 6 ? (@tr("ui.page.screenshot_description" => "Live-desktop capture, vector annotations, offline OCR & QR, and always-on-top pins.")) : root.page == 7 ? (@tr("ui.page.emoji_description" => "Smart offline emoji search with pinyin, :shortcode:, colloquial aliases, and optional local semantic search.")) : root.page == 8 ? (@tr("ui.page.memos_description" => "Save frequently used text, code snippets, and images for instant search and one-key paste.")) : root.page == 9 ? (@tr("ui.page.devtools_description" => "Offline developer utilities in an independent resizable window with pinyin search and smart clipboard detection.")) : (@tr("ui.page.status_description" => "Check what is available on this device."));
+    private property <string> page-title: root.page == 0 ? (SharedMessages.recent-projects) : root.page == 1 ? (@tr("ui.navigation.windows" => "Window switcher")) : root.page == 2 ? (SharedMessages.settings) : root.page == 4 ? (SharedMessages.skills) : root.page == 5 ? (@tr("ui.navigation.link" => "Cross-machine link")) : root.page == 6 ? (SharedMessages.screenshot) : root.page == 7 ? (SharedMessages.emoji) : root.page == 8 ? (SharedMessages.memos) : root.page == 9 ? (SharedMessages.devtools) : (@tr("ui.navigation.status" => "Status & about"));
+    private property <string> page-description: root.page == 0 ? (@tr("ui.page.projects_description" => "Pick up where you left off in VS Code.")) : root.page == 1 ? (@tr("ui.page.windows_description" => "Your everyday apps, one shortcut away.")) : root.page == 2 ? (@tr("ui.page.settings_description" => "Make the toolbox work your way.")) : root.page == 4 ? (@tr("ui.page.skills_description" => "Manage skills across your agents and keep them up to date.")) : root.page == 5 ? (@tr("ui.page.link_description" => "Share keyboard, mouse and clipboard across Linux, Windows and macOS over an encrypted Noise channel.")) : root.page == 6 ? (@tr("ui.page.screenshot_description" => "Live-desktop capture, vector annotations, offline OCR & QR, and always-on-top pins.")) : root.page == 7 ? (@tr("ui.page.emoji_description" => "Smart offline emoji search with pinyin, :shortcode:, colloquial aliases, and optional local semantic search.")) : root.page == 8 ? (@tr("ui.page.memos_description" => "Save frequently used text, code snippets, and images for instant search and one-key paste.")) : root.page == 9 ? (@tr("ui.page.devtools_description" => "Offline developer utilities in an independent resizable window with pinyin search and smart clipboard detection.")) : (@tr("ui.page.status_description" => "Check what is available on this device."));
 
     public function focus-page() {
         if root.confirm-visible { confirm-cancel.focus(); }
@@ -1157,7 +1117,7 @@ export component AppWindow inherits Window {
         }
         if field >= 2 {
             if root.page == 5 {
-                clipboard-page-card.focus-field(field - 2);
+                link-page-card.focus-field(field - 2);
                 return;
             }
             root.settings-query = "";
@@ -1246,7 +1206,7 @@ export component AppWindow inherits Window {
                     else if root.page == 2 { settings-search.focus(); }
                     else if root.page == 3 { root.diagnostics-expanded = true; diagnostics-details.focus(); }
                     else if root.page == 4 { skills-page.focus-search(); }
-                    else if root.page == 5 { clipboard-page-card.focus-field(0); }
+                    else if root.page == 5 { link-page-card.focus-field(0); }
                     else if root.page == 6 { screenshot-page-card.focus-shortcut(); }
                     else if root.page == 7 { emoji-page-card.focus-shortcut(); }
                     else if root.page == 8 { memos-page.focus-search(); }
@@ -1315,7 +1275,7 @@ export component AppWindow inherits Window {
                             NavButton { text: SharedMessages.recent-projects; shortcut: "1"; compact: root.compact-navigation; icon: @image-url("icons/folder.svg"); selected: root.page == 0; clicked => { root.navigate(0); } }
                             NavButton { text: @tr("ui.navigation.windows" => "Window switcher"); shortcut: "2"; compact: root.compact-navigation; icon: @image-url("icons/windows.svg"); selected: root.page == 1; dirty: root.profile-dirty; clicked => { root.navigate(1); } }
                             NavButton { text: SharedMessages.skills; shortcut: "5"; compact: root.compact-navigation; icon: @image-url("icons/code.svg"); selected: root.page == 4; clicked => { root.navigate(4); } }
-                            NavButton { text: @tr("ui.navigation.clipboard" => "Cross-machine clipboard"); shortcut: "6"; compact: root.compact-navigation; icon: @image-url("icons/clipboard.svg"); selected: root.page == 5; clicked => { root.navigate(5); } }
+                            NavButton { text: @tr("ui.navigation.link" => "Cross-machine link"); shortcut: "6"; compact: root.compact-navigation; icon: @image-url("icons/clipboard.svg"); selected: root.page == 5; clicked => { root.navigate(5); } }
                             NavButton { text: SharedMessages.screenshot; shortcut: "7"; compact: root.compact-navigation; icon: @image-url("icons/screenshot.svg"); selected: root.page == 6; clicked => { root.navigate(6); } }
                             NavButton { text: SharedMessages.emoji; shortcut: "8"; compact: root.compact-navigation; icon: @image-url("icons/emoji.svg"); selected: root.page == 7; clicked => { root.navigate(7); } }
                             NavButton { text: SharedMessages.memos; shortcut: "9"; compact: root.compact-navigation; icon: @image-url("icons/memo.svg"); selected: root.page == 8; clicked => { root.navigate(8); } }
@@ -1746,7 +1706,7 @@ export component AppWindow inherits Window {
                                     NavButton { text: SharedMessages.recent-projects; icon: @image-url("icons/folder.svg"); selected: !root.settings-searching && root.settings-category == 1; clicked => { root.show-settings-category(1); } }
                                     NavButton { text: @tr("ui.navigation.windows" => "Window switcher"); icon: @image-url("icons/windows.svg"); selected: !root.settings-searching && root.settings-category == 2; clicked => { root.show-settings-category(2); } }
                                     NavButton { text: SharedMessages.skills; icon: @image-url("icons/code.svg"); selected: !root.settings-searching && root.settings-category == 3; clicked => { root.show-settings-category(3); } }
-                                    NavButton { text: @tr("ui.navigation.clipboard" => "Cross-machine clipboard"); icon: @image-url("icons/clipboard.svg"); selected: !root.settings-searching && root.settings-category == 5; clicked => { root.show-settings-category(5); } }
+                                    NavButton { text: @tr("ui.navigation.link" => "Cross-machine link"); icon: @image-url("icons/clipboard.svg"); selected: !root.settings-searching && root.settings-category == 5; clicked => { root.show-settings-category(5); } }
                                     NavButton { text: @tr("ui.settings.category.configuration" => "Configuration file"); icon: @image-url("icons/download.svg"); selected: !root.settings-searching && root.settings-category == 4; clicked => { root.show-settings-category(4); } }
                                     NavButton { text: SharedMessages.screenshot; icon: @image-url("icons/screenshot.svg"); selected: !root.settings-searching && root.settings-category == 6; clicked => { root.show-settings-category(6); } }
                                     NavButton { text: SharedMessages.emoji; icon: @image-url("icons/emoji.svg"); selected: !root.settings-searching && root.settings-category == 7; clicked => { root.show-settings-category(7); } }
@@ -1894,31 +1854,47 @@ export component AppWindow inherits Window {
                                                 }
                                             }
                                         }
-                                        if root.show-clipboard-settings: VerticalLayout {
+                                        if root.show-link-settings: VerticalLayout {
                                             private property <int> requested-focus: root.settings-focus-request;
                                             function focus-problem() {
                                                 if self.requested-focus >= 3 {
                                                     settings-scroll.content-y = max(min(0px, settings-scroll.visible-height - settings-scroll.content-height), -self.y);
-                                                    settings-clipboard-card.focus-field(self.requested-focus - 3);
+                                                    settings-link-card.focus-field(self.requested-focus - 3);
                                                     root.settings-focus-request = 0;
                                                 }
                                             }
                                             changed requested-focus => { self.focus-problem(); }
                                             init => { self.focus-problem(); }
                                             spacing: 10px;
-                                            SettingsHeading { title: @tr("ui.navigation.clipboard" => "Cross-machine clipboard"); description: !root.clipboard-enabled ? SharedMessages.disabled : root.clipboard-connected ? (@tr("ui.clipboard.connected" => "Connected")) + " · " + root.clipboard-peer-label : (@tr("ui.clipboard.disconnected" => "Disconnected")) + (root.clipboard-peer-label == "" ? "" : " · " + root.clipboard-peer-label); }
-                                            settings-clipboard-card := ClipboardSettingsCard {
-                                                sync-enabled <=> root.setting-clipboard-enabled;
-                                                auto-suspend <=> root.setting-clipboard-auto-suspend;
-                                                role <=> root.setting-clipboard-role;
-                                                listen <=> root.setting-clipboard-listen;
-                                                peer <=> root.setting-clipboard-peer;
-                                                limit <=> root.setting-clipboard-limit;
-                                                error: root.clipboard-error;
+                                            SettingsHeading { title: @tr("ui.navigation.link" => "Cross-machine link"); description: !root.link-enabled ? SharedMessages.disabled : root.link-connected ? (@tr("ui.link.connected" => "Connected")) + " · " + root.link-kvm-active-device : (@tr("ui.link.disconnected" => "Disconnected")); }
+                                            settings-link-card := LinkSettingsCard {
+                                                link-enabled <=> root.setting-link-enabled;
+                                                role <=> root.setting-link-role;
+                                                device-id <=> root.setting-link-device-id;
+                                                device-name <=> root.setting-link-device-name;
+                                                listen-host <=> root.setting-link-listen-host;
+                                                hub-address <=> root.setting-link-hub-address;
+                                                clipboard-port <=> root.setting-link-clipboard-port;
+                                                kvm-port <=> root.setting-link-kvm-port;
+                                                discovery-enabled <=> root.setting-link-discovery-enabled;
+                                                clipboard-enabled <=> root.setting-link-clipboard-enabled;
+                                                kvm-enabled <=> root.setting-link-kvm-enabled;
+                                                limit <=> root.setting-link-limit;
+                                                prevent-sleep <=> root.setting-link-prevent-sleep;
+                                                wake-on-enter <=> root.setting-link-wake-on-enter;
+                                                switch-delay <=> root.setting-link-switch-delay;
+                                                double-tap <=> root.setting-link-double-tap;
+                                                corner-dead-zone <=> root.setting-link-corner-dead-zone;
+                                                windows-elevated-service <=> root.setting-link-windows-elevated;
+                                                auto-suspend <=> root.setting-link-auto-suspend;
+                                                lock-hotkey <=> root.setting-link-lock-hotkey;
+                                                cycle-hotkey <=> root.setting-link-cycle-hotkey;
+                                                emergency-hotkey <=> root.setting-link-emergency-hotkey;
+                                                error: root.link-error;
                                                 editable: root.loaded && !root.saving;
                                                 changed => { root.settings-changed(); }
                                             }
-                                            ActionButton { text: @tr("ui.settings.open_clipboard_page" => "Open clipboard status"); subtle: true; enabled: !root.saving; clicked => { root.navigate(5); } }
+                                            ActionButton { text: @tr("ui.settings.open_link_page" => "Open cross-machine link"); subtle: true; enabled: !root.saving; clicked => { root.navigate(5); } }
                                         }
                                         if root.show-configuration: VerticalLayout {
                                             spacing: 10px;
@@ -2102,7 +2078,7 @@ export component AppWindow inherits Window {
                                                 Rectangle { horizontal-stretch: 1; }
                                             }
                                         }
-                                        if !root.show-general && !root.show-projects && !root.show-windows && !root.show-skills-settings && !root.show-clipboard-settings && !root.show-configuration && !root.show-screenshot-settings && !root.show-emoji-settings && !root.show-memos-settings && !root.show-devtools-settings: Caption { text: @tr("ui.settings.no_matches" => "No matching settings. Try a shorter search."); }
+                                        if !root.show-general && !root.show-projects && !root.show-windows && !root.show-skills-settings && !root.show-link-settings && !root.show-configuration && !root.show-screenshot-settings && !root.show-emoji-settings && !root.show-memos-settings && !root.show-devtools-settings: Caption { text: @tr("ui.settings.no_matches" => "No matching settings. Try a shorter search."); }
                                         Rectangle { min-height: 3px; vertical-stretch: 1; }
                                     }
                                 }
@@ -2129,25 +2105,78 @@ export component AppWindow inherits Window {
                             spacing: 14px;
                             HorizontalLayout {
                                 height: 34px; spacing: 10px;
-                                SectionLabel { text: @tr("ui.clipboard.connection_section" => "CONNECTION"); }
-                                Caption { text: !root.clipboard-enabled ? SharedMessages.disabled : root.clipboard-connected ? (@tr("ui.clipboard.connected" => "Connected")) : (@tr("ui.clipboard.disconnected" => "Disconnected")); color: root.clipboard-connected ? Theme.success : Theme.muted; }
+                                SectionLabel { text: @tr("ui.link.section_title" => "CROSS-MACHINE LINK"); }
+                                Caption { text: !root.link-enabled ? SharedMessages.disabled : root.link-connected ? (@tr("ui.link.connected" => "Connected")) : (@tr("ui.link.disconnected" => "Disconnected")); color: root.link-connected ? Theme.success : Theme.muted; }
+                                if root.link-kvm-active-device != "": Caption { text: "· " + root.link-kvm-active-device; color: Theme.secondary; }
                                 Rectangle { horizontal-stretch: 1; }
-                                ActionButton { text: @tr("ui.clipboard.refresh" => "Refresh"); with-icon: true; icon: @image-url("icons/refresh.svg"); enabled: !root.diagnostic-loading; clicked => { root.refresh-status(); } }
+                                if root.setting-link-role == 0 && root.link-enabled: ActionButton { text: @tr("ui.link.switch_next" => "Switch next"); enabled: !root.diagnostic-loading; clicked => { root.switch-link-kvm("next"); } }
+                                ActionButton { text: @tr("ui.link.refresh" => "Refresh"); with-icon: true; icon: @image-url("icons/refresh.svg"); enabled: !root.diagnostic-loading; clicked => { root.refresh-status(); } }
                             }
                             ScrollView {
                                 vertical-stretch: 1;
                                 horizontal-scrollbar-policy: always-off;
                                 VerticalLayout {
                                     padding-right: 8px; spacing: 12px;
-                                    if !root.clipboard-loaded: Caption { text: @tr("ui.clipboard.checking_status" => "Checking clipboard status…"); }
-                                    clipboard-page-card := ClipboardSettingsCard {
-                                        sync-enabled <=> root.setting-clipboard-enabled;
-                                        auto-suspend <=> root.setting-clipboard-auto-suspend;
-                                        role <=> root.setting-clipboard-role;
-                                        listen <=> root.setting-clipboard-listen;
-                                        peer <=> root.setting-clipboard-peer;
-                                        limit <=> root.setting-clipboard-limit;
-                                        error: root.clipboard-error;
+                                    if !root.link-loaded: Caption { text: @tr("ui.link.checking_status" => "Checking cross-machine link status…"); }
+                                    if root.link-kvm-permission-hint != "": Card {
+                                        background: Theme.danger-soft; border-color: Theme.danger-border;
+                                        VerticalLayout {
+                                            padding: 14px; spacing: 6px;
+                                            FieldLabel { text: @tr("ui.link.permission_title" => "Input permission required"); color: Theme.danger; }
+                                            Caption { text: root.link-kvm-permission-hint; color: Theme.danger; }
+                                        }
+                                    }
+                                    if root.setting-link-role == 0: LinkTopologyCard {
+                                        grid-cells: root.link-grid-cells;
+                                        has-selected-peer: root.link-has-selected-peer;
+                                        peer-device-id <=> root.link-peer-device-id;
+                                        peer-device-name <=> root.link-peer-device-name;
+                                        peer-kvm-enabled <=> root.link-peer-kvm-enabled;
+                                        peer-clipboard-enabled <=> root.link-peer-clipboard-enabled;
+                                        peer-edge-monitor <=> root.link-peer-edge-monitor;
+                                        peer-switch-hotkey <=> root.link-peer-switch-hotkey;
+                                        peer-modifier-preset <=> root.link-peer-modifier-preset;
+                                        editable: root.loaded && !root.saving;
+                                        cell-clicked(x, y) => { root.link-grid-cell-clicked(x, y); }
+                                        peer-edited => { root.link-peer-edited(); }
+                                        move-peer(dx, dy) => { root.link-move-peer(dx, dy); }
+                                        remove-peer => { root.link-remove-peer(); }
+                                    }
+                                    if root.setting-link-role == 1 && root.link-discovered-hubs.length > 0: Card {
+                                        VerticalLayout {
+                                            padding: 14px; spacing: 8px;
+                                            FieldLabel { text: @tr("ui.link.discovered_hubs" => "Discovered Hubs on LAN"); }
+                                            for hub in root.link-discovered-hubs: HorizontalLayout {
+                                                spacing: 8px;
+                                                Text { text: hub.device-name + " (" + hub.address + ")"; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                                                ActionButton { text: @tr("ui.link.use_hub" => "Use"); subtle: true; enabled: root.loaded && !root.saving; clicked => { root.use-discovered-hub(hub.address); } }
+                                            }
+                                        }
+                                    }
+                                    link-page-card := LinkSettingsCard {
+                                        link-enabled <=> root.setting-link-enabled;
+                                        role <=> root.setting-link-role;
+                                        device-id <=> root.setting-link-device-id;
+                                        device-name <=> root.setting-link-device-name;
+                                        listen-host <=> root.setting-link-listen-host;
+                                        hub-address <=> root.setting-link-hub-address;
+                                        clipboard-port <=> root.setting-link-clipboard-port;
+                                        kvm-port <=> root.setting-link-kvm-port;
+                                        discovery-enabled <=> root.setting-link-discovery-enabled;
+                                        clipboard-enabled <=> root.setting-link-clipboard-enabled;
+                                        kvm-enabled <=> root.setting-link-kvm-enabled;
+                                        limit <=> root.setting-link-limit;
+                                        prevent-sleep <=> root.setting-link-prevent-sleep;
+                                        wake-on-enter <=> root.setting-link-wake-on-enter;
+                                        switch-delay <=> root.setting-link-switch-delay;
+                                        double-tap <=> root.setting-link-double-tap;
+                                        corner-dead-zone <=> root.setting-link-corner-dead-zone;
+                                        windows-elevated-service <=> root.setting-link-windows-elevated;
+                                        auto-suspend <=> root.setting-link-auto-suspend;
+                                        lock-hotkey <=> root.setting-link-lock-hotkey;
+                                        cycle-hotkey <=> root.setting-link-cycle-hotkey;
+                                        emergency-hotkey <=> root.setting-link-emergency-hotkey;
+                                        error: root.link-error;
                                         editable: root.loaded && !root.saving;
                                         changed => { root.settings-changed(); }
                                     }
@@ -2155,76 +2184,51 @@ export component AppWindow inherits Window {
                                         VerticalLayout {
                                             spacing: 0px;
                                             SettingRow {
-                                                title: @tr("ui.clipboard.connection_title" => "Clipboard bridge");
-                                                description: root.clipboard-peer-label;
-                                                control-width: 180px;
+                                                title: @tr("ui.link.status_title" => "Link & KVM status");
+                                                description: root.link-kvm-backend == "" ? root.link-role-label : root.link-role-label + " · " + root.link-kvm-backend + (root.link-kvm-elevated ? " (elevated)" : "");
                                                 HorizontalLayout {
                                                     spacing: 8px;
-                                                    Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.clipboard-connected ? Theme.success : Theme.muted; }
-                                                    Text { text: !root.clipboard-enabled ? SharedMessages.disabled : root.clipboard-connected ? (@tr("ui.clipboard.connected" => "Connected")) : (@tr("ui.clipboard.disconnected" => "Disconnected")); color: Theme.secondary; font-size: 13px; vertical-alignment: center; }
-                                                }
-                                            }
-                                            Divider {}
-                                            SettingRow {
-                                                title: @tr("ui.clipboard.sync_state_title" => "Sync state");
-                                                description: root.clipboard-suspended ? @tr("ui.clipboard.sync_paused_hint" => "Paused so the remote-control clipboard is not overwritten.") : @tr("ui.clipboard.sync_active_hint" => "Local copies are synchronized with the other PC.");
-                                                HorizontalLayout {
-                                                    spacing: 8px;
-                                                    Text {
-                                                        text: root.clipboard-suspend-reason == "manual" ? @tr("ui.clipboard.manual_pause" => "Manual pause") : root.clipboard-suspend-reason;
-                                                        color: Theme.secondary; font-size: 13px; vertical-alignment: center;
-                                                        visible: root.clipboard-suspended;
-                                                    }
+                                                    Text { text: root.link-key-present ? (@tr("ui.link.key_ready" => "link.key ready")) : (@tr("ui.link.key_missing" => "link.key missing")); color: root.link-key-present ? Theme.success : Theme.danger; font-size: 12px; vertical-alignment: center; }
                                                     ActionButton {
-                                                        text: root.clipboard-suspended ? @tr("ui.clipboard.resume_sync" => "Resume sync") : @tr("ui.clipboard.pause_sync" => "Pause sync");
-                                                        enabled: !root.diagnostic-loading && root.clipboard-enabled;
-                                                        // An automatic pause stays until the remote session ends;
-                                                        // turn off "Pause during remote control" to override it.
-                                                        visible: !root.clipboard-suspended || root.clipboard-suspend-reason == "manual";
-                                                        clicked => { root.set-clipboard-suspended(!root.clipboard-suspended); }
+                                                        text: root.link-suspended ? (@tr("ui.link.resume" => "Resume")) : (@tr("ui.link.pause" => "Pause"));
+                                                        enabled: !root.diagnostic-loading && root.link-enabled;
+                                                        visible: !root.link-suspended || root.link-suspend-reason == "manual";
+                                                        clicked => { root.set-link-suspended(!root.link-suspended); }
                                                     }
                                                 }
                                             }
-                                            Divider {}
-                                            SettingRow {
-                                                title: @tr("ui.clipboard.role_title" => "Role");
-                                                Text { text: root.clipboard-role-label; color: Theme.secondary; font-size: 13px; }
+                                            if root.link-peers.length > 0: Divider {}
+                                            for peer in root.link-peers: SettingRow {
+                                                title: peer.device-name;
+                                                description: peer.device-id;
+                                                Text { text: peer.status-text; color: (peer.kvm-online || peer.clipboard-online) ? Theme.success : Theme.muted; font-size: 12px; vertical-alignment: center; }
                                             }
                                             Divider {}
                                             SettingRow {
-                                                title: @tr("ui.clipboard.last_sent" => "Last sent");
-                                                Text { text: root.clipboard-last-sent == "" ? (@tr("ui.clipboard.none" => "None")) : root.clipboard-last-sent; color: Theme.secondary; font-size: 13px; }
+                                                title: @tr("ui.link.clipboard_counters" => "Clipboard items sent / received");
+                                                description: (root.link-last-sent == "" ? "" : "↑ " + root.link-last-sent + "  ") + (root.link-last-received == "" ? "" : "↓ " + root.link-last-received);
+                                                Text { text: root.link-sent-count + " / " + root.link-received-count; color: Theme.secondary; font-size: 13px; }
+                                            }
+                                            if root.link-transfer-active: Divider {}
+                                            if root.link-transfer-active: SettingRow {
+                                                title: root.link-transfer-receiving ? (@tr("ui.link.receiving_files" => "Receiving files")) : (@tr("ui.link.sending_files" => "Sending files"));
+                                                description: @tr("ui.link.transfer_hint" => "Paste again when the transfer finishes.");
+                                                Text { text: root.link-transfer-progress; color: Theme.secondary; font-size: 13px; }
                                             }
                                             Divider {}
                                             SettingRow {
-                                                title: @tr("ui.clipboard.last_received" => "Last received");
-                                                Text { text: root.clipboard-last-received == "" ? (@tr("ui.clipboard.none" => "None")) : root.clipboard-last-received; color: Theme.secondary; font-size: 13px; }
-                                            }
-                                            Divider {}
-                                            SettingRow {
-                                                title: @tr("ui.clipboard.counters" => "Items sent / received");
-                                                Text { text: root.clipboard-sent-count + " / " + root.clipboard-received-count; color: Theme.secondary; font-size: 13px; }
-                                            }
-                                            if root.clipboard-transfer-active: Divider {}
-                                            if root.clipboard-transfer-active: SettingRow {
-                                                title: root.clipboard-transfer-receiving ? (@tr("ui.clipboard.receiving_files" => "Receiving files")) : (@tr("ui.clipboard.sending_files" => "Sending files"));
-                                                description: @tr("ui.clipboard.transfer_hint" => "Paste again when the transfer finishes.");
-                                                Text { text: root.clipboard-transfer-progress; color: Theme.secondary; font-size: 13px; }
-                                            }
-                                            Divider {}
-                                            SettingRow {
-                                                title: @tr("ui.clipboard.cache_title" => "Received files cache") + " · " + root.clipboard-cache-size;
-                                                description: @tr("ui.clipboard.cache_hint" => "Files pasted from the other PC pass through here. Items older than 24 hours are removed, and the total stays under 2 GB.");
-                                                ActionButton { text: @tr("ui.clipboard.clear_cache" => "Clear cache"); enabled: !root.diagnostic-loading; clicked => { root.clear-clipboard-cache(); } }
+                                                title: @tr("ui.link.cache_title" => "Received files cache") + " · " + root.link-cache-size;
+                                                description: @tr("ui.link.cache_hint" => "Files pasted from another PC pass through here. Items older than 24 hours are removed, and total stays under 2 GB.");
+                                                ActionButton { text: @tr("ui.link.clear_cache" => "Clear cache"); enabled: !root.diagnostic-loading; clicked => { root.clear-link-cache(); } }
                                             }
                                         }
                                     }
-                                    if root.clipboard-status-error != "": Card {
+                                    if root.link-status-error != "": Card {
                                         background: Theme.danger-soft; border-color: Theme.danger-border;
                                         VerticalLayout {
                                             padding: 18px; spacing: 10px;
-                                            FieldLabel { text: @tr("ui.clipboard.last_error" => "Last clipboard error"); color: Theme.danger; }
-                                            Caption { text: root.clipboard-status-error; color: Theme.danger; }
+                                            FieldLabel { text: @tr("ui.link.last_error" => "Last link error"); color: Theme.danger; }
+                                            Caption { text: root.link-status-error; color: Theme.danger; }
                                         }
                                     }
                                     HorizontalLayout {

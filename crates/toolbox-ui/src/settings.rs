@@ -1,8 +1,8 @@
 //! Settings draft, validation, save/import/export, confirmations, and async file dialogs.
 use crate::{
     ConfirmAction, Controller,
-    clipboard::{ClipboardValidationError, format_transfer_limit_mib, validate_clipboard_inputs},
     i18n::UiText,
+    link::{LinkValidationError, format_transfer_limit_mib, validate_link_inputs},
     model::{page_index, shortcut_problem, theme_from_index, theme_index},
     with_controller,
     worker::{self, DialogKind, Event, SaveKind, Work},
@@ -45,21 +45,41 @@ impl Controller {
         ui.set_setting_projects(config.projects.enabled);
         ui.set_setting_windows(config.windows.enabled);
         ui.set_setting_idle(config.ui.idle_seconds.to_string().into());
-        ui.set_setting_clipboard_enabled(config.clipboard.enabled);
-        ui.set_setting_clipboard_role(
-            if matches!(config.clipboard.role, toolbox_core::ClipboardRole::Connect) {
+        ui.set_setting_link_enabled(config.link.enabled);
+        ui.set_setting_link_role(
+            if matches!(config.link.role, toolbox_core::LinkRole::Client) {
                 1
             } else {
                 0
             },
         );
-        ui.set_setting_clipboard_listen(config.clipboard.listen.clone().into());
-        ui.set_setting_clipboard_peer(config.clipboard.peer.clone().into());
-        ui.set_setting_clipboard_limit(
-            format_transfer_limit_mib(config.clipboard.max_transfer_bytes).into(),
+        ui.set_setting_link_device_id(config.link.device_id.clone().into());
+        ui.set_setting_link_device_name(config.link.device_name.clone().into());
+        ui.set_setting_link_listen_host(config.link.listen_host.clone().into());
+        ui.set_setting_link_hub_address(config.link.hub_address.clone().into());
+        ui.set_setting_link_clipboard_port(config.link.clipboard_port.to_string().into());
+        ui.set_setting_link_kvm_port(config.link.kvm_port.to_string().into());
+        ui.set_setting_link_discovery_enabled(config.link.discovery.enabled);
+        ui.set_setting_link_clipboard_enabled(config.link.clipboard.enabled);
+        ui.set_setting_link_kvm_enabled(config.link.kvm.enabled);
+        ui.set_setting_link_limit(
+            format_transfer_limit_mib(config.link.clipboard.max_transfer_bytes).into(),
         );
-        ui.set_setting_clipboard_auto_suspend(config.clipboard.suspend.auto);
-        ui.set_clipboard_error("".into());
+        ui.set_setting_link_prevent_sleep(config.link.kvm.prevent_sleep);
+        ui.set_setting_link_wake_on_enter(config.link.kvm.wake_on_enter);
+        ui.set_setting_link_switch_delay(config.link.kvm.switch_delay_ms.to_string().into());
+        ui.set_setting_link_double_tap(config.link.kvm.double_tap_ms.to_string().into());
+        ui.set_setting_link_corner_dead_zone(
+            config.link.kvm.corner_dead_zone_px.to_string().into(),
+        );
+        ui.set_setting_link_windows_elevated(config.link.kvm.windows_elevated_service);
+        ui.set_setting_link_auto_suspend(config.link.suspend.auto);
+        ui.set_setting_link_lock_hotkey(config.link.kvm.hotkeys.lock_to_screen.clone().into());
+        ui.set_setting_link_cycle_hotkey(config.link.kvm.hotkeys.cycle_screen.clone().into());
+        ui.set_setting_link_emergency_hotkey(
+            config.link.kvm.hotkeys.emergency_release.clone().into(),
+        );
+        ui.set_link_error("".into());
         ui.set_setting_code_path(
             config
                 .projects
@@ -157,6 +177,7 @@ impl Controller {
         ui.set_settings_dirty(false);
         ui.set_settings_error("".into());
         drop(state);
+        self.sync_link_topology_draft();
         self.apply_language();
         self.sync_ocr_model_ui();
         self.sync_emoji_settings_extras();
@@ -180,7 +201,7 @@ impl Controller {
         self.validate_settings_detail().0
     }
 
-    fn validate_settings_detail(&self) -> (bool, Option<ClipboardValidationError>) {
+    fn validate_settings_detail(&self) -> (bool, Option<LinkValidationError>) {
         let ui = self.ui();
         let locale = self.locale();
         let state = self.state.borrow();
@@ -277,18 +298,22 @@ impl Controller {
             .trim()
             .parse::<u32>()
             .is_ok_and(|value| value <= 3600);
-        let clipboard = validate_clipboard_inputs(
-            ui.get_setting_clipboard_enabled(),
-            ui.get_setting_clipboard_role(),
-            &ui.get_setting_clipboard_listen(),
-            &ui.get_setting_clipboard_peer(),
-            &ui.get_setting_clipboard_limit(),
+        let link = validate_link_inputs(
+            ui.get_setting_link_enabled(),
+            ui.get_setting_link_role(),
+            &ui.get_setting_link_device_id(),
+            &ui.get_setting_link_listen_host(),
+            &ui.get_setting_link_hub_address(),
+            &ui.get_setting_link_clipboard_port(),
+            &ui.get_setting_link_kvm_port(),
+            ui.get_setting_link_discovery_enabled(),
+            &ui.get_setting_link_limit(),
         );
         drop(state);
-        let clipboard_error = clipboard.err();
-        ui.set_clipboard_error(
-            clipboard_error
-                .map(|error| error.message().render(locale))
+        let link_error = link.err();
+        ui.set_link_error(
+            link_error
+                .map(|error| error.message(locale))
                 .unwrap_or_default()
                 .into(),
         );
@@ -370,8 +395,8 @@ impl Controller {
             && emoji_mirror_valid
             && emoji_idle_valid
             && idle_valid
-            && clipboard_error.is_none();
-        (ok, clipboard_error)
+            && link_error.is_none();
+        (ok, link_error)
     }
 
     pub(crate) fn reset_settings(&self) {
@@ -403,29 +428,67 @@ impl Controller {
             .map_err(|_| UiText::from(messages::invalid_idle_timeout()))?;
         let code = ui.get_setting_code_path().trim().to_owned();
         config.projects.vscode_path = (!code.is_empty()).then_some(code);
-        config.clipboard.enabled = ui.get_setting_clipboard_enabled();
-        config.clipboard.role = if ui.get_setting_clipboard_role() == 1 {
-            toolbox_core::ClipboardRole::Connect
+        config.link.enabled = ui.get_setting_link_enabled();
+        config.link.role = if ui.get_setting_link_role() == 1 {
+            toolbox_core::LinkRole::Client
         } else {
-            toolbox_core::ClipboardRole::Listen
+            toolbox_core::LinkRole::Hub
         };
-        config.clipboard.listen = ui.get_setting_clipboard_listen().trim().to_owned();
-        config.clipboard.peer = ui.get_setting_clipboard_peer().trim().to_owned();
-        let limit_text = ui.get_setting_clipboard_limit();
+        config.link.device_id = ui.get_setting_link_device_id().trim().to_owned();
+        config.link.device_name = ui.get_setting_link_device_name().trim().to_owned();
+        config.link.listen_host = ui.get_setting_link_listen_host().trim().to_owned();
+        config.link.hub_address = ui.get_setting_link_hub_address().trim().to_owned();
+        config.link.clipboard_port = ui
+            .get_setting_link_clipboard_port()
+            .trim()
+            .parse::<u16>()
+            .unwrap_or(toolbox_core::DEFAULT_CLIPBOARD_PORT);
+        config.link.kvm_port = ui
+            .get_setting_link_kvm_port()
+            .trim()
+            .parse::<u16>()
+            .unwrap_or(toolbox_core::DEFAULT_KVM_PORT);
+        config.link.discovery.enabled = ui.get_setting_link_discovery_enabled();
+        config.link.clipboard.enabled = ui.get_setting_link_clipboard_enabled();
+        config.link.kvm.enabled = ui.get_setting_link_kvm_enabled();
+        let limit_text = ui.get_setting_link_limit();
         let limit_trimmed = limit_text.trim();
-        let current_bytes = config.clipboard.max_transfer_bytes;
+        let current_bytes = config.link.clipboard.max_transfer_bytes;
         if (1..=1024 * 1024 * 1024).contains(&current_bytes)
             && limit_trimmed == format_transfer_limit_mib(current_bytes)
         {
-            // Preserve valid sub-1 MiB or non-whole-MiB byte limits from
-            // config.json when the user did not change the MiB field.
+            // Preserve valid sub-1 MiB or non-whole-MiB byte limits when unchanged.
         } else {
             let limit_mib = limit_trimmed
                 .parse::<u64>()
-                .map_err(|_| UiText::from(messages::clipboard_limit_integer()))?;
-            config.clipboard.max_transfer_bytes = limit_mib.saturating_mul(1024 * 1024);
+                .map_err(|_| UiText::Raw("Invalid max transfer size".into()))?;
+            config.link.clipboard.max_transfer_bytes = limit_mib.saturating_mul(1024 * 1024);
         }
-        config.clipboard.suspend.auto = ui.get_setting_clipboard_auto_suspend();
+        config.link.kvm.prevent_sleep = ui.get_setting_link_prevent_sleep();
+        config.link.kvm.wake_on_enter = ui.get_setting_link_wake_on_enter();
+        config.link.kvm.switch_delay_ms = ui
+            .get_setting_link_switch_delay()
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(0);
+        config.link.kvm.double_tap_ms = ui
+            .get_setting_link_double_tap()
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(0);
+        config.link.kvm.corner_dead_zone_px = ui
+            .get_setting_link_corner_dead_zone()
+            .trim()
+            .parse::<u16>()
+            .unwrap_or(16);
+        config.link.kvm.windows_elevated_service = ui.get_setting_link_windows_elevated();
+        config.link.suspend.auto = ui.get_setting_link_auto_suspend();
+        config.link.kvm.hotkeys.lock_to_screen =
+            ui.get_setting_link_lock_hotkey().trim().to_owned();
+        config.link.kvm.hotkeys.cycle_screen = ui.get_setting_link_cycle_hotkey().trim().to_owned();
+        config.link.kvm.hotkeys.emergency_release =
+            ui.get_setting_link_emergency_hotkey().trim().to_owned();
+        config.link.topology.peers = self.state.borrow().link_peers_draft.clone();
         config.screenshot.enabled = ui.get_setting_screenshot_enabled();
         config.screenshot.hotkey = ui.get_setting_screenshot_hotkey().trim().to_owned();
         let save_dir = ui.get_setting_screenshot_save_dir().trim().to_owned();
@@ -506,7 +569,7 @@ impl Controller {
         }
         self.end_shortcut_capture();
         if let Err(error) = config.check() {
-            let is_clipboard = matches!(error, ConfigError::Clipboard(_));
+            let is_link = matches!(error, ConfigError::Link(_));
             let error = UiText::from(error);
             let text = error.render(self.locale());
             if kind == SaveKind::Profile {
@@ -514,8 +577,8 @@ impl Controller {
                 self.ui().set_form_advanced(true);
             } else if kind == SaveKind::Settings {
                 self.ui().set_settings_error(text.clone().into());
-                if is_clipboard {
-                    self.ui().set_clipboard_error(text.into());
+                if is_link {
+                    self.ui().set_link_error(text.into());
                 }
             }
             self.error(error);
@@ -532,7 +595,7 @@ impl Controller {
     }
 
     pub(crate) fn save_settings(&self) {
-        let (valid, clipboard_error) = self.validate_settings_detail();
+        let (valid, link_error) = self.validate_settings_detail();
         if !valid {
             let ui = self.ui();
             let hotkey = !ui.get_setting_hotkey_error().is_empty();
@@ -569,9 +632,9 @@ impl Controller {
                 } else {
                     10
                 });
-            } else if let Some(clipboard_error) = clipboard_error {
-                ui.set_settings_error(ui.get_clipboard_error());
-                ui.invoke_focus_settings_problem(2 + clipboard_error.focus_field());
+            } else if let Some(link_error) = link_error {
+                ui.set_settings_error(ui.get_link_error());
+                ui.invoke_focus_settings_problem(2 + link_error.focus_field());
             }
             return;
         }
@@ -580,8 +643,8 @@ impl Controller {
             Err(error) => {
                 let text = error.render(self.locale());
                 self.ui().set_settings_error(text.clone().into());
-                if self.ui().get_page() == page_index(UiPage::Clipboard) {
-                    self.ui().set_clipboard_error(text.into());
+                if self.ui().get_page() == page_index(UiPage::Link) {
+                    self.ui().set_link_error(text.into());
                 }
                 self.error(error);
             }
@@ -824,12 +887,12 @@ mod tests {
     use toolbox_core::Response;
 
     #[test]
-    fn saving_from_clipboard_page_reveals_invalid_settings_page_field() {
+    fn saving_from_link_page_reveals_invalid_settings_page_field() {
         crate::tests::with_test_ui(|ui, controller, receive| {
             ui.set_page(page_index(UiPage::Settings));
             ui.set_setting_idle("9999".into());
             controller.settings_changed();
-            ui.set_page(page_index(UiPage::Clipboard));
+            ui.set_page(page_index(UiPage::Link));
             controller.save_settings();
             assert_eq!(ui.get_page(), page_index(UiPage::Settings));
             assert_eq!(ui.get_settings_category(), 1);
@@ -839,16 +902,16 @@ mod tests {
     }
 
     #[test]
-    fn invalid_clipboard_listen_reveals_clipboard_category_and_localizes_error() {
+    fn invalid_link_listen_host_reveals_link_category_and_localizes_error() {
         crate::tests::with_test_ui(|ui, controller, receive| {
             ui.set_page(page_index(UiPage::Settings));
             ui.set_settings_category(0);
             ui.set_settings_query("theme".into());
-            ui.set_setting_clipboard_enabled(true);
-            ui.set_setting_clipboard_role(0);
-            ui.set_setting_clipboard_listen("localhost:24802".into());
+            ui.set_setting_link_enabled(true);
+            ui.set_setting_link_role(0);
+            ui.set_setting_link_listen_host("not-an-ip".into());
             controller.settings_changed();
-            assert!(ui.get_clipboard_error().contains("监听地址"));
+            assert!(ui.get_link_error().contains("监听 IP"));
             controller.save_settings();
             assert_eq!(ui.get_settings_category(), 5);
             assert!(ui.get_settings_query().is_empty());
@@ -856,7 +919,7 @@ mod tests {
 
             ui.set_setting_language(1);
             controller.settings_changed();
-            assert!(ui.get_clipboard_error().contains("listen address"));
+            assert!(ui.get_link_error().contains("listen IP"));
         });
     }
 
@@ -985,39 +1048,37 @@ mod tests {
     }
 
     #[test]
-    fn invalid_clipboard_peer_and_core_clipboard_errors_populate_clipboard_error_on_settings_page()
-    {
+    fn invalid_link_hub_and_core_link_errors_populate_link_error_on_settings_page() {
         crate::tests::with_test_ui(|ui, controller, receive| {
             ui.set_page(page_index(UiPage::Settings));
-            ui.set_setting_clipboard_enabled(true);
-            ui.set_setting_clipboard_role(1);
-            ui.set_setting_clipboard_peer("host:0".into());
+            ui.set_setting_link_enabled(true);
+            ui.set_setting_link_role(1);
+            ui.set_setting_link_discovery_enabled(false);
+            ui.set_setting_link_hub_address("".into());
             controller.settings_changed();
             assert!(
-                !ui.get_clipboard_error().is_empty(),
-                "invalid peer port must be flagged inline during settings validation"
+                !ui.get_link_error().is_empty(),
+                "empty hub address with discovery disabled must be flagged inline"
             );
             controller.save_settings();
             assert!(receive.try_recv().is_err());
-            assert_eq!(ui.get_settings_error(), ui.get_clipboard_error());
+            assert_eq!(ui.get_settings_error(), ui.get_link_error());
 
-            // ConfigError::Clipboard from config.check() (e.g. invalid suspend process)
-            // must also populate clipboard_error even when saving from the Settings page.
-            ui.set_setting_clipboard_peer("192.168.1.10:24802".into());
+            ui.set_setting_link_hub_address("192.168.1.10".into());
             controller
                 .state
                 .borrow_mut()
                 .config
-                .clipboard
+                .link
                 .suspend
                 .processes
                 .push("".into());
             controller.settings_changed();
-            assert_eq!(ui.get_clipboard_error(), "");
+            assert_eq!(ui.get_link_error(), "");
             controller.save_settings();
             assert!(receive.try_recv().is_err());
             assert!(!ui.get_settings_error().is_empty());
-            assert_eq!(ui.get_clipboard_error(), ui.get_settings_error());
+            assert_eq!(ui.get_link_error(), ui.get_settings_error());
         });
     }
 

@@ -1,4 +1,4 @@
-//! Noise NNpsk0 transport and the pre-shared key file.
+//! Noise NNpsk0 transport and the pre-shared key file (`link.key`).
 
 use rand::RngCore;
 use snow::{Builder, TransportState, params::NoiseParams};
@@ -7,16 +7,17 @@ use std::{
     io::{ErrorKind, Read, Write},
     net::TcpStream,
     path::Path,
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
 pub const KEY_BYTES: usize = 32;
-const MAX_HANDSHAKE: usize = 65535;
+pub const MAX_TRANSPORT_CIPHERTEXT: usize = 65535;
 /// `Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s` empty-payload handshake messages are
 /// strictly 48 bytes; cap inbound handshake frames well below 64 KiB so
 /// unauthenticated peers cannot hold handshake slots with 64 KiB trickle frames.
 pub const MAX_HANDSHAKE_MESSAGE: usize = 256;
-const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub enum CryptoError {
@@ -70,17 +71,35 @@ pub fn read_key(path: &Path) -> Result<[u8; KEY_BYTES], CryptoError> {
 }
 
 pub fn write_key(path: &Path, key: &[u8; KEY_BYTES]) -> Result<(), CryptoError> {
+    write_key_impl(path, key, false)
+}
+
+pub fn write_key_force(path: &Path, key: &[u8; KEY_BYTES]) -> Result<(), CryptoError> {
+    write_key_impl(path, key, true)
+}
+
+fn write_key_impl(path: &Path, key: &[u8; KEY_BYTES], overwrite: bool) -> Result<(), CryptoError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
+    options.write(true);
+    if overwrite {
+        options.create(true).truncate(true);
+    } else {
+        options.create_new(true);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
     let mut file = options.open(path)?;
+    #[cfg(unix)]
+    if overwrite {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
     file.write_all(key)?;
     file.sync_all()?;
     Ok(())
@@ -135,8 +154,10 @@ impl Session {
         let ciphertext = self.seal(plaintext)?;
         let len = u16::try_from(ciphertext.len())
             .map_err(|_| CryptoError::InvalidKey("ciphertext too large"))?;
-        stream.write_all(&len.to_be_bytes())?;
-        stream.write_all(&ciphertext)?;
+        let mut packet = Vec::with_capacity(2 + ciphertext.len());
+        packet.extend_from_slice(&len.to_be_bytes());
+        packet.extend_from_slice(&ciphertext);
+        stream.write_all(&packet)?;
         stream.flush()?;
         Ok(())
     }
@@ -145,7 +166,7 @@ impl Session {
         let mut length = [0u8; 2];
         stream.read_exact(&mut length)?;
         let length = u16::from_be_bytes(length) as usize;
-        if !(16..=MAX_HANDSHAKE).contains(&length) {
+        if !(16..=MAX_TRANSPORT_CIPHERTEXT).contains(&length) {
             return Err(CryptoError::InvalidKey("invalid ciphertext length"));
         }
         let mut ciphertext = vec![0u8; length];
@@ -155,7 +176,7 @@ impl Session {
 
     /// Encrypt one transport message. The caller owns the outer length prefix.
     pub fn seal(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        if plaintext.len() + 16 > MAX_HANDSHAKE {
+        if plaintext.len() + 16 > MAX_TRANSPORT_CIPHERTEXT {
             return Err(CryptoError::InvalidKey("transport frame too large"));
         }
         let mut ciphertext = vec![0u8; plaintext.len() + 16];
@@ -164,16 +185,192 @@ impl Session {
         Ok(ciphertext)
     }
 
+    /// Encrypt one transport message directly into caller-provided `out` (zero allocation).
+    pub fn seal_into(&mut self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, CryptoError> {
+        let needed = plaintext.len() + 16;
+        if needed > MAX_TRANSPORT_CIPHERTEXT || out.len() < needed {
+            return Err(CryptoError::InvalidKey("transport frame too large"));
+        }
+        Ok(self.transport.write_message(plaintext, out)?)
+    }
+
     /// Decrypt one transport message.
     pub fn open(&mut self, ciphertext: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        if ciphertext.len() < 16 || ciphertext.len() > MAX_HANDSHAKE {
+        if ciphertext.len() < 16 || ciphertext.len() > MAX_TRANSPORT_CIPHERTEXT {
             return Err(CryptoError::InvalidKey("invalid ciphertext length"));
         }
-        let mut plaintext = vec![0u8; MAX_HANDSHAKE];
+        let mut plaintext = vec![0u8; ciphertext.len() - 16];
         let len = self.transport.read_message(ciphertext, &mut plaintext)?;
         plaintext.truncate(len);
         Ok(plaintext)
     }
+
+    /// Decrypt one transport message directly into caller-provided `out` (zero allocation).
+    pub fn open_into(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, CryptoError> {
+        if ciphertext.len() < 16 || ciphertext.len() > MAX_TRANSPORT_CIPHERTEXT {
+            return Err(CryptoError::InvalidKey("invalid ciphertext length"));
+        }
+        let needed = ciphertext.len() - 16;
+        if out.len() < needed {
+            return Err(CryptoError::InvalidKey("plaintext buffer too small"));
+        }
+        Ok(self.transport.read_message(ciphertext, out)?)
+    }
+}
+
+/// Enable `TCP_NODELAY` and complete the Noise NNpsk0 handshake with default timeout.
+pub fn handshake(
+    stream: TcpStream,
+    initiator: bool,
+    key: &[u8; KEY_BYTES],
+) -> Result<(TcpStream, Session), String> {
+    handshake_with_deadline(
+        stream,
+        initiator,
+        key,
+        Instant::now() + DEFAULT_HANDSHAKE_TIMEOUT,
+    )
+}
+
+/// Enable `TCP_NODELAY` and complete the Noise NNpsk0 handshake under `deadline`.
+pub fn handshake_with_deadline(
+    mut stream: TcpStream,
+    initiator: bool,
+    key: &[u8; KEY_BYTES],
+    deadline: Instant,
+) -> Result<(TcpStream, Session), String> {
+    stream
+        .set_nodelay(true)
+        .map_err(|error| error.to_string())?;
+    let session = if initiator {
+        Session::initiator_with_deadline(&mut stream, key, deadline)
+    } else {
+        Session::responder_with_deadline(&mut stream, key, deadline)
+    }
+    .map_err(|error| format!("Noise handshake: {error}"))?;
+    Ok((stream, session))
+}
+
+/// Encrypt and send one length-prefixed Noise transport packet in a single write.
+pub fn write_packet(
+    stream: &mut TcpStream,
+    session: &Mutex<Session>,
+    plaintext: &[u8],
+) -> Result<(), String> {
+    write_packet_fast(stream, session, plaintext)
+}
+
+/// Zero-allocation fast path for small length-prefixed Noise packets (≤ 1000 bytes).
+pub fn write_packet_fast(
+    stream: &mut TcpStream,
+    session: &Mutex<Session>,
+    plaintext: &[u8],
+) -> Result<(), String> {
+    if plaintext.len() + 18 <= 1024 {
+        let mut stack_buf = [0u8; 1024];
+        let cipher_len = session
+            .lock()
+            .unwrap()
+            .seal_into(plaintext, &mut stack_buf[2..])
+            .map_err(|error| error.to_string())?;
+        let len = u16::try_from(cipher_len).map_err(|_| "ciphertext too large")?;
+        stack_buf[..2].copy_from_slice(&len.to_be_bytes());
+        return stream
+            .write_all(&stack_buf[..2 + cipher_len])
+            .map_err(|error| format!("write: {error}"));
+    }
+    let cipher = session
+        .lock()
+        .unwrap()
+        .seal(plaintext)
+        .map_err(|error| error.to_string())?;
+    let len = u16::try_from(cipher.len()).map_err(|_| "ciphertext too large")?;
+    let mut packet = Vec::with_capacity(2 + cipher.len());
+    packet.extend_from_slice(&len.to_be_bytes());
+    packet.extend_from_slice(&cipher);
+    stream
+        .write_all(&packet)
+        .map_err(|error| format!("write: {error}"))
+}
+
+/// Read and decrypt one Noise transport packet from a buffered reader into `out`,
+/// avoiding per-packet heap allocations on small hot-path messages.
+pub fn read_packet_buffered<R: Read>(
+    reader: &mut R,
+    session: &Mutex<Session>,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    fn map_err(error: std::io::Error) -> String {
+        match error.kind() {
+            ErrorKind::WouldBlock | ErrorKind::TimedOut => "peer silent".to_string(),
+            ErrorKind::UnexpectedEof => "peer closed the connection".to_string(),
+            _ => format!("read: {error}"),
+        }
+    }
+    let mut length = [0u8; 2];
+    reader.read_exact(&mut length).map_err(map_err)?;
+    let length = u16::from_be_bytes(length) as usize;
+    if length < 16 {
+        return Err("invalid transport frame length".into());
+    }
+    let plain_cap = length - 16;
+    if length <= 1024 {
+        let mut cipher = [0u8; 1024];
+        reader.read_exact(&mut cipher[..length]).map_err(map_err)?;
+        out.resize(plain_cap, 0);
+        let n = session
+            .lock()
+            .unwrap()
+            .open_into(&cipher[..length], out)
+            .map_err(|error| error.to_string())?;
+        out.truncate(n);
+        return Ok(());
+    }
+    let mut cipher = vec![0u8; length];
+    reader.read_exact(&mut cipher).map_err(map_err)?;
+    out.resize(plain_cap, 0);
+    let n = session
+        .lock()
+        .unwrap()
+        .open_into(&cipher, out)
+        .map_err(|error| error.to_string())?;
+    out.truncate(n);
+    Ok(())
+}
+
+/// Read and decrypt one Noise transport packet.
+pub fn read_packet(stream: &mut TcpStream, session: &Mutex<Session>) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    read_packet_buffered(stream, session, &mut out)?;
+    Ok(out)
+}
+
+/// Read and decrypt one Noise transport packet under an overall deadline.
+pub fn read_packet_deadline(
+    stream: &mut TcpStream,
+    session: &Mutex<Session>,
+    deadline: Instant,
+) -> Result<Vec<u8>, String> {
+    fn map_err(error: std::io::Error) -> String {
+        match error.kind() {
+            ErrorKind::WouldBlock | ErrorKind::TimedOut => "handshake timed out".to_string(),
+            ErrorKind::UnexpectedEof => "peer closed the connection".to_string(),
+            _ => format!("read: {error}"),
+        }
+    }
+    let mut length = [0u8; 2];
+    read_exact_deadline(stream, &mut length, deadline).map_err(map_err)?;
+    let length = u16::from_be_bytes(length) as usize;
+    if length < 16 {
+        return Err("invalid transport frame length".into());
+    }
+    let mut cipher = vec![0u8; length];
+    read_exact_deadline(stream, &mut cipher, deadline).map_err(map_err)?;
+    session
+        .lock()
+        .unwrap()
+        .open(&cipher)
+        .map_err(|error| error.to_string())
 }
 
 fn remaining_budget(deadline: Instant) -> Result<Duration, std::io::Error> {
@@ -189,7 +386,7 @@ fn remaining_budget(deadline: Instant) -> Result<Duration, std::io::Error> {
 
 /// Read `buffer.len()` bytes from `stream` under a strict overall `deadline`,
 /// updating `SO_RCVTIMEO` on every read so slow-drip peers cannot reset it.
-pub(crate) fn read_exact_deadline(
+pub fn read_exact_deadline(
     stream: &mut TcpStream,
     buffer: &mut [u8],
     deadline: Instant,
@@ -288,11 +485,14 @@ mod tests {
     #[test]
     fn key_file_round_trips_and_is_private() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("clipboard.key");
+        let path = dir.path().join("link.key");
         let key = generate_key();
         write_key(&path, &key).unwrap();
         assert_eq!(read_key(&path).unwrap(), key);
         assert!(write_key(&path, &key).is_err());
+        let key2 = generate_key();
+        write_key_force(&path, &key2).unwrap();
+        assert_eq!(read_key(&path).unwrap(), key2);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -355,8 +555,6 @@ mod tests {
         let key = generate_key();
         let (mut client, mut server) = stream_pair();
         let trickle = thread::spawn(move || {
-            // Announce 48 bytes and trickle 1 byte every 50 ms — would keep
-            // resetting a per-read timeout indefinitely without an overall deadline.
             let _ = client.write_all(&48u16.to_be_bytes());
             for _ in 0..48 {
                 if client.write_all(&[0u8]).is_err() {

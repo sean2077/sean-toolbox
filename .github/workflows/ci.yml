@@ -126,7 +126,12 @@ jobs:
         if: runner.os == 'Linux'
         run: bash crates/toolbox-windows/tests/run-x11-smoke.sh
       - name: Build release binaries
-        run: cargo build --locked --release -p toolbox-host -p toolbox-ui
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cargo build --locked --release -p toolbox-host -p toolbox-ui -p toolbox-kvm-service
+          else
+            cargo build --locked --release -p toolbox-host -p toolbox-ui
+          fi
       - name: Linux host and UI lifecycle smoke
         if: runner.os == 'Linux'
         run: python scripts/smoke_host.py --binary target/release/sean-toolbox

@@ -2,6 +2,7 @@ use super::*;
 use crate::backend::FakeBackend;
 use crate::notify::NoopNotifier;
 use std::fs;
+use std::io::Write;
 
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
@@ -53,7 +54,7 @@ impl Pair {
         let listen_cache = dir.path().join("listen-cache");
         let connect_cache = dir.path().join("connect-cache");
         let mut listen_settings = Settings::with_defaults(
-            Role::Listen,
+            Role::Hub,
             address.clone(),
             "",
             key.clone(),
@@ -61,7 +62,7 @@ impl Pair {
             "listen",
         );
         let mut connect_settings = Settings::with_defaults(
-            Role::Connect,
+            Role::Client,
             "",
             address,
             key,
@@ -319,7 +320,7 @@ fn a_silent_peer_is_dropped_and_a_new_connection_takes_over() {
     crypto::write_key(&key_path, &key).unwrap();
     let address = format!("127.0.0.1:{}", free_port());
     let mut settings = Settings::with_defaults(
-        Role::Listen,
+        Role::Hub,
         address.clone(),
         "",
         key_path.clone(),
@@ -340,7 +341,7 @@ fn a_silent_peer_is_dropped_and_a_new_connection_takes_over() {
     let peer_clip = FakeBackend::new();
     let connect = start_with_notifier(
         Settings::with_defaults(
-            Role::Connect,
+            Role::Client,
             "",
             address,
             key_path,
@@ -371,7 +372,7 @@ fn a_wrong_key_never_connects() {
     let address = format!("127.0.0.1:{}", free_port());
     let listen = start_with_notifier(
         Settings::with_defaults(
-            Role::Listen,
+            Role::Hub,
             address.clone(),
             "",
             good,
@@ -383,7 +384,7 @@ fn a_wrong_key_never_connects() {
     )
     .unwrap();
     let connect = start_with_notifier(
-        Settings::with_defaults(Role::Connect, "", address, bad, dir.path().join("b"), "c"),
+        Settings::with_defaults(Role::Client, "", address, bad, dir.path().join("b"), "c"),
         Box::new(FakeBackend::new()),
         Arc::new(NoopNotifier),
     )
@@ -539,7 +540,7 @@ fn replayed_noise_message_1_does_not_evict_live_peer() {
     let connect_clip = FakeBackend::new();
     let listen = start_with_notifier(
         Settings::with_defaults(
-            Role::Listen,
+            Role::Hub,
             address.clone(),
             "",
             key_path.clone(),
@@ -552,7 +553,7 @@ fn replayed_noise_message_1_does_not_evict_live_peer() {
     .unwrap();
     let connect = start_with_notifier(
         Settings::with_defaults(
-            Role::Connect,
+            Role::Client,
             "",
             address.clone(),
             key_path,
@@ -604,7 +605,7 @@ fn listen_mode_rapid_stop_and_restart_rebinds_port_cleanly() {
     for iteration in 0..5 {
         let mut handle = start_with_notifier(
             Settings::with_defaults(
-                Role::Listen,
+                Role::Hub,
                 address.clone(),
                 "",
                 key_path.clone(),
@@ -719,7 +720,7 @@ fn duplicate_changed_events_with_take_backend_do_not_drop_copies_or_offered_file
     let connect_clip = FakeBackend::new();
     let listen = start_with_notifier(
         Settings::with_defaults(
-            Role::Listen,
+            Role::Hub,
             address.clone(),
             "",
             key_path.clone(),
@@ -732,7 +733,7 @@ fn duplicate_changed_events_with_take_backend_do_not_drop_copies_or_offered_file
     .unwrap();
     let connect = start_with_notifier(
         Settings::with_defaults(
-            Role::Connect,
+            Role::Client,
             "",
             address,
             key_path,
@@ -907,4 +908,164 @@ fn responder_handshake_enforces_overall_deadline_on_slow_hello() {
         "slow Hello trickle should fail near overall deadline, took {elapsed:?}"
     );
     let _ = client_thread.join();
+}
+
+#[test]
+fn hub_broadcasts_text_and_relays_on_demand_files_across_multiple_clients() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("link.key");
+    crypto::write_key(&key, &crypto::generate_key()).unwrap();
+    let address = format!("127.0.0.1:{}", free_port());
+
+    let hub_clip = FakeBackend::new();
+    let client_a_clip = FakeBackend::new();
+    let client_b_clip = FakeBackend::new();
+
+    let hub = start_with_notifier(
+        Settings::with_defaults(
+            Role::Hub,
+            address.clone(),
+            "",
+            key.clone(),
+            dir.path().join("hub-cache"),
+            "hub",
+        ),
+        Box::new(hub_clip.clone()),
+        Arc::new(NoopNotifier),
+    )
+    .unwrap();
+    let client_a = start_with_notifier(
+        Settings::with_defaults(
+            Role::Client,
+            "",
+            address.clone(),
+            key.clone(),
+            dir.path().join("a-cache"),
+            "client-a",
+        ),
+        Box::new(client_a_clip.clone()),
+        Arc::new(NoopNotifier),
+    )
+    .unwrap();
+    let client_b = start_with_notifier(
+        Settings::with_defaults(
+            Role::Client,
+            "",
+            address,
+            key,
+            dir.path().join("b-cache"),
+            "client-b",
+        ),
+        Box::new(client_b_clip.clone()),
+        Arc::new(NoopNotifier),
+    )
+    .unwrap();
+
+    assert!(wait_until(Duration::from_secs(10), || {
+        hub.status().connected_peers.len() == 2
+            && client_a.status().connected
+            && client_b.status().connected
+    }));
+
+    // 1. Hub -> both Client A and Client B.
+    hub_clip.set_local(text("from-hub"));
+    assert!(wait_until(Duration::from_secs(5), || {
+        client_a_clip.writes().contains(&text("from-hub"))
+            && client_b_clip.writes().contains(&text("from-hub"))
+    }));
+
+    // 2. Client A -> Hub + relayed to Client B (without echoing back to A).
+    let a_writes_before = client_a_clip.writes().len();
+    client_a_clip.set_local(text("from-a"));
+    assert!(wait_until(Duration::from_secs(5), || {
+        hub_clip.writes().contains(&text("from-a"))
+            && client_b_clip.writes().contains(&text("from-a"))
+    }));
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(client_a_clip.writes().len(), a_writes_before);
+
+    // 3. Client A copies a file -> Client B pastes on demand -> Hub relays it.
+    let src_dir = tempfile::tempdir().unwrap();
+    let src_file = src_dir.path().join("shared.txt");
+    fs::write(&src_file, b"hello star hub relay!").unwrap();
+    client_a_clip.set_local(ClipboardContent {
+        files: vec![src_file],
+        ..Default::default()
+    });
+    assert!(wait_until(Duration::from_secs(5), || {
+        client_b_clip.offered_id().is_some()
+    }));
+    let pasted = client_b_clip
+        .paste_files(Duration::from_secs(5))
+        .expect("client B should receive relayed file");
+    assert_eq!(pasted.len(), 1);
+    assert_eq!(fs::read(&pasted[0]).unwrap(), b"hello star hub relay!");
+}
+
+#[test]
+fn hub_skips_disabled_peers_during_clipboard_broadcast() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("link.key");
+    crypto::write_key(&key, &crypto::generate_key()).unwrap();
+    let address = format!("127.0.0.1:{}", free_port());
+
+    let hub_clip = FakeBackend::new();
+    let enabled_clip = FakeBackend::new();
+    let disabled_clip = FakeBackend::new();
+
+    let mut hub_settings = Settings::with_defaults(
+        Role::Hub,
+        address.clone(),
+        "",
+        key.clone(),
+        dir.path().join("hub-cache"),
+        "hub",
+    );
+    hub_settings.disabled_peers.insert("peer-muted".into());
+
+    let hub = start_with_notifier(
+        hub_settings,
+        Box::new(hub_clip.clone()),
+        Arc::new(NoopNotifier),
+    )
+    .unwrap();
+    let peer_ok = start_with_notifier(
+        Settings::with_defaults(
+            Role::Client,
+            "",
+            address.clone(),
+            key.clone(),
+            dir.path().join("ok-cache"),
+            "peer-ok",
+        ),
+        Box::new(enabled_clip.clone()),
+        Arc::new(NoopNotifier),
+    )
+    .unwrap();
+    let peer_muted = start_with_notifier(
+        Settings::with_defaults(
+            Role::Client,
+            "",
+            address,
+            key,
+            dir.path().join("muted-cache"),
+            "peer-muted",
+        ),
+        Box::new(disabled_clip.clone()),
+        Arc::new(NoopNotifier),
+    )
+    .unwrap();
+
+    assert!(wait_until(Duration::from_secs(10), || {
+        hub.status().connected_peers.len() == 2
+            && peer_ok.status().connected
+            && peer_muted.status().connected
+    }));
+
+    hub_clip.set_local(text("selective-sync"));
+    assert!(wait_until(Duration::from_secs(5), || {
+        enabled_clip.writes().contains(&text("selective-sync"))
+    }));
+    thread::sleep(Duration::from_millis(300));
+    assert!(disabled_clip.writes().is_empty());
 }

@@ -4,7 +4,7 @@ use crate::frame::{Frame, FrameError};
 use crate::model::{BlobMeta, Manifest};
 use serde::{Deserialize, Serialize};
 
-pub const PROTO_VERSION: u16 = 3;
+pub const PROTO_VERSION: u16 = 4;
 pub const MAX_MANIFEST_ENTRIES: usize = 4096;
 pub const MAX_PATH_BYTES: usize = 1024;
 pub const MAX_ID_BYTES: usize = 64;
@@ -39,6 +39,7 @@ pub enum BlobKind {
 pub enum Message {
     Hello {
         proto_version: u16,
+        device_id: String,
         host_name: String,
     },
     /// Text, HTML and/or an image. `Chunk`/`End` frames with the same id
@@ -187,6 +188,7 @@ mod tests {
         let messages = [
             Message::Hello {
                 proto_version: PROTO_VERSION,
+                device_id: "u26".into(),
                 host_name: "u26".into(),
             },
             Message::Offer {

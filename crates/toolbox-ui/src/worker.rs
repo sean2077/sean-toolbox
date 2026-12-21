@@ -17,8 +17,8 @@ use std::{
     thread,
 };
 use toolbox_core::{
-    ClipboardCommand, Config, HostCommand, MemoCommand, Response, ShortcutCaptureAction, UiPage,
-    UiRequest, skills::SkillsCommand,
+    Config, HostCommand, LinkCommand, LinkTarget, MemoCommand, Response, ShortcutCaptureAction,
+    UiPage, UiRequest, skills::SkillsCommand,
 };
 use toolbox_i18n::messages;
 use toolbox_projects::ProjectItem;
@@ -98,8 +98,9 @@ pub enum Work {
     },
     Toggle(String),
     Status,
-    ClearClipboardCache,
-    SetClipboardSuspended(bool),
+    ClearLinkCache,
+    SetLinkSuspended(LinkTarget, bool),
+    SwitchLinkKvm(String),
     GetSkills,
     Skills(SkillsCommand),
     GetMemos,
@@ -469,17 +470,20 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
             Work::Status => {
                 Event::Status(toolbox_ipc::call(HostCommand::Status).and_then(successful))
             }
-            Work::ClearClipboardCache => Event::Status(
-                toolbox_ipc::call(HostCommand::Clipboard(ClipboardCommand::ClearCache))
-                    .and_then(successful),
+            Work::ClearLinkCache => Event::Status(
+                toolbox_ipc::call(HostCommand::Link(LinkCommand::ClearCache)).and_then(successful),
             ),
-            Work::SetClipboardSuspended(paused) => Event::Status(
-                toolbox_ipc::call(HostCommand::Clipboard(if paused {
-                    ClipboardCommand::Pause
+            Work::SetLinkSuspended(target, paused) => Event::Status(
+                toolbox_ipc::call(HostCommand::Link(if paused {
+                    LinkCommand::Pause(target)
                 } else {
-                    ClipboardCommand::Resume
+                    LinkCommand::Resume(target)
                 }))
                 .and_then(successful),
+            ),
+            Work::SwitchLinkKvm(target) => Event::Status(
+                toolbox_ipc::call(HostCommand::Link(LinkCommand::Switch { target }))
+                    .and_then(successful),
             ),
             Work::GetSkills => {
                 Event::SkillsLoaded(toolbox_ipc::call(HostCommand::GetSkills).and_then(successful))

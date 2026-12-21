@@ -3,7 +3,7 @@
 
 use crate::{
     auto_paste::{AutoPaster, read_clipboard_text, write_clipboard_png, write_clipboard_text},
-    clipboard_worker::ClipboardSuppressor,
+    link_worker::ClipboardSuppressor,
 };
 use std::{
     path::{Path, PathBuf},

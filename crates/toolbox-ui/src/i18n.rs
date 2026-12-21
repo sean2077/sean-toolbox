@@ -1,6 +1,6 @@
 //! Preserve application message identity across language previews and worker replies.
 //! External diagnostics and user-provided data are intentionally displayed verbatim.
-use toolbox_core::{ClipboardConfigError, ConfigError, import::ImportWarning};
+use toolbox_core::{ConfigError, import::ImportWarning};
 use toolbox_i18n::{Locale, Message, messages};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,29 +64,8 @@ impl From<ConfigError> for UiText {
             ConfigError::InvalidMemosDataDir
             | ConfigError::InvalidMemosSyncRepo
             | ConfigError::InvalidMemosSyncBranch
-            | ConfigError::InvalidMemosSyncInterval => return UiText::Raw(error.to_string()),
-            ConfigError::Clipboard(error) => match error {
-                ClipboardConfigError::InvalidMaxTransferBytes => {
-                    messages::config_error_clipboard_max_transfer()
-                }
-                ClipboardConfigError::InvalidListenAddress(address) => {
-                    if address.trim().is_empty() {
-                        messages::config_error_clipboard_listen_empty()
-                    } else {
-                        messages::config_error_clipboard_listen(address)
-                    }
-                }
-                ClipboardConfigError::InvalidPeerAddress(peer) => {
-                    if peer.trim().is_empty() {
-                        messages::config_error_clipboard_peer_empty()
-                    } else {
-                        messages::config_error_clipboard_peer(peer)
-                    }
-                }
-                ClipboardConfigError::InvalidSuspendConfig(reason) => {
-                    messages::config_error_clipboard_suspend(reason)
-                }
-            },
+            | ConfigError::InvalidMemosSyncInterval
+            | ConfigError::Link(_) => return UiText::Raw(error.to_string()),
         }
         .into()
     }
@@ -150,51 +129,6 @@ impl From<&str> for UiText {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_clipboard_config_error_renders_localized_in_en_and_zh() {
-        let cases = [
-            (
-                ClipboardConfigError::InvalidMaxTransferBytes,
-                "Clipboard: maximum transfer size must be between 1 byte and 1 GiB.",
-                "跨机剪贴板：最大传输大小必须在 1 字节到 1 GiB 之间。",
-            ),
-            (
-                ClipboardConfigError::InvalidListenAddress(String::new()),
-                "Clipboard: enter a valid IP:port listen address (for example 0.0.0.0:24802).",
-                "跨机剪贴板：请输入有效的监听地址（IP:端口，例如 0.0.0.0:24802）。",
-            ),
-            (
-                ClipboardConfigError::InvalidListenAddress("bad-addr".into()),
-                "Clipboard: invalid listen address: bad-addr. Enter a valid IP:port (for example 0.0.0.0:24802).",
-                "跨机剪贴板：监听地址「bad-addr」无效。请输入有效的监听地址（IP:端口，例如 0.0.0.0:24802）。",
-            ),
-            (
-                ClipboardConfigError::InvalidPeerAddress("  ".into()),
-                "Clipboard: enter a host:port peer address when connecting (for example 192.168.1.10:24802).",
-                "跨机剪贴板：连接模式下请输入有效的对端地址（主机名或 IP:端口，例如 192.168.1.10:24802）。",
-            ),
-            (
-                ClipboardConfigError::InvalidPeerAddress("no-port".into()),
-                "Clipboard: invalid peer address: no-port. Enter host:port when connecting (for example 192.168.1.10:24802).",
-                "跨机剪贴板：对端地址「no-port」无效。连接模式下请输入主机名或 IP:端口（例如 192.168.1.10:24802）。",
-            ),
-            (
-                ClipboardConfigError::InvalidSuspendConfig(
-                    "at most 128 suspend processes are supported".into(),
-                ),
-                "Clipboard: invalid auto-suspend settings: at most 128 suspend processes are supported",
-                "跨机剪贴板：自动暂停配置无效：at most 128 suspend processes are supported",
-            ),
-        ];
-
-        for (error, expected_en, expected_zh) in cases {
-            let ui_text = UiText::from(ConfigError::Clipboard(error));
-            assert!(matches!(ui_text, UiText::Localized(_)));
-            assert_eq!(ui_text.render(Locale::En), expected_en);
-            assert_eq!(ui_text.render(Locale::ZhCn), expected_zh);
-        }
-    }
 
     #[test]
     fn every_import_warning_renders_localized_in_en_and_zh() {

@@ -265,89 +265,7 @@ impl Default for WindowsConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ClipboardRole {
-    #[default]
-    Listen,
-    Connect,
-}
-
-/// Process names that keep the clipboard bridge paused while a remote-control
-/// session owns the desktop clipboard. Host-side processes only; viewer
-/// executables are excluded because a viewer still needs this bridge. Kept in
-/// sync with `toolbox_clipboard::remote_session::DEFAULT_REMOTE_PROCESSES`.
-pub const DEFAULT_REMOTE_PROCESSES: &[&str] = &[
-    "uuremote-server",
-    "todesk",
-    "anydesk",
-    "rustdesk",
-    "sunshine",
-    "teamviewer",
-    "wayvnc",
-    "krfb",
-    "x11vnc",
-    "parsecd.exe",
-];
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ClipboardSuspendConfig {
-    /// Pause automatically while a listed remote-control process is active.
-    pub auto: bool,
-    pub processes: Vec<String>,
-    /// Child processes that make a long-lived host count as active. UU Remote
-    /// starts `ffmpeg` only while a viewer is connected; set this to an empty
-    /// list to pause whenever `uuremote-server` is running.
-    pub uu_child: Vec<String>,
-    /// Keep the bridge paused this long after the session disappears.
-    pub recover_delay_seconds: u64,
-}
-
-impl Default for ClipboardSuspendConfig {
-    fn default() -> Self {
-        Self {
-            auto: true,
-            processes: DEFAULT_REMOTE_PROCESSES
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect(),
-            uu_child: vec!["ffmpeg".into()],
-            recover_delay_seconds: 3,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ClipboardSyncConfig {
-    pub enabled: bool,
-    pub role: ClipboardRole,
-    pub listen: String,
-    pub peer: String,
-    pub max_transfer_bytes: u64,
-    /// Pause while another clipboard synchronizer is in control. The settings
-    /// live here so the UI and the host see the same configuration.
-    pub suspend: ClipboardSuspendConfig,
-    /// `mode` from builds that offered a transfer-timing choice. It is read so
-    /// existing files still load, ignored, and never written back.
-    #[serde(rename = "mode", skip_serializing)]
-    pub legacy_mode: Option<String>,
-}
-
-impl Default for ClipboardSyncConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            role: ClipboardRole::Listen,
-            listen: "0.0.0.0:24802".into(),
-            peer: String::new(),
-            max_transfer_bytes: 1024 * 1024 * 1024,
-            suspend: ClipboardSuspendConfig::default(),
-            legacy_mode: None,
-        }
-    }
-}
+use crate::link::{LinkConfig, LinkConfigError};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -548,7 +466,7 @@ pub struct Config {
     pub projects: ProjectsConfig,
     pub windows: WindowsConfig,
     pub ui: UiConfig,
-    pub clipboard: ClipboardSyncConfig,
+    pub link: LinkConfig,
     pub screenshot: ScreenshotConfig,
     pub emoji: EmojiConfig,
     pub memos: MemosConfig,
@@ -563,7 +481,7 @@ impl Default for Config {
             projects: ProjectsConfig::default(),
             windows: WindowsConfig::default(),
             ui: UiConfig::default(),
-            clipboard: ClipboardSyncConfig::default(),
+            link: LinkConfig::default(),
             screenshot: ScreenshotConfig::default(),
             emoji: EmojiConfig::default(),
             memos: MemosConfig::default(),
@@ -615,7 +533,7 @@ struct GroupedConfig {
     #[serde(default)]
     ui: UiConfig,
     #[serde(default)]
-    clipboard: ClipboardSyncConfig,
+    link: LinkConfig,
     #[serde(default)]
     screenshot: ScreenshotConfig,
     #[serde(default)]
@@ -634,7 +552,7 @@ impl From<GroupedConfig> for Config {
             projects: config.projects,
             windows: config.windows,
             ui: config.ui,
-            clipboard: config.clipboard,
+            link: config.link,
             screenshot: config.screenshot,
             emoji: config.emoji,
             memos: config.memos,
@@ -657,7 +575,7 @@ struct LegacyConfig {
     vscode_path_override: Option<String>,
     profiles: Vec<AppProfile>,
     #[serde(default)]
-    clipboard: ClipboardSyncConfig,
+    link: LinkConfig,
     #[serde(default)]
     screenshot: ScreenshotConfig,
     #[serde(default)]
@@ -682,7 +600,7 @@ impl Default for LegacyConfig {
             ui_idle_seconds: config.ui.idle_seconds,
             vscode_path_override: config.projects.vscode_path,
             profiles: config.windows.profiles,
-            clipboard: config.clipboard,
+            link: config.link,
             screenshot: config.screenshot,
             emoji: config.emoji,
             memos: config.memos,
@@ -712,7 +630,7 @@ impl From<LegacyConfig> for Config {
             ui: UiConfig {
                 idle_seconds: config.ui_idle_seconds,
             },
-            clipboard: config.clipboard,
+            link: config.link,
             screenshot: config.screenshot,
             emoji: config.emoji,
             memos: config.memos,
@@ -726,38 +644,6 @@ impl From<LegacyConfig> for Config {
         next
     }
 }
-
-/// Why a clipboard configuration is rejected.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClipboardConfigError {
-    InvalidMaxTransferBytes,
-    InvalidListenAddress(String),
-    InvalidPeerAddress(String),
-    InvalidSuspendConfig(String),
-}
-
-impl std::fmt::Display for ClipboardConfigError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::InvalidMaxTransferBytes => {
-                f.write_str("max transfer must be between 1 byte and 1 GiB")
-            }
-            Self::InvalidListenAddress(address) => {
-                write!(f, "invalid listen address: {address}")
-            }
-            Self::InvalidPeerAddress(peer) => {
-                if peer.trim().is_empty() {
-                    f.write_str("peer must be host:port when connecting")
-                } else {
-                    write!(f, "peer must be host:port when connecting: {peer}")
-                }
-            }
-            Self::InvalidSuspendConfig(reason) => f.write_str(reason),
-        }
-    }
-}
-
-impl std::error::Error for ClipboardConfigError {}
 
 /// Why a configuration is rejected. `Display` is the stable English
 /// diagnostic shared by the host, IPC and logs.
@@ -795,7 +681,7 @@ pub enum ConfigError {
     InvalidMemosSyncRepo,
     InvalidMemosSyncBranch,
     InvalidMemosSyncInterval,
-    Clipboard(ClipboardConfigError),
+    Link(LinkConfigError),
 }
 
 impl std::fmt::Display for ConfigError {
@@ -836,7 +722,7 @@ impl std::fmt::Display for ConfigError {
             Self::InvalidMemosSyncInterval => {
                 f.write_str("Memos sync interval must be between 0 and 1440 minutes")
             }
-            Self::Clipboard(reason) => write!(f, "Clipboard: {reason}"),
+            Self::Link(reason) => write!(f, "Link: {reason}"),
         }
     }
 }
@@ -1045,118 +931,9 @@ impl Config {
         {
             return Err(ConfigError::InvalidVsCodePath);
         }
-        if self.clipboard.max_transfer_bytes == 0
-            || self.clipboard.max_transfer_bytes > 1024 * 1024 * 1024
-        {
-            return Err(ConfigError::Clipboard(
-                ClipboardConfigError::InvalidMaxTransferBytes,
-            ));
-        }
-        if !is_valid_clipboard_address_chars(&self.clipboard.listen) {
-            return Err(ConfigError::Clipboard(
-                ClipboardConfigError::InvalidListenAddress(self.clipboard.listen.clone()),
-            ));
-        }
-        if !is_valid_clipboard_address_chars(&self.clipboard.peer) {
-            return Err(ConfigError::Clipboard(
-                ClipboardConfigError::InvalidPeerAddress(self.clipboard.peer.clone()),
-            ));
-        }
-        if self.clipboard.suspend.processes.len() > 128 {
-            return Err(ConfigError::Clipboard(
-                ClipboardConfigError::InvalidSuspendConfig(
-                    "at most 128 suspend processes are supported".into(),
-                ),
-            ));
-        }
-        if self.clipboard.suspend.uu_child.len() > 64 {
-            return Err(ConfigError::Clipboard(
-                ClipboardConfigError::InvalidSuspendConfig(
-                    "at most 64 uu_child processes are supported".into(),
-                ),
-            ));
-        }
-        for name in self
-            .clipboard
-            .suspend
-            .processes
-            .iter()
-            .chain(self.clipboard.suspend.uu_child.iter())
-        {
-            if name.trim().is_empty()
-                || name.len() > 256
-                || name.bytes().any(|b| b == 0 || b.is_ascii_control())
-            {
-                return Err(ConfigError::Clipboard(
-                    ClipboardConfigError::InvalidSuspendConfig(format!(
-                        "invalid suspend process name: {name}"
-                    )),
-                ));
-            }
-        }
-        if self.clipboard.enabled {
-            match self.clipboard.role {
-                ClipboardRole::Listen
-                    if self
-                        .clipboard
-                        .listen
-                        .parse::<std::net::SocketAddr>()
-                        .is_err() =>
-                {
-                    return Err(ConfigError::Clipboard(
-                        ClipboardConfigError::InvalidListenAddress(self.clipboard.listen.clone()),
-                    ));
-                }
-                ClipboardRole::Connect if !is_valid_peer_address(&self.clipboard.peer) => {
-                    return Err(ConfigError::Clipboard(
-                        ClipboardConfigError::InvalidPeerAddress(self.clipboard.peer.clone()),
-                    ));
-                }
-                _ => {}
-            }
-        }
+        self.link.validate().map_err(ConfigError::Link)?;
         Ok(())
     }
-}
-
-/// True when a clipboard address stays within the 512-byte budget and contains
-/// no NUL or ASCII control characters, matching [`Config::check`].
-pub fn is_valid_clipboard_address_chars(value: &str) -> bool {
-    value.len() <= 512 && !value.bytes().any(|b| b == 0 || b.is_ascii_control())
-}
-
-/// True when `peer` is a valid `host:port` (or `[ipv6]:port`) peer address
-/// with a non-zero port, matching [`Config::check`].
-pub fn is_valid_peer_address(peer: &str) -> bool {
-    if peer.is_empty()
-        || peer.len() > 512
-        || peer
-            .bytes()
-            .any(|b| b == 0 || b.is_ascii_control() || b.is_ascii_whitespace())
-    {
-        return false;
-    }
-    let (host, port_str) = if let Some(rest) = peer.strip_prefix('[') {
-        let Some((ipv6, port)) = rest.split_once("]:") else {
-            return false;
-        };
-        if ipv6.parse::<std::net::Ipv6Addr>().is_err() {
-            return false;
-        }
-        (ipv6, port)
-    } else {
-        let Some((host, port)) = peer.rsplit_once(':') else {
-            return false;
-        };
-        if host.is_empty() || host.contains([':', '[', ']']) {
-            return false;
-        }
-        (host, port)
-    };
-    if host.is_empty() || port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
-    }
-    matches!(port_str.parse::<u16>(), Ok(1..=65535))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1482,99 +1259,55 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_defaults_load_for_old_configs_and_round_trip() {
+    fn link_defaults_load_and_round_trip() {
         let parsed: Config = serde_json::from_str(r#"{"schema_version":2}"#).unwrap();
-        assert_eq!(parsed.clipboard, ClipboardSyncConfig::default());
-        assert!(!parsed.clipboard.enabled);
+        assert_eq!(parsed.link, LinkConfig::default());
+        assert!(!parsed.link.enabled);
         let encoded = serde_json::to_string(&parsed).unwrap();
-        assert!(encoded.contains(r#""clipboard""#));
+        assert!(encoded.contains(r#""link""#));
         assert_eq!(serde_json::from_str::<Config>(&encoded).unwrap(), parsed);
     }
 
     #[test]
-    fn a_legacy_clipboard_mode_loads_and_is_dropped_on_save() {
-        let parsed: Config = serde_json::from_str(
-            r#"{"schema_version":2,"clipboard":{"enabled":true,"mode":"on_paste"}}"#,
-        )
-        .unwrap();
-        assert!(parsed.clipboard.enabled);
-        let encoded = serde_json::to_value(&parsed).unwrap();
-        assert!(encoded["clipboard"].get("mode").is_none(), "{encoded}");
-    }
-
-    #[test]
-    fn clipboard_validation_checks_limit_and_role_addresses() {
+    fn link_validation_checks_limit_ports_and_role_addresses() {
+        use crate::link::{LinkPeerConfig, LinkRole};
         let mut config = Config::default();
-        config.clipboard.max_transfer_bytes = 0;
+        config.link.clipboard.max_transfer_bytes = 0;
         assert_eq!(
             config.check(),
-            Err(ConfigError::Clipboard(
-                ClipboardConfigError::InvalidMaxTransferBytes
-            ))
+            Err(ConfigError::Link(LinkConfigError::InvalidMaxTransferBytes))
         );
-        config.clipboard.max_transfer_bytes = 1024 * 1024 * 1024 + 1;
-        assert_eq!(
-            config.check(),
-            Err(ConfigError::Clipboard(
-                ClipboardConfigError::InvalidMaxTransferBytes
-            ))
-        );
-
-        config.clipboard.max_transfer_bytes = 1024 * 1024 * 1024;
-        config.clipboard.enabled = true;
-        config.clipboard.role = ClipboardRole::Listen;
-        config.clipboard.listen = "not-an-address".into();
-        assert_eq!(
-            config.check(),
-            Err(ConfigError::Clipboard(
-                ClipboardConfigError::InvalidListenAddress("not-an-address".into())
-            ))
-        );
-        config.clipboard.listen = "127.0.0.1:24802".into();
-        assert!(config.check().is_ok());
-
-        config.clipboard.role = ClipboardRole::Connect;
-        for invalid in [
-            "",
-            ":",
-            "u26",
-            "host:",
-            ":24802",
-            "host:abc",
-            "host:0",
-            "host:70000",
-            "host:+24802",
-            "[::1]",
-            "[not-ipv6]:24802",
-            "192.168.1.2:24802 ",
-            "192.168.1.2:24802\0",
-        ] {
-            config.clipboard.peer = invalid.into();
-            assert!(
-                matches!(
-                    config.check(),
-                    Err(ConfigError::Clipboard(
-                        ClipboardConfigError::InvalidPeerAddress(_)
-                    ))
-                ),
-                "expected error for peer {invalid:?}"
-            );
-        }
-        for valid in [
-            "192.168.62.38:24802",
-            "workstation.local:24802",
-            "[::1]:24802",
-        ] {
-            config.clipboard.peer = valid.into();
-            assert!(config.check().is_ok(), "expected ok for peer {valid:?}");
-        }
-
-        config.clipboard.suspend.processes.push("bad\0proc".into());
+        config.link.clipboard.max_transfer_bytes = 1024 * 1024 * 1024;
+        config.link.enabled = true;
+        config.link.role = LinkRole::Hub;
+        config.link.listen_host = "not-an-ip".into();
         assert!(matches!(
             config.check(),
-            Err(ConfigError::Clipboard(
-                ClipboardConfigError::InvalidSuspendConfig(_)
-            ))
+            Err(ConfigError::Link(LinkConfigError::InvalidListenHost(_)))
+        ));
+        config.link.listen_host = "0.0.0.0".into();
+        assert!(config.check().is_ok());
+
+        config.link.role = LinkRole::Client;
+        config.link.discovery.enabled = false;
+        config.link.hub_address = String::new();
+        assert!(matches!(
+            config.check(),
+            Err(ConfigError::Link(LinkConfigError::InvalidHubAddress(_)))
+        ));
+        config.link.hub_address = "192.168.62.38".into();
+        assert!(config.check().is_ok());
+
+        config.link.topology.peers.push(LinkPeerConfig {
+            device_id: "w11".into(),
+            ..Default::default()
+        });
+        assert!(config.check().is_ok());
+
+        config.link.suspend.processes.push("bad\0proc".into());
+        assert!(matches!(
+            config.check(),
+            Err(ConfigError::Link(LinkConfigError::InvalidSuspendConfig(_)))
         ));
     }
 
@@ -1660,14 +1393,14 @@ mod tests {
     }
 
     #[test]
-    fn legacy_schema_one_with_clipboard_migrates_to_schema_two() {
+    fn legacy_schema_one_with_link_migrates_to_schema_two() {
         let parsed: Config = serde_json::from_str(
-            r#"{"schema_version":1,"language":"en","clipboard":{"enabled":true,"role":"connect","peer":"192.168.62.38:24802"}}"#,
+            r#"{"schema_version":1,"language":"en","link":{"enabled":true,"role":"client","hub_address":"192.168.62.38"}}"#,
         )
         .unwrap();
         assert_eq!(parsed.schema_version, 2);
-        assert!(parsed.clipboard.enabled);
-        assert_eq!(parsed.clipboard.role, ClipboardRole::Connect);
+        assert!(parsed.link.enabled);
+        assert_eq!(parsed.link.role, crate::link::LinkRole::Client);
         assert_eq!(serde_json::to_value(&parsed).unwrap()["schema_version"], 2);
     }
 

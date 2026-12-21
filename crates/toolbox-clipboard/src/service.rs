@@ -1,16 +1,17 @@
-//! Clipboard bridge service.
+//! Star-hub multi-peer clipboard bridge service.
 //!
 //! One worker thread owns all state and blocks on a single event channel:
-//! local clipboard changes, frames from the peer, paste requests from the
-//! backend and a one-second timer. Each connection has a reader thread
+//! local clipboard changes, frames from connected peers, paste requests from
+//! the backend and a one-second timer. Each connection has a reader thread
 //! (blocking reads) and a writer thread (draining a bounded queue), so nothing
 //! polls the network.
 //!
-//! Text, HTML and images are pushed right after a local copy. Files are only
-//! announced (`FileOffer`); the receiver asks for them (`Fetch`) when an
-//! application pastes. A paste waits up to [`PASTE_WAIT`]; a longer transfer
-//! keeps running, a notification says when it is ready, and the next paste is
-//! served from the receive cache.
+//! In `Role::Hub`, the hub accepts multiple authenticated clients (keyed by
+//! `device_id`), fans out local copies to all clipboard-enabled clients, and
+//! relays any client's text/HTML/image copy or `FileOffer` to the local
+//! clipboard and all other clipboard-enabled clients. On-demand file fetches
+//! from one client for another client's `FileOffer` are relayed through the
+//! hub (streaming live chunks or serving from the hub's receive cache).
 
 use crate::backend::{
     Backend, BackendEvent, FetchError, FetchRequest, FetchResult, Fetcher, PASTE_WAIT,
@@ -30,8 +31,8 @@ use crate::transfer::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, VecDeque},
-    io::{ErrorKind, Read, Write},
+    collections::{HashMap, HashSet, VecDeque},
+    io::{ErrorKind, Read},
     net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     sync::{
@@ -42,6 +43,7 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime},
 };
+use toolbox_link_net::{sanitize_device_id, validate_device_id};
 
 pub const HEARTBEAT: Duration = Duration::from_secs(15);
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
@@ -53,25 +55,29 @@ const IDLE_POLL: Duration = Duration::from_millis(200);
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const OUTBOUND_FRAMES: usize = 64;
 const MAX_CONTROL_FRAMES: usize = 256;
-const MAX_PENDING_HANDSHAKES: usize = 4;
+const MAX_PENDING_HANDSHAKES: usize = 8;
+
+/// Optional fallback resolver used in `Role::Client` when `peer` is empty or
+/// unreachable (for example, LAN UDP discovery).
+pub type PeerResolver = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
-    Listen,
-    Connect,
+    Hub,
+    Client,
 }
 
 impl Role {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Listen => "listen",
-            Self::Connect => "connect",
+            Self::Hub => "hub",
+            Self::Client => "client",
         }
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Settings {
     pub role: Role,
     pub listen: String,
@@ -79,13 +85,37 @@ pub struct Settings {
     pub max_transfer_bytes: u64,
     pub key_path: PathBuf,
     pub cache_dir: PathBuf,
+    pub device_id: String,
     pub host_name: String,
+    /// `device_id`s whose clipboard sync is disabled on this Hub.
+    pub disabled_peers: HashSet<String>,
+    /// Optional dynamic address resolver (e.g. LAN discovery) for Client mode.
+    pub peer_resolver: Option<PeerResolver>,
     /// Pause the bridge while another clipboard synchronizer is controlling
     /// this desktop. The library default is off; the application enables it.
     pub suspend: SuspendSettings,
     /// Close the connection when nothing arrives for this long. Both sides
     /// send a ping every [`HEARTBEAT`], so a live peer is never silent.
     pub silence_timeout: Duration,
+}
+
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Settings")
+            .field("role", &self.role)
+            .field("listen", &self.listen)
+            .field("peer", &self.peer)
+            .field("max_transfer_bytes", &self.max_transfer_bytes)
+            .field("key_path", &self.key_path)
+            .field("cache_dir", &self.cache_dir)
+            .field("device_id", &self.device_id)
+            .field("host_name", &self.host_name)
+            .field("disabled_peers", &self.disabled_peers)
+            .field("has_peer_resolver", &self.peer_resolver.is_some())
+            .field("suspend", &self.suspend)
+            .field("silence_timeout", &self.silence_timeout)
+            .finish()
+    }
 }
 
 impl Settings {
@@ -97,6 +127,8 @@ impl Settings {
         cache_dir: PathBuf,
         host_name: impl Into<String>,
     ) -> Self {
+        let host_name = host_name.into();
+        let device_id = sanitize_device_id(&host_name);
         Self {
             role,
             listen: listen.into(),
@@ -104,7 +136,10 @@ impl Settings {
             max_transfer_bytes: DEFAULT_MAX_TRANSFER_BYTES,
             key_path,
             cache_dir,
-            host_name: host_name.into(),
+            device_id,
+            host_name,
+            disabled_peers: HashSet::new(),
+            peer_resolver: None,
             suspend: SuspendSettings::default(),
             silence_timeout: Duration::from_secs(45),
         }
@@ -125,6 +160,7 @@ pub struct Status {
     pub role: String,
     pub connected: bool,
     pub peer: String,
+    pub connected_peers: Vec<String>,
     pub last_sent: Option<String>,
     pub last_received: Option<String>,
     pub sent_count: u64,
@@ -140,7 +176,7 @@ pub struct Status {
 }
 
 /// Cloneable lightweight handle to suppress broadcasting specific local
-/// clipboard payloads (such as sensitive or local-only memos) to the peer.
+/// clipboard payloads (such as sensitive or local-only memos) to peers.
 #[derive(Clone)]
 pub struct Suppressor {
     events: Sender<Event>,
@@ -160,7 +196,7 @@ pub struct Handle {
     stop: Arc<AtomicBool>,
     stop_signal: Arc<(Mutex<bool>, Condvar)>,
     need_link: Arc<(Mutex<bool>, Condvar)>,
-    active_stream: Arc<Mutex<Option<TcpStream>>>,
+    active_streams: Arc<Mutex<HashMap<u64, TcpStream>>>,
     events: Sender<Event>,
     thread: Option<thread::JoinHandle<()>>,
     aux_threads: Vec<thread::JoinHandle<()>>,
@@ -176,12 +212,14 @@ impl Handle {
         let _ = self.events.send(Event::ClearCache);
     }
 
-    /// Pause or resume synchronizing with the peer. Pausing discards the
+    /// Update the set of `device_id`s whose clipboard sync is disabled on this Hub.
+    pub fn set_disabled_peers(&self, disabled: HashSet<String>) {
+        let _ = self.events.send(Event::SetDisabledPeers(disabled));
+    }
+
+    /// Pause or resume synchronizing with peers. Pausing discards the
     /// current debounce state so a resume never replays what was copied while
     /// another clipboard synchronizer owned the selection.
-    ///
-    /// Waits briefly for the service to apply the change so an IPC response
-    /// can carry the updated status instead of the previous one.
     pub fn set_manual_suspend(&self, paused: bool) {
         let (ack, applied) = mpsc::channel();
         if self.events.send(Event::ManualSuspend(paused, ack)).is_ok() {
@@ -189,8 +227,8 @@ impl Handle {
         }
     }
 
-    /// Suppress forwarding the specified local clipboard content to the remote
-    /// peer for a short window (used for sensitive or local-only memos).
+    /// Suppress forwarding the specified local clipboard content to remote
+    /// peers for a short window (used for sensitive or local-only memos).
     pub fn suppress_local_content(&self, content: ClipboardContent) {
         self.suppressor().suppress_local_content(content);
     }
@@ -213,7 +251,7 @@ impl Handle {
             *lock.lock().unwrap() = true;
             cvar.notify_all();
         }
-        if let Some(stream) = self.active_stream.lock().unwrap().take() {
+        for (_, stream) in self.active_streams.lock().unwrap().drain() {
             let _ = stream.shutdown(Shutdown::Both);
         }
         let _ = self.events.send(Event::Stop);
@@ -248,26 +286,22 @@ pub fn start_with_notifier(
     mut backend: Box<dyn Backend>,
     notifier: Arc<dyn Notifier>,
 ) -> Result<Handle, String> {
-    let key =
-        crypto::read_key(&settings.key_path).map_err(|error| format!("clipboard key: {error}"))?;
-    // Bind the listening socket BEFORE spawning background watchers so a bind
-    // error returns cleanly without leaking `backend` or `remote_session` threads.
+    validate_device_id(&settings.device_id)?;
+    let key = crypto::read_key(&settings.key_path).map_err(|error| format!("link key: {error}"))?;
     let listener = match settings.role {
-        Role::Listen => Some(
+        Role::Hub => Some(
             TcpListener::bind(&settings.listen)
                 .map_err(|error| format!("cannot listen on {}: {error}", settings.listen))?,
         ),
-        Role::Connect => None,
+        Role::Client => None,
     };
-    // Start paused when a session is already active: otherwise the backend's
-    // initial selection event could be sent before the watcher reports it.
     let initial_remote = crate::remote_session::detect_now(&settings.suspend);
     let status = Arc::new(Mutex::new(Status {
         enabled: true,
         role: settings.role.as_str().into(),
         peer: match settings.role {
-            Role::Connect => settings.peer.clone(),
-            Role::Listen => settings.listen.clone(),
+            Role::Client => settings.peer.clone(),
+            Role::Hub => settings.listen.clone(),
         },
         suspended: initial_remote.is_some(),
         suspended_by: initial_remote.clone(),
@@ -276,7 +310,7 @@ pub fn start_with_notifier(
     let stop = Arc::new(AtomicBool::new(false));
     let stop_signal = Arc::new((Mutex::new(false), Condvar::new()));
     let need_link = Arc::new((Mutex::new(true), Condvar::new()));
-    let active_stream = Arc::new(Mutex::new(None));
+    let active_streams = Arc::new(Mutex::new(HashMap::new()));
     let (events, inbox) = mpsc::channel();
     let mut aux_threads = Vec::new();
 
@@ -325,9 +359,22 @@ pub fn start_with_notifier(
                 stop_signal.clone(),
                 status.clone(),
             );
-            let (peer, need_link) = (settings.peer.clone(), need_link.clone());
+            let (peer, resolver, need_link) = (
+                settings.peer.clone(),
+                settings.peer_resolver.clone(),
+                need_link.clone(),
+            );
             thread::spawn(move || {
-                connect_loop(peer, key, events, stop, stop_signal, status, need_link);
+                connect_loop(
+                    peer,
+                    resolver,
+                    key,
+                    events,
+                    stop,
+                    stop_signal,
+                    status,
+                    need_link,
+                );
             });
         }
     }
@@ -342,15 +389,15 @@ pub fn start_with_notifier(
         status: status.clone(),
         events: events.clone(),
         need_link: need_link.clone(),
-        active_stream: active_stream.clone(),
+        active_streams: active_streams.clone(),
         guard: LoopGuard::new(),
-        connection: None,
+        connections: HashMap::new(),
         next_connection: 0,
         push_seq: Arc::new(AtomicU64::new(0)),
-        incoming: None,
+        incoming: HashMap::new(),
         remote_files: None,
         local_files: None,
-        send_job: None,
+        send_jobs: HashMap::new(),
         suspend: SuspendState {
             remote: initial_remote,
             ..Default::default()
@@ -363,7 +410,7 @@ pub fn start_with_notifier(
         stop,
         stop_signal,
         need_link,
-        active_stream,
+        active_streams,
         events,
         thread: Some(thread),
         aux_threads,
@@ -386,13 +433,14 @@ enum Event {
     Connected {
         stream: TcpStream,
         session: Session,
-        peer_hello: bool,
+        peer_hello: Option<(String, String)>,
     },
     Frame(u64, Frame),
     Closed(u64, String),
-    SendDone(String, SendOutcome),
+    SendDone(u64, String, SendOutcome),
     RemoteSession(Option<String>),
     ManualSuspend(bool, Sender<()>),
+    SetDisabledPeers(HashSet<String>),
     SuppressLocal(ClipboardContent, Sender<()>),
     ClearCache,
     Stop,
@@ -406,26 +454,7 @@ fn handshake(
     initiator: bool,
     key: &[u8; crypto::KEY_BYTES],
 ) -> Result<(TcpStream, Session), String> {
-    handshake_with_deadline(stream, initiator, key, Instant::now() + HANDSHAKE_TIMEOUT)
-}
-
-fn handshake_with_deadline(
-    mut stream: TcpStream,
-    initiator: bool,
-    key: &[u8; crypto::KEY_BYTES],
-    deadline: Instant,
-) -> Result<(TcpStream, Session), String> {
-    // Frames are small and a paste waits for them: disable Nagle.
-    stream
-        .set_nodelay(true)
-        .map_err(|error| error.to_string())?;
-    let session = if initiator {
-        Session::initiator_with_deadline(&mut stream, key, deadline)
-    } else {
-        Session::responder_with_deadline(&mut stream, key, deadline)
-    }
-    .map_err(|error| format!("Noise handshake: {error}"))?;
-    Ok((stream, session))
+    crypto::handshake_with_deadline(stream, initiator, key, Instant::now() + HANDSHAKE_TIMEOUT)
 }
 
 fn wait_stop(stop_signal: &(Mutex<bool>, Condvar), duration: Duration) {
@@ -462,7 +491,7 @@ fn try_acquire_handshake(active: &Arc<AtomicUsize>) -> Option<HandshakeGuard> {
 }
 
 /// Complete the responder Noise handshake AND verify the initiator's first
-/// transport-encrypted `Message::Hello` before replacing any live peer.
+/// transport-encrypted `Message::Hello` before admitting the peer.
 ///
 /// In `Noise_NNpsk0`, Message 1 depends only on `(psk, e_i)`, so a passive
 /// observer could replay Message 1 and make `Session::responder` succeed.
@@ -471,7 +500,7 @@ fn try_acquire_handshake(active: &Arc<AtomicUsize>) -> Option<HandshakeGuard> {
 fn responder_handshake(
     stream: TcpStream,
     key: &[u8; crypto::KEY_BYTES],
-) -> Result<(TcpStream, Session), String> {
+) -> Result<(TcpStream, Session, String, String), String> {
     responder_handshake_with_deadline(stream, key, Instant::now() + HANDSHAKE_TIMEOUT)
 }
 
@@ -479,22 +508,28 @@ fn responder_handshake_with_deadline(
     stream: TcpStream,
     key: &[u8; crypto::KEY_BYTES],
     deadline: Instant,
-) -> Result<(TcpStream, Session), String> {
-    let (mut stream, session) = handshake_with_deadline(stream, false, key, deadline)?;
+) -> Result<(TcpStream, Session, String, String), String> {
+    let (mut stream, session) = crypto::handshake_with_deadline(stream, false, key, deadline)?;
     let session = Mutex::new(session);
     let frame = read_frame_deadline(&mut stream, &session, deadline)?;
     let message = Message::from_frame(&frame).map_err(|error| error.to_string())?;
-    match message {
-        Message::Hello { proto_version, .. } => {
+    let (device_id, host_name) = match message {
+        Message::Hello {
+            proto_version,
+            device_id,
+            host_name,
+        } => {
             if proto_version != PROTO_VERSION {
                 return Err(format!(
                     "the other PC runs protocol {proto_version}, this one {PROTO_VERSION}; update both"
                 ));
             }
+            validate_device_id(&device_id)?;
+            (device_id, host_name)
         }
         _ => return Err("peer did not start with Hello".into()),
-    }
-    Ok((stream, session.into_inner().unwrap()))
+    };
+    Ok((stream, session.into_inner().unwrap(), device_id, host_name))
 }
 
 fn accept_loop(
@@ -521,12 +556,12 @@ fn accept_loop(
                     let _guard = guard;
                     let _ = stream.set_nonblocking(false);
                     match responder_handshake(stream, &key) {
-                        Ok((stream, session)) => {
+                        Ok((stream, session, device_id, host_name)) => {
                             if !stop.load(Ordering::Acquire) {
                                 let _ = events.send(Event::Connected {
                                     stream,
                                     session,
-                                    peer_hello: true,
+                                    peer_hello: Some((device_id, host_name)),
                                 });
                             }
                         }
@@ -553,8 +588,10 @@ fn accept_loop(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn connect_loop(
     peer: String,
+    resolver: Option<PeerResolver>,
     key: [u8; crypto::KEY_BYTES],
     events: Sender<Event>,
     stop: Arc<AtomicBool>,
@@ -574,7 +611,28 @@ fn connect_loop(
                 return;
             }
         }
-        match dial(&peer, &key) {
+        let target = if !peer.trim().is_empty() {
+            match dial(&peer, &key) {
+                Ok(connected) => Ok(connected),
+                Err(primary_err) => {
+                    if let Some(resolved) = resolver
+                        .as_ref()
+                        .and_then(|r| r())
+                        .filter(|addr| addr != &peer)
+                    {
+                        dial(&resolved, &key).map_err(|_| primary_err)
+                    } else {
+                        Err(primary_err)
+                    }
+                }
+            }
+        } else if let Some(resolved) = resolver.as_ref().and_then(|r| r()) {
+            dial(&resolved, &key)
+        } else {
+            Err("hub address is empty and no hub discovered on LAN".into())
+        };
+
+        match target {
             Ok((stream, session)) => {
                 backoff = Duration::from_secs(1);
                 {
@@ -585,7 +643,7 @@ fn connect_loop(
                     .send(Event::Connected {
                         stream,
                         session,
-                        peer_hello: false,
+                        peer_hello: None,
                     })
                     .is_err()
                 {
@@ -605,7 +663,6 @@ fn connect_loop(
 }
 
 fn dial(peer: &str, key: &[u8; crypto::KEY_BYTES]) -> Result<(TcpStream, Session), String> {
-    // Resolve on every attempt so a host name follows address changes.
     let addresses = peer
         .to_socket_addrs()
         .map_err(|error| format!("invalid peer {peer}: {error}"))?;
@@ -624,8 +681,6 @@ struct QueueState {
     closed: bool,
 }
 
-/// Bounded outbound frame queue shared between the worker (non-blocking
-/// control frames) and background streaming threads (`PushJob` / `FileSender`).
 struct OutboundQueue {
     state: Mutex<QueueState>,
     space: Condvar,
@@ -644,7 +699,6 @@ impl OutboundQueue {
         }
     }
 
-    /// Enqueue a small control frame without blocking the worker thread.
     fn push_control(&self, frame: Frame) -> Result<(), String> {
         let mut state = self.state.lock().unwrap();
         if state.closed {
@@ -658,10 +712,6 @@ impl OutboundQueue {
         Ok(())
     }
 
-    /// Enqueue a streaming data frame, waiting for backpressure space unless
-    /// the queue closes or `cancelled()` becomes true. Checking `cancelled()`
-    /// under the lock ensures stale background senders can never enqueue a
-    /// frame after a newer copy supersedes them.
     fn push_data(&self, frame: Frame, cancelled: impl Fn() -> bool) -> Result<bool, String> {
         let mut state = self.state.lock().unwrap();
         while !state.closed && !cancelled() && state.frames.len() >= OUTBOUND_FRAMES {
@@ -689,8 +739,6 @@ impl OutboundQueue {
     }
 
     fn wake_senders(&self) {
-        // Acquire `self.state` before notifying `space` so a sender in
-        // `push_data` cannot observe `!cancelled()` and sleep after the notify.
         let _guard = self.state.lock().unwrap();
         self.space.notify_all();
     }
@@ -709,6 +757,9 @@ struct Connection {
     stream: TcpStream,
     outbound: Arc<OutboundQueue>,
     hello: bool,
+    device_id: Option<String>,
+    host_name: Option<String>,
+    remote_addr: Option<String>,
     last_ping: Instant,
 }
 
@@ -719,15 +770,15 @@ impl Connection {
         session: Session,
         silence: Duration,
         events: Sender<Event>,
-        peer_hello: bool,
+        peer_hello: Option<(String, String)>,
     ) -> Result<Self, String> {
-        // The read timeout doubles as the dead-peer detector.
         stream
             .set_read_timeout(Some(silence))
             .map_err(|error| error.to_string())?;
         stream
             .set_write_timeout(Some(WRITE_TIMEOUT))
             .map_err(|error| error.to_string())?;
+        let remote_addr = stream.peer_addr().map(|addr| addr.to_string()).ok();
         let session = Arc::new(Mutex::new(session));
         let outbound = Arc::new(OutboundQueue::new());
 
@@ -762,11 +813,18 @@ impl Connection {
             }
         });
 
+        let (hello, device_id, host_name) = match peer_hello {
+            Some((id, host)) => (true, Some(id), Some(host)),
+            None => (false, None, None),
+        };
         Ok(Self {
             id,
             stream,
             outbound,
-            hello: peer_hello,
+            hello,
+            device_id,
+            host_name,
+            remote_addr,
             last_ping: Instant::now(),
         })
     }
@@ -792,19 +850,7 @@ fn write_frame(
     frame: &Frame,
 ) -> Result<(), String> {
     let plain = frame.encode().map_err(|error| error.to_string())?;
-    let cipher = session
-        .lock()
-        .unwrap()
-        .seal(&plain)
-        .map_err(|error| error.to_string())?;
-    let len = u16::try_from(cipher.len()).map_err(|_| "ciphertext too large")?;
-    // One write per frame: a separate length write would be its own segment.
-    let mut packet = Vec::with_capacity(2 + cipher.len());
-    packet.extend_from_slice(&len.to_be_bytes());
-    packet.extend_from_slice(&cipher);
-    stream
-        .write_all(&packet)
-        .map_err(|error| format!("write: {error}"))
+    crypto::write_packet(stream, session, &plain)
 }
 
 fn read_frame_deadline(
@@ -812,59 +858,18 @@ fn read_frame_deadline(
     session: &Mutex<Session>,
     deadline: Instant,
 ) -> Result<Frame, String> {
-    fn map_err(error: std::io::Error) -> String {
-        match error.kind() {
-            ErrorKind::WouldBlock | ErrorKind::TimedOut => "handshake timed out".to_string(),
-            ErrorKind::UnexpectedEof => "peer closed the connection".to_string(),
-            _ => format!("read: {error}"),
-        }
-    }
-    let mut length = [0u8; 2];
-    crypto::read_exact_deadline(stream, &mut length, deadline).map_err(map_err)?;
-    let length = u16::from_be_bytes(length) as usize;
-    if length < 16 {
-        return Err("invalid transport frame length".into());
-    }
-    let mut cipher = vec![0u8; length];
-    crypto::read_exact_deadline(stream, &mut cipher, deadline).map_err(map_err)?;
-    let plain = session
-        .lock()
-        .unwrap()
-        .open(&cipher)
-        .map_err(|error| error.to_string())?;
+    let plain = crypto::read_packet_deadline(stream, session, deadline)?;
     Frame::decode(&plain).map_err(|error| error.to_string())
 }
 
 fn read_frame(stream: &mut TcpStream, session: &Mutex<Session>) -> Result<Frame, String> {
-    fn read(stream: &mut TcpStream, buffer: &mut [u8]) -> Result<(), String> {
-        stream
-            .read_exact(buffer)
-            .map_err(|error| match error.kind() {
-                ErrorKind::WouldBlock | ErrorKind::TimedOut => "peer silent".to_string(),
-                ErrorKind::UnexpectedEof => "peer closed the connection".to_string(),
-                _ => format!("read: {error}"),
-            })
-    }
-    let mut length = [0u8; 2];
-    read(stream, &mut length)?;
-    let length = u16::from_be_bytes(length) as usize;
-    if length < 16 {
-        return Err("invalid transport frame length".into());
-    }
-    let mut cipher = vec![0u8; length];
-    read(stream, &mut cipher)?;
-    let plain = session
-        .lock()
-        .unwrap()
-        .open(&cipher)
-        .map_err(|error| error.to_string())?;
+    let plain = crypto::read_packet(stream, session)?;
     Frame::decode(&plain).map_err(|error| error.to_string())
 }
 
 // ---------------------------------------------------------------------------
 // Worker state
 
-/// Text/HTML/image payloads being received for one `Offer`.
 struct Incoming {
     id: String,
     parts: HashMap<BlobKind, (BlobMeta, Vec<u8>, bool)>,
@@ -885,15 +890,20 @@ enum FileState {
     },
 }
 
-/// Files the peer announced and that are on the local clipboard.
+/// Files announced by a peer (`origin_conn`) and offered on the local clipboard.
+/// In Hub mode, other clients may also fetch these files through the Hub.
 struct RemoteFiles {
     id: String,
+    origin_conn: u64,
     manifest: Manifest,
     state: FileState,
     waiters: Vec<Sender<FetchResult>>,
+    /// Other clients receiving live forwarded chunks as they arrive from `origin_conn`.
+    relay_live: HashSet<u64>,
+    /// Other clients that requested after chunk 0 started; served from cache once `Ready`.
+    relay_after_ready: HashSet<u64>,
 }
 
-/// Files copied locally and announced to the peer.
 struct LocalFiles {
     id: String,
     manifest: Manifest,
@@ -901,18 +911,13 @@ struct LocalFiles {
 }
 
 struct SendJob {
-    id: String,
     cancel: Arc<AtomicBool>,
 }
 
-/// Automatic and manual suspension. `remote` keeps the detected process name
-/// while `resume_at` runs down, so the status stays readable during recovery.
 #[derive(Default)]
 struct SuspendState {
     manual: bool,
-    /// The session the watcher currently reports.
     remote: Option<String>,
-    /// The last session name, kept during the recovery delay for display.
     last_reason: Option<String>,
     resume_at: Option<Instant>,
 }
@@ -939,15 +944,15 @@ struct Worker {
     status: Arc<Mutex<Status>>,
     events: Sender<Event>,
     need_link: Arc<(Mutex<bool>, Condvar)>,
-    active_stream: Arc<Mutex<Option<TcpStream>>>,
+    active_streams: Arc<Mutex<HashMap<u64, TcpStream>>>,
     guard: LoopGuard,
-    connection: Option<Connection>,
+    connections: HashMap<u64, Connection>,
     next_connection: u64,
     push_seq: Arc<AtomicU64>,
-    incoming: Option<Incoming>,
+    incoming: HashMap<u64, Incoming>,
     remote_files: Option<RemoteFiles>,
     local_files: Option<LocalFiles>,
-    send_job: Option<SendJob>,
+    send_jobs: HashMap<(u64, String), SendJob>,
     suspend: SuspendState,
     last_cleanup: Instant,
 }
@@ -966,12 +971,12 @@ impl Worker {
             }
             self.timers();
         }
-        if let Some(connection) = self.connection.take() {
+        for (_, connection) in self.connections.drain() {
             connection.close();
         }
-        *self.active_stream.lock().unwrap() = None;
+        self.active_streams.lock().unwrap().clear();
         self.cancel_push();
-        self.cancel_send_job();
+        self.cancel_all_send_jobs();
         self.drop_remote_files("clipboard service stopped");
     }
 
@@ -990,23 +995,26 @@ impl Worker {
                 session,
                 peer_hello,
             } => self.connected(stream, session, peer_hello),
-            Event::Frame(id, frame) => {
-                if self.is_current(id)
-                    && let Err(error) = self.frame(frame)
+            Event::Frame(conn_id, frame) => {
+                if self.connections.contains_key(&conn_id)
+                    && let Err(error) = self.frame(conn_id, frame)
                 {
-                    self.disconnect(error);
+                    self.disconnect(conn_id, error);
                 }
             }
-            Event::Closed(id, error) => {
-                if self.is_current(id) {
-                    self.disconnect(error);
+            Event::Closed(conn_id, error) => {
+                if self.connections.contains_key(&conn_id) {
+                    self.disconnect(conn_id, error);
                 }
             }
-            Event::SendDone(id, result) => self.send_done(id, result),
+            Event::SendDone(conn_id, id, result) => self.send_done(conn_id, id, result),
             Event::RemoteSession(session) => self.remote_session_changed(session),
             Event::ManualSuspend(paused, ack) => {
                 self.set_manual_suspend(paused);
                 let _ = ack.send(());
+            }
+            Event::SetDisabledPeers(disabled) => {
+                self.settings.disabled_peers = disabled;
             }
             Event::SuppressLocal(content, ack) => {
                 self.guard.suppress_local(&content, Instant::now());
@@ -1026,26 +1034,80 @@ impl Worker {
         }
     }
 
-    fn is_current(&self, id: u64) -> bool {
-        self.connection
-            .as_ref()
-            .is_some_and(|connection| connection.id == id)
+    fn is_peer_clipboard_allowed(&self, conn_id: u64) -> bool {
+        let Some(conn) = self.connections.get(&conn_id) else {
+            return false;
+        };
+        if !conn.hello {
+            return false;
+        }
+        if self.settings.role == Role::Hub
+            && let Some(device_id) = conn.device_id.as_deref()
+            && self.settings.disabled_peers.contains(device_id)
+        {
+            return false;
+        }
+        true
     }
 
-    fn connected_peer(&self) -> bool {
-        self.connection
-            .as_ref()
-            .is_some_and(|connection| connection.hello)
+    fn eligible_targets(&self, exclude: Option<u64>) -> Vec<u64> {
+        let mut ids: Vec<u64> = self
+            .connections
+            .keys()
+            .copied()
+            .filter(|id| Some(*id) != exclude && self.is_peer_clipboard_allowed(*id))
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    fn has_any_ready_peer(&self) -> bool {
+        self.connections
+            .keys()
+            .any(|id| self.is_peer_clipboard_allowed(*id))
+    }
+
+    fn refresh_connection_status(&self) {
+        let mut peers: Vec<String> = self
+            .connections
+            .values()
+            .filter(|c| c.hello)
+            .map(|c| {
+                c.device_id
+                    .clone()
+                    .or_else(|| c.host_name.clone())
+                    .or_else(|| c.remote_addr.clone())
+                    .unwrap_or_else(|| "peer".into())
+            })
+            .collect();
+        peers.sort();
+        peers.dedup();
+        let connected = !peers.is_empty();
+        let peer_display = if connected {
+            peers.join(", ")
+        } else {
+            match self.settings.role {
+                Role::Hub => self.settings.listen.clone(),
+                Role::Client => self.settings.peer.clone(),
+            }
+        };
+        set_status(&self.status, |status| {
+            status.connected = connected;
+            status.connected_peers = peers;
+            status.peer = peer_display;
+            if connected {
+                status.last_error = None;
+            }
+        });
     }
 
     fn timers(&mut self) {
         let now = Instant::now();
-        if let Some(connection) = &mut self.connection
-            && connection.hello
-            && now.duration_since(connection.last_ping) >= HEARTBEAT
-        {
-            connection.last_ping = now;
-            let _ = connection.send(&Message::Ping);
+        for connection in self.connections.values_mut() {
+            if connection.hello && now.duration_since(connection.last_ping) >= HEARTBEAT {
+                connection.last_ping = now;
+                let _ = connection.send(&Message::Ping);
+            }
         }
         if self
             .suspend
@@ -1072,8 +1134,11 @@ impl Worker {
             } = &mut files.state
         {
             if now.duration_since(*last_activity) >= self.settings.silence_timeout {
-                timed_out_receive = Some(files.id.clone());
-            } else if !*announced && now.duration_since(*started) >= PASTE_WAIT {
+                timed_out_receive = Some((files.origin_conn, files.id.clone()));
+            } else if !*announced
+                && !files.waiters.is_empty()
+                && now.duration_since(*started) >= PASTE_WAIT
+            {
                 *announced = true;
                 self.notifier.notify(
                     "Sean Toolbox",
@@ -1085,8 +1150,8 @@ impl Worker {
                 );
             }
         }
-        if let Some(id) = timed_out_receive {
-            let _ = self.send(&Message::Cancel { id: id.clone() });
+        if let Some((origin_conn, id)) = timed_out_receive {
+            let _ = self.send_to(origin_conn, &Message::Cancel { id: id.clone() });
             self.file_failed(&id, "file transfer timed out".into());
         }
         if now.duration_since(self.last_cleanup) >= CLEANUP_INTERVAL {
@@ -1094,9 +1159,6 @@ impl Worker {
         }
     }
 
-    /// A remote-control process appeared or went away. A disappeared session
-    /// keeps the bridge paused for `recover_delay`, so a process restart or a
-    /// codec switch does not briefly resume it in the middle of a session.
     fn remote_session_changed(&mut self, session: Option<String>) {
         match session {
             Some(session) => {
@@ -1135,14 +1197,11 @@ impl Worker {
         self.refresh_suspend_status();
     }
 
-    /// Stop touching the local clipboard in either direction. Pending sends,
-    /// incoming payloads and announced files from the other side are dropped,
-    /// so a later resume cannot replay what another synchronizer owned.
     fn begin_suspend(&mut self) {
         self.guard.reset();
-        self.incoming = None;
+        self.incoming.clear();
         self.cancel_push();
-        self.cancel_send_job();
+        self.cancel_all_send_jobs();
         self.local_files = None;
         self.drop_remote_files("clipboard sync paused");
         if let Some(reason) = self.suspend.reason() {
@@ -1156,7 +1215,7 @@ impl Worker {
         }
         self.suspend.last_reason = None;
         self.guard.reset();
-        self.incoming = None;
+        self.incoming.clear();
         self.local_files = None;
         self.drop_remote_files("clipboard sync resumed");
         self.refresh_suspend_status();
@@ -1186,7 +1245,6 @@ impl Worker {
             keep.as_deref(),
             active.as_deref(),
         );
-        // An expired or evicted current item is fetched again on paste.
         if let Some(files) = &mut self.remote_files
             && let FileState::Ready { paths, .. } = &files.state
             && !paths.iter().all(|path| path.exists())
@@ -1216,26 +1274,49 @@ impl Worker {
     // -- connection lifecycle --------------------------------------------------
 
     fn request_link(&self) {
-        let (lock, cvar) = &*self.need_link;
-        *lock.lock().unwrap() = true;
-        cvar.notify_all();
+        if self.settings.role == Role::Client {
+            let (lock, cvar) = &*self.need_link;
+            *lock.lock().unwrap() = true;
+            cvar.notify_all();
+        }
     }
 
     fn cancel_push(&self) {
         self.push_seq.fetch_add(1, Ordering::AcqRel);
-        if let Some(connection) = &self.connection {
+        for connection in self.connections.values() {
             connection.outbound.wake_senders();
         }
     }
 
-    fn connected(&mut self, stream: TcpStream, session: Session, peer_hello: bool) {
-        if let Some(old) = self.connection.take() {
-            old.close();
-            self.connection_lost("replaced by a new connection");
+    fn connected(
+        &mut self,
+        stream: TcpStream,
+        session: Session,
+        peer_hello: Option<(String, String)>,
+    ) {
+        match self.settings.role {
+            Role::Client => {
+                let existing: Vec<u64> = self.connections.keys().copied().collect();
+                for old_id in existing {
+                    self.evict_connection(old_id, "replaced by a new connection");
+                }
+            }
+            Role::Hub => {
+                if let Some((ref new_device_id, _)) = peer_hello {
+                    let duplicates: Vec<u64> = self
+                        .connections
+                        .values()
+                        .filter(|c| c.device_id.as_deref() == Some(new_device_id.as_str()))
+                        .map(|c| c.id)
+                        .collect();
+                    for dup_id in duplicates {
+                        self.evict_connection(dup_id, "replaced by a newer session");
+                    }
+                }
+            }
         }
         self.next_connection += 1;
         let id = self.next_connection;
-        let peer = stream.peer_addr().map(|address| address.to_string()).ok();
         let cloned_stream = stream.try_clone().ok();
         let opened = Connection::open(
             id,
@@ -1247,21 +1328,16 @@ impl Worker {
         );
         let hello = Message::Hello {
             proto_version: PROTO_VERSION,
+            device_id: self.settings.device_id.clone(),
             host_name: self.settings.host_name.clone(),
         };
         match opened.and_then(|connection| connection.send(&hello).map(|()| connection)) {
             Ok(connection) => {
-                *self.active_stream.lock().unwrap() = cloned_stream;
-                self.connection = Some(connection);
-                set_status(&self.status, |status| {
-                    if let Some(peer) = peer {
-                        status.peer = peer;
-                    }
-                    if peer_hello {
-                        status.connected = true;
-                        status.last_error = None;
-                    }
-                });
+                if let Some(cloned) = cloned_stream {
+                    self.active_streams.lock().unwrap().insert(id, cloned);
+                }
+                self.connections.insert(id, connection);
+                self.refresh_connection_status();
             }
             Err(error) => {
                 self.set_error(error);
@@ -1270,41 +1346,63 @@ impl Worker {
         }
     }
 
-    fn disconnect(&mut self, error: String) {
-        if let Some(connection) = self.connection.take() {
+    fn evict_connection(&mut self, conn_id: u64, reason: &str) {
+        if let Some(connection) = self.connections.remove(&conn_id) {
             connection.close();
         }
-        *self.active_stream.lock().unwrap() = None;
-        self.request_link();
-        set_status(&self.status, |status| {
-            status.connected = false;
-            status.last_error = Some(error);
-        });
-        self.connection_lost("connection lost");
+        self.active_streams.lock().unwrap().remove(&conn_id);
+        self.incoming.remove(&conn_id);
+        self.cancel_send_jobs_for(conn_id);
+        self.connection_lost_for(conn_id, reason);
     }
 
-    /// Abort transfers that belonged to the closed connection.
-    fn connection_lost(&mut self, reason: &str) {
-        self.incoming = None;
-        self.cancel_push();
-        self.cancel_send_job();
-        if let Some(files) = &mut self.remote_files
-            && matches!(files.state, FileState::Receiving { .. })
-        {
-            if let FileState::Receiving { sink, .. } =
-                std::mem::replace(&mut files.state, FileState::Idle)
-            {
-                sink.cancel();
-            }
-            for waiter in files.waiters.drain(..) {
-                let _ = waiter.send(Err(FetchError::Failed(reason.to_owned())));
-            }
-            set_status(&self.status, |status| status.transfer = None);
+    fn disconnect(&mut self, conn_id: u64, error: String) {
+        self.evict_connection(conn_id, "connection lost");
+        self.request_link();
+        self.refresh_connection_status();
+        if self.connections.is_empty() {
+            self.set_error(error);
         }
     }
 
-    fn send(&self, message: &Message) -> Result<(), String> {
-        match &self.connection {
+    fn connection_lost_for(&mut self, conn_id: u64, reason: &str) {
+        let mut relay_failures = Vec::new();
+        if let Some(files) = &mut self.remote_files {
+            files.relay_live.remove(&conn_id);
+            files.relay_after_ready.remove(&conn_id);
+            if files.origin_conn == conn_id && matches!(files.state, FileState::Receiving { .. }) {
+                if let FileState::Receiving { sink, .. } =
+                    std::mem::replace(&mut files.state, FileState::Idle)
+                {
+                    sink.cancel();
+                }
+                for waiter in files.waiters.drain(..) {
+                    let _ = waiter.send(Err(FetchError::Failed(reason.to_owned())));
+                }
+                let id = files.id.clone();
+                for target in files
+                    .relay_live
+                    .drain()
+                    .chain(files.relay_after_ready.drain())
+                {
+                    relay_failures.push((target, id.clone()));
+                }
+                set_status(&self.status, |status| status.transfer = None);
+            }
+        }
+        for (target, id) in relay_failures {
+            let _ = self.send_to(
+                target,
+                &Message::FetchFailed {
+                    id,
+                    message: reason.to_owned(),
+                },
+            );
+        }
+    }
+
+    fn send_to(&self, conn_id: u64, message: &Message) -> Result<(), String> {
+        match self.connections.get(&conn_id) {
             Some(connection) if connection.hello => connection.send(message),
             _ => Err("the other PC is not connected".into()),
         }
@@ -1313,8 +1411,6 @@ impl Worker {
     // -- local clipboard -------------------------------------------------------
 
     fn local_change(&mut self) {
-        // Always drain the backend's in-memory `latest` slot (even while
-        // suspended) so paused copies are discarded and do not pin memory.
         let Ok(read) = self.backend.read() else {
             return;
         };
@@ -1324,26 +1420,22 @@ impl Worker {
         if read.remote_origin {
             return;
         }
-        // Any non-remote local clipboard change replaces announced files on
-        // both sides (including sensitive or oversized copies that won't send
-        // an Offer).
         self.drop_remote_files("the clipboard changed");
         self.local_files = None;
-        self.cancel_send_job();
+        self.cancel_all_send_jobs();
         if !read.sensitive {
             self.guard.observe(read.content, Instant::now());
         }
     }
 
-    /// Send a debounced local copy to the peer.
     fn publish(&mut self, content: ClipboardContent) {
-        if self.suspend.active() || !self.connected_peer() {
+        if self.suspend.active() || !self.has_any_ready_peer() {
             return;
         }
         let result = if content.files.is_empty() {
-            self.push_content(&content)
+            self.push_content_to(&content, None)
         } else {
-            self.offer_files(&content)
+            self.offer_files_to(&content)
         };
         match result {
             Ok(true) => {
@@ -1354,13 +1446,20 @@ impl Worker {
                 });
             }
             Ok(false) => {}
-            Err(error) => self.disconnect(error),
+            Err(error) => self.set_error(error),
         }
     }
 
-    /// Push text, HTML and image. Oversized parts are skipped with a
-    /// notification. Returns whether anything was sent.
-    fn push_content(&mut self, content: &ClipboardContent) -> Result<bool, String> {
+    /// Push text, HTML and image to all eligible peers except `exclude_conn`.
+    fn push_content_to(
+        &mut self,
+        content: &ClipboardContent,
+        exclude_conn: Option<u64>,
+    ) -> Result<bool, String> {
+        let targets = self.eligible_targets(exclude_conn);
+        if targets.is_empty() {
+            return Ok(false);
+        }
         let candidates: [(BlobKind, Option<&[u8]>, u64, &str); 3] = [
             (
                 BlobKind::Text,
@@ -1392,15 +1491,17 @@ impl Worker {
                 None => {}
             }
         }
-        if !skipped.is_empty() {
+        if !skipped.is_empty() && exclude_conn.is_none() {
             self.notifier
                 .notify("Sean Toolbox", &format!("未同步：{}", skipped.join("，")));
         }
         if parts.is_empty() {
             return Ok(false);
         }
-        self.local_files = None;
-        self.cancel_send_job();
+        if exclude_conn.is_none() {
+            self.local_files = None;
+            self.cancel_all_send_jobs();
+        }
         let meta = |kind| {
             parts
                 .iter()
@@ -1415,59 +1516,69 @@ impl Worker {
             image: meta(BlobKind::Image),
         };
         let offer_frame = offer.frame().map_err(|error| error.to_string())?;
-        let owned_parts: Vec<(BlobKind, Vec<u8>)> = parts
-            .into_iter()
-            .map(|(kind, bytes)| (kind, bytes.to_vec()))
-            .collect();
-        let connection = self.connection.as_ref().ok_or("not connected")?;
+        let owned_parts: Arc<Vec<(BlobKind, Vec<u8>)>> = Arc::new(
+            parts
+                .into_iter()
+                .map(|(kind, bytes)| (kind, bytes.to_vec()))
+                .collect(),
+        );
         let seq = self.push_seq.fetch_add(1, Ordering::AcqRel) + 1;
-        let outbound = connection.outbound.clone();
-        outbound.wake_senders();
-        let conn_id = connection.id;
-        let push_seq = self.push_seq.clone();
-        let events = self.events.clone();
-        // Stream blob chunks on a background thread so a large image or slow
-        // TCP link never blocks Worker heartbeats, pastes, or shutdown.
-        thread::spawn(move || {
-            let cancelled = || push_seq.load(Ordering::Acquire) != seq;
-            let result = (|| -> Result<(), String> {
-                if !outbound.push_data(offer_frame, cancelled)? {
-                    return Ok(());
-                }
-                for (kind, bytes) in &owned_parts {
-                    for (index, chunk) in bytes.chunks(CHUNK_BYTES).enumerate() {
-                        let frame = Message::Chunk {
+        for conn_id in targets {
+            let Some(connection) = self.connections.get(&conn_id) else {
+                continue;
+            };
+            let outbound = connection.outbound.clone();
+            outbound.wake_senders();
+            let push_seq = self.push_seq.clone();
+            let events = self.events.clone();
+            let id = id.clone();
+            let offer_frame = offer_frame.clone();
+            let owned_parts = owned_parts.clone();
+            thread::spawn(move || {
+                let cancelled = || push_seq.load(Ordering::Acquire) != seq;
+                let result = (|| -> Result<(), String> {
+                    if !outbound.push_data(offer_frame, cancelled)? {
+                        return Ok(());
+                    }
+                    for (kind, bytes) in owned_parts.iter() {
+                        for (index, chunk) in bytes.chunks(CHUNK_BYTES).enumerate() {
+                            let frame = Message::Chunk {
+                                id: id.clone(),
+                                kind: *kind,
+                                offset: (index * CHUNK_BYTES) as u64,
+                            }
+                            .chunk_frame(chunk.to_vec())
+                            .map_err(|error| error.to_string())?;
+                            if !outbound.push_data(frame, cancelled)? {
+                                return Ok(());
+                            }
+                        }
+                        let end = Message::End {
                             id: id.clone(),
                             kind: *kind,
-                            offset: (index * CHUNK_BYTES) as u64,
                         }
-                        .chunk_frame(chunk.to_vec())
+                        .frame()
                         .map_err(|error| error.to_string())?;
-                        if !outbound.push_data(frame, cancelled)? {
+                        if !outbound.push_data(end, cancelled)? {
                             return Ok(());
                         }
                     }
-                    let end = Message::End {
-                        id: id.clone(),
-                        kind: *kind,
-                    }
-                    .frame()
-                    .map_err(|error| error.to_string())?;
-                    if !outbound.push_data(end, cancelled)? {
-                        return Ok(());
-                    }
+                    Ok(())
+                })();
+                if let Err(error) = result {
+                    let _ = events.send(Event::Closed(conn_id, error));
                 }
-                Ok(())
-            })();
-            if let Err(error) = result {
-                let _ = events.send(Event::Closed(conn_id, error));
-            }
-        });
+            });
+        }
         Ok(true)
     }
 
-    /// Announce local files. Returns whether the offer was sent.
-    fn offer_files(&mut self, content: &ClipboardContent) -> Result<bool, String> {
+    /// Announce local files to all eligible peers.
+    fn offer_files_to(&mut self, content: &ClipboardContent) -> Result<bool, String> {
+        let targets = self.eligible_targets(None);
+        if targets.is_empty() {
+            return Ok(false);
+        }
         let (manifest, roots) = match transfer::collect_manifest_with_roots(
             &content.files,
             self.settings.max_transfer_bytes,
@@ -1495,18 +1606,28 @@ impl Worker {
         }
         .frame()
         .map_err(|error| error.to_string())?;
-        // Verify the manifest fits in a single Noise frame BEFORE sending so a
-        // large file list notifies gracefully instead of tearing down the link.
         if let Err(FrameError::TooLarge(_)) = offer_frame.encode() {
             self.notifier
                 .notify("Sean Toolbox", "选中的文件数量过多，清单超出限制，不会同步");
             return Ok(false);
         }
         self.cancel_push();
-        self.cancel_send_job();
-        match &self.connection {
-            Some(connection) if connection.hello => connection.send_frame(offer_frame)?,
-            _ => return Err("the other PC is not connected".into()),
+        self.cancel_all_send_jobs();
+        let mut sent_any = false;
+        let mut failed = Vec::new();
+        for conn_id in targets {
+            if let Some(connection) = self.connections.get(&conn_id) {
+                match connection.send_frame(offer_frame.clone()) {
+                    Ok(()) => sent_any = true,
+                    Err(error) => failed.push((conn_id, error)),
+                }
+            }
+        }
+        for (conn_id, error) in failed {
+            self.disconnect(conn_id, error);
+        }
+        if !sent_any {
+            return Err("the other PC is not connected".into());
         }
         self.local_files = Some(LocalFiles {
             id,
@@ -1518,35 +1639,52 @@ impl Worker {
 
     // -- peer messages ---------------------------------------------------------
 
-    fn frame(&mut self, frame: Frame) -> Result<(), String> {
+    fn frame(&mut self, conn_id: u64, frame: Frame) -> Result<(), String> {
         let message = Message::from_frame(&frame).map_err(|error| error.to_string())?;
-        // Keep the connection alive while paused, but discard clipboard and
-        // file traffic: writing it would overwrite the other synchronizer.
         if self.suspend.active() && !matches!(message, Message::Hello { .. } | Message::Ping) {
-            // Tell the peer immediately when it requests files while we are
-            // paused so its receiver does not stay stuck in Receiving forever.
             if let Message::Fetch { id } = message {
-                let _ = self.send(&Message::FetchFailed {
-                    id,
-                    message: "peer clipboard sync is paused".into(),
-                });
+                let _ = self.send_to(
+                    conn_id,
+                    &Message::FetchFailed {
+                        id,
+                        message: "peer clipboard sync is paused".into(),
+                    },
+                );
+            }
+            return Ok(());
+        }
+        if !matches!(message, Message::Hello { .. } | Message::Ping)
+            && !self.is_peer_clipboard_allowed(conn_id)
+        {
+            if let Message::Fetch { id } = message {
+                let _ = self.send_to(
+                    conn_id,
+                    &Message::FetchFailed {
+                        id,
+                        message: "clipboard sync is disabled for this device".into(),
+                    },
+                );
             }
             return Ok(());
         }
         match message {
-            Message::Hello { proto_version, .. } => {
+            Message::Hello {
+                proto_version,
+                device_id,
+                host_name,
+            } => {
                 if proto_version != PROTO_VERSION {
                     return Err(format!(
                         "the other PC runs protocol {proto_version}, this one {PROTO_VERSION}; update both"
                     ));
                 }
-                if let Some(connection) = &mut self.connection {
+                validate_device_id(&device_id)?;
+                if let Some(connection) = self.connections.get_mut(&conn_id) {
                     connection.hello = true;
+                    connection.device_id = Some(device_id);
+                    connection.host_name = Some(host_name);
                 }
-                set_status(&self.status, |status| {
-                    status.connected = true;
-                    status.last_error = None;
-                });
+                self.refresh_connection_status();
             }
             Message::Offer {
                 id,
@@ -1565,65 +1703,123 @@ impl Worker {
                         if meta.size > limit {
                             return Err("the other PC announced an oversized item".into());
                         }
-                        // Cap upfront allocation to avoid allocating up to 96 MiB
-                        // from a single tiny control frame before data arrives.
                         let capacity = meta.size.min(64 * 1024) as usize;
                         parts.insert(kind, (meta, Vec::with_capacity(capacity), false));
                     }
                 }
-                self.incoming = Some(Incoming { id, parts });
+                self.incoming.insert(conn_id, Incoming { id, parts });
             }
-            Message::FileOffer { id, files } => self.file_offer(id, files)?,
-            Message::Fetch { id } => self.serve_fetch(id)?,
+            Message::FileOffer { id, files } => self.file_offer(conn_id, id, files)?,
+            Message::Fetch { id } => self.serve_fetch(conn_id, id)?,
             Message::FetchFailed { id, message } => self.file_failed(&id, message),
-            Message::Chunk { id, kind, offset } => self.chunk(&id, kind, offset, &frame.data)?,
-            Message::End { id, kind } => self.end(&id, kind)?,
+            Message::Chunk { id, kind, offset } => {
+                self.chunk(conn_id, &id, kind, offset, &frame.data)?
+            }
+            Message::End { id, kind } => self.end(conn_id, &id, kind)?,
             Message::Cancel { id } => {
-                if self.send_job.as_ref().is_some_and(|job| job.id == id) {
-                    self.cancel_send_job();
+                self.cancel_send_job(conn_id, &id);
+                let is_origin = self
+                    .remote_files
+                    .as_ref()
+                    .is_some_and(|f| f.id == id && f.origin_conn == conn_id);
+                if is_origin {
+                    self.file_failed(&id, "the other PC cancelled the transfer".into());
+                } else if let Some(files) = &mut self.remote_files
+                    && files.id == id
+                {
+                    files.relay_live.remove(&conn_id);
+                    files.relay_after_ready.remove(&conn_id);
                 }
-                self.file_failed(&id, "the other PC cancelled the transfer".into());
             }
             Message::Ping => {}
         }
         Ok(())
     }
 
-    fn chunk(&mut self, id: &str, kind: BlobKind, offset: u64, data: &[u8]) -> Result<(), String> {
+    fn chunk(
+        &mut self,
+        conn_id: u64,
+        id: &str,
+        kind: BlobKind,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<(), String> {
         if kind == BlobKind::File {
-            let Some(files) = &mut self.remote_files else {
-                return Ok(());
-            };
-            if files.id != id {
-                return Ok(());
-            }
-            let FileState::Receiving {
-                sink,
-                done,
-                last_activity,
-                ..
-            } = &mut files.state
-            else {
-                return Ok(());
-            };
-            if let Err(error) = sink.write_chunk(&files.manifest, offset, data) {
-                let _ = self.send(&Message::Cancel { id: id.to_owned() });
-                self.file_failed(id, error.to_string());
-                return Ok(());
-            }
-            *done += data.len() as u64;
-            *last_activity = Instant::now();
-            let (done, total) = (*done, files.manifest.total_size);
-            set_status(&self.status, |status| {
-                status.transfer = Some(Transfer {
-                    receiving: true,
+            let relay_targets: Vec<u64>;
+            let cancel_origin: bool;
+            let fail_reason: Option<String>;
+            {
+                let Some(files) = &mut self.remote_files else {
+                    return Ok(());
+                };
+                if files.id != id || files.origin_conn != conn_id {
+                    return Ok(());
+                }
+                let FileState::Receiving {
+                    sink,
                     done,
-                    total,
-                });
-            });
+                    last_activity,
+                    ..
+                } = &mut files.state
+                else {
+                    return Ok(());
+                };
+                if let Err(error) = sink.write_chunk(&files.manifest, offset, data) {
+                    cancel_origin = true;
+                    fail_reason = Some(error.to_string());
+                    relay_targets = Vec::new();
+                } else {
+                    *done += data.len() as u64;
+                    *last_activity = Instant::now();
+                    let (done, total) = (*done, files.manifest.total_size);
+                    set_status(&self.status, |status| {
+                        status.transfer = Some(Transfer {
+                            receiving: true,
+                            done,
+                            total,
+                        });
+                    });
+                    cancel_origin = false;
+                    fail_reason = None;
+                    relay_targets = files.relay_live.iter().copied().collect();
+                }
+            }
+            if cancel_origin {
+                let _ = self.send_to(conn_id, &Message::Cancel { id: id.to_owned() });
+                if let Some(reason) = fail_reason {
+                    self.file_failed(id, reason);
+                }
+                return Ok(());
+            }
+            if !relay_targets.is_empty()
+                && let Ok(relay_frame) = (Message::Chunk {
+                    id: id.to_owned(),
+                    kind: BlobKind::File,
+                    offset,
+                })
+                .chunk_frame(data.to_vec())
+            {
+                let mut dropped = Vec::new();
+                for target in relay_targets {
+                    if let Some(conn) = self.connections.get(&target) {
+                        if conn.send_frame(relay_frame.clone()).is_err() {
+                            dropped.push(target);
+                        }
+                    } else {
+                        dropped.push(target);
+                    }
+                }
+                if !dropped.is_empty()
+                    && let Some(files) = &mut self.remote_files
+                {
+                    for target in dropped {
+                        files.relay_live.remove(&target);
+                    }
+                }
+            }
             return Ok(());
         }
-        let Some(incoming) = &mut self.incoming else {
+        let Some(incoming) = self.incoming.get_mut(&conn_id) else {
             return Ok(());
         };
         if incoming.id != id {
@@ -1639,28 +1835,31 @@ impl Worker {
         Ok(())
     }
 
-    fn end(&mut self, id: &str, kind: BlobKind) -> Result<(), String> {
+    fn end(&mut self, conn_id: u64, id: &str, kind: BlobKind) -> Result<(), String> {
         if kind == BlobKind::File {
-            self.files_complete(id);
+            self.files_complete(conn_id, id);
             return Ok(());
         }
-        let Some(incoming) = &mut self.incoming else {
-            return Ok(());
+        let complete = {
+            let Some(incoming) = self.incoming.get_mut(&conn_id) else {
+                return Ok(());
+            };
+            if incoming.id != id {
+                return Ok(());
+            }
+            let Some((meta, buffer, done)) = incoming.parts.get_mut(&kind) else {
+                return Err("end for a part that was not announced".into());
+            };
+            if buffer.len() as u64 != meta.size || bytes_hash(buffer) != meta.hash {
+                return Err("clipboard payload failed verification".into());
+            }
+            *done = true;
+            incoming.parts.values().all(|(_, _, done)| *done)
         };
-        if incoming.id != id {
+        if !complete {
             return Ok(());
         }
-        let Some((meta, buffer, done)) = incoming.parts.get_mut(&kind) else {
-            return Err("end for a part that was not announced".into());
-        };
-        if buffer.len() as u64 != meta.size || bytes_hash(buffer) != meta.hash {
-            return Err("clipboard payload failed verification".into());
-        }
-        *done = true;
-        if !incoming.parts.values().all(|(_, _, done)| *done) {
-            return Ok(());
-        }
-        let mut parts = self.incoming.take().expect("checked above").parts;
+        let mut parts = self.incoming.remove(&conn_id).expect("checked above").parts;
         let mut take = |kind| parts.remove(&kind).map(|(_, bytes, _)| bytes);
         let content = ClipboardContent {
             text: take(BlobKind::Text).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
@@ -1678,16 +1877,21 @@ impl Worker {
             }
             Err(error) => self.fail(format!("写入剪贴板失败：{error}")),
         }
+        // Star-hub fanout: relay to all other connected, clipboard-enabled clients.
+        if self.settings.role == Role::Hub {
+            let _ = self.push_content_to(&content, Some(conn_id));
+        }
         Ok(())
     }
 
-    // -- files: receiver -------------------------------------------------------
+    // -- files: receiver & hub relay -------------------------------------------
 
-    fn file_offer(&mut self, id: String, manifest: Manifest) -> Result<(), String> {
+    fn file_offer(&mut self, conn_id: u64, id: String, manifest: Manifest) -> Result<(), String> {
         validate_transfer_id(&id)?;
         manifest.validate()?;
-        self.incoming = None;
+        self.incoming.clear();
         self.drop_remote_files("the other PC copied something new");
+        self.local_files = None;
         if manifest.total_size > self.settings.max_transfer_bytes {
             self.notifier.notify(
                 "Sean Toolbox",
@@ -1702,18 +1906,63 @@ impl Worker {
             self.fail(format!("写入剪贴板失败：{error}"));
             return Ok(());
         }
+        // Star-hub fanout: forward FileOffer to all other clipboard-enabled clients.
+        if self.settings.role == Role::Hub
+            && let Ok(offer_frame) = (Message::FileOffer {
+                id: id.clone(),
+                files: manifest.clone(),
+            })
+            .frame()
+        {
+            for target in self.eligible_targets(Some(conn_id)) {
+                if let Some(conn) = self.connections.get(&target) {
+                    let _ = conn.send_frame(offer_frame.clone());
+                }
+            }
+        }
         self.remote_files = Some(RemoteFiles {
             id,
+            origin_conn: conn_id,
             manifest,
             state: FileState::Idle,
             waiters: Vec::new(),
+            relay_live: HashSet::new(),
+            relay_after_ready: HashSet::new(),
         });
         Ok(())
     }
 
-    /// An application pasted announced files.
+    fn begin_receive_from_origin(&mut self) -> Result<(u64, String), String> {
+        let Some(files) = self.remote_files.as_mut() else {
+            return Err("these files are no longer offered".into());
+        };
+        let origin_conn = files.origin_conn;
+        if !self.connections.get(&origin_conn).is_some_and(|c| c.hello) {
+            return Err("the source PC is not connected".into());
+        }
+        let sink = FileSink::create(&self.settings.cache_dir, &files.id, &files.manifest)
+            .map_err(|error| error.to_string())?;
+        let id = files.id.clone();
+        let total = files.manifest.total_size;
+        let now = Instant::now();
+        files.state = FileState::Receiving {
+            sink,
+            done: 0,
+            started: now,
+            last_activity: now,
+            announced: false,
+        };
+        set_status(&self.status, |status| {
+            status.transfer = Some(Transfer {
+                receiving: true,
+                done: 0,
+                total,
+            });
+        });
+        Ok((origin_conn, id))
+    }
+
     fn paste_request(&mut self, request: FetchRequest) {
-        let connected = self.connected_peer();
         let Some(files) = self
             .remote_files
             .as_mut()
@@ -1735,7 +1984,11 @@ impl Worker {
             files.waiters.push(request.reply);
             return;
         }
-        if !connected {
+        let origin_connected = self
+            .connections
+            .get(&files.origin_conn)
+            .is_some_and(|c| c.hello);
+        if !origin_connected {
             let _ = request.reply.send(Err(FetchError::Failed(
                 "the other PC is not connected".into(),
             )));
@@ -1743,45 +1996,28 @@ impl Worker {
                 .notify("Sean Toolbox", "对方电脑未连接，无法获取文件");
             return;
         }
-        let sink = match FileSink::create(&self.settings.cache_dir, &files.id, &files.manifest) {
-            Ok(sink) => sink,
-            Err(error) => {
-                let _ = request
-                    .reply
-                    .send(Err(FetchError::Failed(error.to_string())));
-                self.fail(format!("无法创建接收目录：{error}"));
-                return;
+        match self.begin_receive_from_origin() {
+            Ok((origin_conn, id)) => {
+                if let Some(files) = self.remote_files.as_mut() {
+                    files.waiters.push(request.reply);
+                }
+                if let Err(error) = self.send_to(origin_conn, &Message::Fetch { id: id.clone() }) {
+                    self.file_failed(&id, error);
+                }
             }
-        };
-        let id = files.id.clone();
-        let total = files.manifest.total_size;
-        let now = Instant::now();
-        files.state = FileState::Receiving {
-            sink,
-            done: 0,
-            started: now,
-            last_activity: now,
-            announced: false,
-        };
-        files.waiters.push(request.reply);
-        set_status(&self.status, |status| {
-            status.transfer = Some(Transfer {
-                receiving: true,
-                done: 0,
-                total,
-            });
-        });
-        if let Err(error) = self.send(&Message::Fetch { id: id.clone() }) {
-            self.file_failed(&id, error);
+            Err(error) => {
+                let _ = request.reply.send(Err(FetchError::Failed(error.clone())));
+                self.fail(format!("无法创建接收目录：{error}"));
+            }
         }
     }
 
-    fn files_complete(&mut self, id: &str) {
-        let Some(files) = self
-            .remote_files
-            .as_mut()
-            .filter(|files| files.id == id && matches!(files.state, FileState::Receiving { .. }))
-        else {
+    fn files_complete(&mut self, conn_id: u64, id: &str) {
+        let Some(files) = self.remote_files.as_mut().filter(|files| {
+            files.id == id
+                && files.origin_conn == conn_id
+                && matches!(files.state, FileState::Receiving { .. })
+        }) else {
             return;
         };
         let FileState::Receiving {
@@ -1790,8 +2026,11 @@ impl Worker {
         else {
             return;
         };
+        let relay_live: Vec<u64> = files.relay_live.drain().collect();
+        let relay_after_ready: Vec<u64> = files.relay_after_ready.drain().collect();
+        let manifest = files.manifest.clone();
         set_status(&self.status, |status| status.transfer = None);
-        match sink.finish(&files.manifest) {
+        match sink.finish(&manifest) {
             Ok(paths) => {
                 let dir = paths
                     .first()
@@ -1801,6 +2040,7 @@ impl Worker {
                 for waiter in files.waiters.drain(..) {
                     let _ = waiter.send(Ok(paths.clone()));
                 }
+                let ready_paths = paths.clone();
                 files.state = FileState::Ready { dir, paths };
                 if announced {
                     self.notifier
@@ -1810,11 +2050,34 @@ impl Worker {
                     status.last_received = Some(format!("Files {}", timestamp()));
                     status.received_count += 1;
                 });
+                // Notify live-relayed peers that the file stream is complete.
+                for target in relay_live {
+                    let _ = self.send_to(
+                        target,
+                        &Message::End {
+                            id: id.to_owned(),
+                            kind: BlobKind::File,
+                        },
+                    );
+                }
+                // Serve clients that joined after streaming started from the now-ready cache.
+                for target in relay_after_ready {
+                    let _ = self.spawn_cached_sender(target, id, &manifest, &ready_paths);
+                }
                 self.cleanup();
             }
             Err(error) => {
                 for waiter in files.waiters.drain(..) {
                     let _ = waiter.send(Err(FetchError::Failed(error.to_string())));
+                }
+                for target in relay_live.into_iter().chain(relay_after_ready) {
+                    let _ = self.send_to(
+                        target,
+                        &Message::FetchFailed {
+                            id: id.to_owned(),
+                            message: error.to_string(),
+                        },
+                    );
                 }
                 self.fail(format!("接收文件失败：{error}"));
             }
@@ -1827,19 +2090,35 @@ impl Worker {
         };
         let state = std::mem::replace(&mut files.state, FileState::Idle);
         let was_receiving = matches!(state, FileState::Receiving { .. });
+        let had_local_waiters = !files.waiters.is_empty();
         if let FileState::Receiving { sink, .. } = state {
             sink.cancel();
+        }
+        if was_receiving {
+            set_status(&self.status, |status| status.transfer = None);
         }
         for waiter in files.waiters.drain(..) {
             let _ = waiter.send(Err(FetchError::Failed(message.clone())));
         }
-        if was_receiving {
-            set_status(&self.status, |status| status.transfer = None);
+        let relay_targets: Vec<u64> = files
+            .relay_live
+            .drain()
+            .chain(files.relay_after_ready.drain())
+            .collect();
+        if was_receiving && had_local_waiters {
             self.fail(format!("获取文件失败：{message}"));
+        }
+        for target in relay_targets {
+            let _ = self.send_to(
+                target,
+                &Message::FetchFailed {
+                    id: id.to_owned(),
+                    message: message.clone(),
+                },
+            );
         }
     }
 
-    /// Forget announced files, cancelling a running transfer.
     fn drop_remote_files(&mut self, reason: &str) {
         let Some(mut files) = self.remote_files.take() else {
             return;
@@ -1848,91 +2127,241 @@ impl Worker {
             std::mem::replace(&mut files.state, FileState::Idle)
         {
             sink.cancel();
-            let _ = self.send(&Message::Cancel {
-                id: files.id.clone(),
-            });
+            let _ = self.send_to(
+                files.origin_conn,
+                &Message::Cancel {
+                    id: files.id.clone(),
+                },
+            );
             set_status(&self.status, |status| status.transfer = None);
         }
         for waiter in files.waiters.drain(..) {
             let _ = waiter.send(Err(FetchError::Failed(reason.to_owned())));
         }
+        for target in files
+            .relay_live
+            .drain()
+            .chain(files.relay_after_ready.drain())
+        {
+            let _ = self.send_to(
+                target,
+                &Message::FetchFailed {
+                    id: files.id.clone(),
+                    message: reason.to_owned(),
+                },
+            );
+        }
     }
 
     // -- files: sender ---------------------------------------------------------
 
-    fn serve_fetch(&mut self, id: String) -> Result<(), String> {
-        let Some(local) = self.local_files.as_ref().filter(|local| local.id == id) else {
-            return self.send(&Message::FetchFailed {
-                id,
-                message: "a newer copy replaced these files".into(),
-            });
-        };
-        if self.send_job.as_ref().is_some_and(|job| job.id == id) {
+    fn spawn_file_sender(
+        &mut self,
+        target_conn: u64,
+        id: String,
+        manifest: Manifest,
+        roots: HashMap<String, PathBuf>,
+    ) -> Result<(), String> {
+        let key = (target_conn, id.clone());
+        if self.send_jobs.contains_key(&key) {
             return Ok(());
         }
-        let connection = self.connection.as_ref().ok_or("not connected")?;
+        let connection = self.connections.get(&target_conn).ok_or("not connected")?;
         let cancel = Arc::new(AtomicBool::new(false));
         let sender = FileSender {
             id: id.clone(),
-            manifest: local.manifest.clone(),
-            roots: local.roots.clone(),
+            manifest,
+            roots,
             outbound: connection.outbound.clone(),
             cancel: cancel.clone(),
             status: self.status.clone(),
         };
-        self.cancel_send_job();
         let events = self.events.clone();
         thread::spawn(move || {
             let id = sender.id.clone();
             let result = sender.run();
-            let _ = events.send(Event::SendDone(id, result));
+            let _ = events.send(Event::SendDone(target_conn, id, result));
         });
-        self.send_job = Some(SendJob { id, cancel });
+        self.send_jobs.insert(key, SendJob { cancel });
         Ok(())
     }
 
-    fn send_done(&mut self, id: String, outcome: SendOutcome) {
-        let is_current = self.send_job.as_ref().is_some_and(|job| job.id == id);
-        if !is_current {
-            return;
-        }
-        self.send_job = None;
-        set_status(&self.status, |status| {
-            if status.transfer.is_some_and(|transfer| !transfer.receiving) {
-                status.transfer = None;
-            }
-        });
-        match outcome {
-            SendOutcome::Completed => set_status(&self.status, |status| {
-                status.last_sent = Some(format!("Files {}", timestamp()));
-            }),
-            SendOutcome::Cancelled => {}
-            SendOutcome::Failed(error) => {
-                let _ = self.send(&Message::FetchFailed {
-                    id,
-                    message: error.clone(),
-                });
-                self.set_error(error);
+    fn spawn_cached_sender(
+        &mut self,
+        target_conn: u64,
+        id: &str,
+        manifest: &Manifest,
+        paths: &[PathBuf],
+    ) -> Result<(), String> {
+        let mut roots = HashMap::new();
+        for path in paths {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                roots.insert(name.to_owned(), path.clone());
             }
         }
+        self.spawn_file_sender(target_conn, id.to_owned(), manifest.clone(), roots)
     }
 
-    fn cancel_send_job(&mut self) {
-        if let Some(job) = self.send_job.take() {
-            job.cancel.store(true, Ordering::Release);
-            if let Some(connection) = &self.connection {
-                connection.outbound.wake_senders();
+    fn serve_fetch(&mut self, requester_conn: u64, id: String) -> Result<(), String> {
+        if let Some(local) = self.local_files.as_ref().filter(|local| local.id == id) {
+            let manifest = local.manifest.clone();
+            let roots = local.roots.clone();
+            return self.spawn_file_sender(requester_conn, id, manifest, roots);
+        }
+        // Star-hub on-demand file relay: another client requests files offered by `origin_conn`.
+        if self.settings.role == Role::Hub
+            && self
+                .remote_files
+                .as_ref()
+                .is_some_and(|f| f.id == id && f.origin_conn != requester_conn)
+        {
+            enum RelayAction {
+                ServeCached(Manifest, Vec<PathBuf>),
+                StartOriginFetch,
+                JoinLive,
+                JoinAfterReady,
             }
+            let action = {
+                let files = self.remote_files.as_mut().unwrap();
+                match &files.state {
+                    FileState::Ready { paths, .. } if paths.iter().all(|p| p.exists()) => {
+                        RelayAction::ServeCached(files.manifest.clone(), paths.clone())
+                    }
+                    FileState::Ready { .. } => {
+                        files.state = FileState::Idle;
+                        RelayAction::StartOriginFetch
+                    }
+                    FileState::Idle => RelayAction::StartOriginFetch,
+                    FileState::Receiving { done, .. } => {
+                        if *done == 0 {
+                            RelayAction::JoinLive
+                        } else {
+                            RelayAction::JoinAfterReady
+                        }
+                    }
+                }
+            };
+            match action {
+                RelayAction::ServeCached(manifest, paths) => {
+                    return self.spawn_cached_sender(requester_conn, &id, &manifest, &paths);
+                }
+                RelayAction::JoinLive => {
+                    if let Some(files) = self.remote_files.as_mut() {
+                        files.relay_live.insert(requester_conn);
+                    }
+                    return Ok(());
+                }
+                RelayAction::JoinAfterReady => {
+                    if let Some(files) = self.remote_files.as_mut() {
+                        files.relay_after_ready.insert(requester_conn);
+                    }
+                    return Ok(());
+                }
+                RelayAction::StartOriginFetch => {
+                    match self.begin_receive_from_origin() {
+                        Ok((origin_conn, id)) => {
+                            if let Some(files) = self.remote_files.as_mut() {
+                                files.relay_live.insert(requester_conn);
+                            }
+                            if let Err(error) =
+                                self.send_to(origin_conn, &Message::Fetch { id: id.clone() })
+                            {
+                                self.file_failed(&id, error);
+                            }
+                        }
+                        Err(error) => {
+                            let _ = self.send_to(
+                                requester_conn,
+                                &Message::FetchFailed { id, message: error },
+                            );
+                        }
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        self.send_to(
+            requester_conn,
+            &Message::FetchFailed {
+                id,
+                message: "a newer copy replaced these files".into(),
+            },
+        )
+    }
+
+    fn send_done(&mut self, conn_id: u64, id: String, outcome: SendOutcome) {
+        if self.send_jobs.remove(&(conn_id, id.clone())).is_none() {
+            return;
+        }
+        if self.send_jobs.is_empty() {
             set_status(&self.status, |status| {
                 if status.transfer.is_some_and(|transfer| !transfer.receiving) {
                     status.transfer = None;
                 }
             });
         }
+        match outcome {
+            SendOutcome::Completed => set_status(&self.status, |status| {
+                status.last_sent = Some(format!("Files {}", timestamp()));
+            }),
+            SendOutcome::Cancelled => {}
+            SendOutcome::Failed(error) => {
+                let _ = self.send_to(
+                    conn_id,
+                    &Message::FetchFailed {
+                        id,
+                        message: error.clone(),
+                    },
+                );
+                self.set_error(error);
+            }
+        }
+    }
+
+    fn cancel_send_job(&mut self, conn_id: u64, id: &str) {
+        if let Some(job) = self.send_jobs.remove(&(conn_id, id.to_owned())) {
+            job.cancel.store(true, Ordering::Release);
+            if let Some(connection) = self.connections.get(&conn_id) {
+                connection.outbound.wake_senders();
+            }
+            if self.send_jobs.is_empty() {
+                set_status(&self.status, |status| {
+                    if status.transfer.is_some_and(|transfer| !transfer.receiving) {
+                        status.transfer = None;
+                    }
+                });
+            }
+        }
+    }
+
+    fn cancel_send_jobs_for(&mut self, conn_id: u64) {
+        let keys: Vec<(u64, String)> = self
+            .send_jobs
+            .keys()
+            .filter(|(c, _)| *c == conn_id)
+            .cloned()
+            .collect();
+        for (_, id) in keys {
+            self.cancel_send_job(conn_id, &id);
+        }
+    }
+
+    fn cancel_all_send_jobs(&mut self) {
+        for ((conn_id, _), job) in self.send_jobs.drain() {
+            job.cancel.store(true, Ordering::Release);
+            if let Some(connection) = self.connections.get(&conn_id) {
+                connection.outbound.wake_senders();
+            }
+        }
+        set_status(&self.status, |status| {
+            if status.transfer.is_some_and(|transfer| !transfer.receiving) {
+                status.transfer = None;
+            }
+        });
     }
 }
 
-/// Streams announced files to the peer on its own thread.
+/// Streams announced files to one peer on its own thread.
 struct FileSender {
     id: String,
     manifest: Manifest,
@@ -2001,8 +2430,6 @@ impl FileSender {
                 sent += count as u64;
                 let done = offset + sent;
                 set_status(&self.status, |status| {
-                    // Guard under `self.status` against `cancel_send_job()`
-                    // setting `cancel = true` and clearing/replacing `transfer`.
                     if !cancelled() && !status.transfer.is_some_and(|transfer| transfer.receiving) {
                         status.transfer = Some(Transfer {
                             receiving: false,

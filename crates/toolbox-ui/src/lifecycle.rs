@@ -185,7 +185,7 @@ impl Controller {
         if refresh {
             self.send(Work::Load { force: false });
         }
-        if page == UiPage::Diagnostics || page == UiPage::Clipboard {
+        if page == UiPage::Diagnostics || page == UiPage::Link {
             self.refresh_status();
         } else if page == UiPage::Skills {
             self.render_skills();
@@ -194,7 +194,7 @@ impl Controller {
             self.refresh_memos();
         }
         self.schedule_skills_poll();
-        self.schedule_clipboard_poll();
+        self.schedule_link_poll();
         Ok(())
     }
 
@@ -210,7 +210,7 @@ impl Controller {
         ui.invoke_focus_page();
         if changed && target == 0 && ui.get_loaded() {
             self.refresh_projects();
-        } else if changed && (target == 3 || target == page_index(UiPage::Clipboard)) {
+        } else if changed && (target == 3 || target == page_index(UiPage::Link)) {
             self.refresh_status();
         } else if changed && target == page_index(UiPage::Skills) {
             self.render_skills();
@@ -221,7 +221,7 @@ impl Controller {
             self.refresh_memos();
         }
         self.schedule_skills_poll();
-        self.schedule_clipboard_poll();
+        self.schedule_link_poll();
     }
 
     pub(crate) fn dismiss(&self) {
@@ -278,7 +278,7 @@ impl Controller {
             state.release_requested = explicit_close_of_last;
         }
         self.schedule_skills_poll();
-        self.schedule_clipboard_poll();
+        self.schedule_link_poll();
         self.schedule_unload();
     }
 

@@ -1,5 +1,4 @@
-//! Length-prefixed frames. A frame carries a JSON metadata object and an
-//! optional binary payload (used for file/image chunks).
+//! Length-prefixed frames carrying JSON metadata and an optional binary payload.
 
 use serde::{Serialize, de::DeserializeOwned};
 use std::io::{Read, Write};
