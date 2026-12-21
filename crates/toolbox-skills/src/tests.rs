@@ -2086,6 +2086,10 @@ fn copy_tree_single_pass_matches_fingerprint_and_normalizes_permissions() {
     fs::create_dir_all(src.join("nested")).unwrap();
     fs::create_dir_all(src.join(".git")).unwrap();
     fs::write(src.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::create_dir_all(src.join("nested/__pycache__")).unwrap();
+    fs::write(src.join("nested/__pycache__/tool.cpython-313.pyc"), b"pyc").unwrap();
+    fs::write(src.join("nested/stale.pyc"), b"pyc").unwrap();
+    fs::write(src.join("nested/stale.pyo"), b"pyo").unwrap();
     fs::write(src.join("SKILL.md"), "---\nname: test\n---\nbody\n").unwrap();
     fs::write(src.join("nested/readonly.txt"), "immutable").unwrap();
     let mut ro = fs::metadata(src.join("nested/readonly.txt"))
@@ -2104,6 +2108,14 @@ fn copy_tree_single_pass_matches_fingerprint_and_normalizes_permissions() {
     let copy_digest = files::copy_tree(&src, &dst).unwrap();
     assert_eq!(copy_digest, files::fingerprint(&dst).unwrap());
     assert!(!dst.join(".git").exists());
+    assert!(!dst.join("nested/__pycache__").exists());
+    assert!(!dst.join("nested/stale.pyc").exists());
+    assert!(!dst.join("nested/stale.pyo").exists());
+    // Bytecode caches written after install must not change the fingerprint.
+    fs::create_dir_all(dst.join("nested/__pycache__")).unwrap();
+    fs::write(dst.join("nested/__pycache__/tool.cpython-313.pyc"), b"pyc2").unwrap();
+    fs::write(dst.join("nested/late.pyc"), b"pyc2").unwrap();
+    assert_eq!(copy_digest, files::fingerprint(&dst).unwrap());
     assert!(
         !fs::metadata(dst.join("nested/readonly.txt"))
             .unwrap()
