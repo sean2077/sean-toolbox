@@ -152,7 +152,7 @@ Skills 的独立状态（包括部署方式和每日更新）与主副本保存�
 
 设置中可切换中文或英文、选择跟随系统或固定明暗主题，分别启停最近项目和应用快捷键，并设置开机启动。Linux 下开机启动写入 XDG autostart，并为 systemd 生成的单元添加 `Restart=on-failure`（3 秒），宿主异常退出会自动重启；从托盘或命令行主动退出不会重启。语言和主题都会即时预览，保存后保留，撤销时恢复。语言预览同步更新管理窗口、最近项目面板及其操作提示和摘要；托盘菜单在保存语言设置后更新。
 
-应用与通用设置分别保留草稿，导航会标记尚未保存的修改。窗口较窄时，导航自动折叠为带提示的图标，主内容继续可滚动使用。设置页按功能分为“通用”“最近项目”“窗口切换”“技能管理”“跨机剪贴板”“配置文件”“截图”七类，左侧切换；搜索时跨类显示匹配项。保存失败时自动切到出错字段所在的分类。保存与撤销操作固定在底部，对所有分类生效。Skills 操作直接提交到宿主，不依赖通用设置的保存按钮。
+应用与通用设置分别保留草稿，导航会标记尚未保存的修改。窗口较窄时，导航自动折叠为带提示的图标，主内容继续可滚动使用。设置页按功能分为“通用”“最近项目”“窗口切换”“技能管理”“跨机剪贴板”“配置文件”“截图”“Emoji”八类，左侧切换；搜索时跨类显示匹配项。保存失败时自动切到出错字段所在的分类。保存与撤销操作固定在底部，对所有分类生效。Skills 操作直接提交到宿主，不依赖通用设置的保存按钮。
 
 | 管理窗口操作 | 快捷键 |
 | --- | --- |
@@ -343,6 +343,12 @@ sean-toolbox clipboard resume
 | `clipboard` | `peer` | 对端地址或主机名加端口，默认 `""` |
 | `clipboard` | `max_transfer_bytes` | 单次文件传输总量上限（字节），默认 `1073741824`（1 GiB，最大 1 GiB） |
 | `clipboard` | `suspend` | 远程控制时自动让位配置（`auto`、`processes`、`uu_child`、`recover_delay_seconds`，详见上方“跨机剪贴板”段） |
+| `emoji` | `enabled` | Emoji 智能搜索开关，默认 `true` |
+| `emoji` | `hotkey` | Emoji 浮窗全局快捷键，默认 `"Ctrl+Alt+E"` |
+| `emoji` | `output_mode` | 默认输出行为：`"auto_paste"`（默认，Windows/macOS 尽力自动粘贴，Linux Wayland 回退复制）或 `"copy_only"`（仅复制） |
+| `emoji` | `skin_tone` | 默认肤色：`"default"` / `"light"` / `"medium_light"` / `"medium"` / `"medium_dark"` / `"dark"` |
+| `emoji` | `semantic_mirror` | 可选的离线语义模型 Hugging Face 镜像地址，默认 `null` |
+| `emoji` | `semantic_idle_minutes` | 语义模型空闲卸载保活时长（分钟，0–120），默认 `5` |
 
 未知字段会被拒绝；手写配置时请保留 `schema_version`。Skills 的部署方式、每日更新和已安装列表保存在独立的 `skills/state.json`，不在这个文件中。
 
@@ -429,6 +435,34 @@ sean-toolbox clipboard resume
 - 双击或 `Esc` 关闭贴图；`Ctrl+C` 复制、`Ctrl+S` 另存为、`O` 离线识别文字/二维码、`0` 还原 100%。
 - 右键菜单提供复制、另存为、识别、还原尺寸、透明度预设与关闭。
 
+## Emoji 智能搜索
+
+按默认快捷键 `Ctrl+Alt+E`、点击托盘菜单“Emoji”或运行 `sean-toolbox emoji`（等同 `sean-toolbox show emoji`），在鼠标所在显示器居中唤出无边框置顶彩色 Emoji 浮窗（KDE Plasma Wayland 下通过 KWin 规则自动排除在任务栏和窗口切换器之外）。
+
+### 双层离线智能检索
+
+- **基础词法层（0 ms，内置零依赖）**：覆盖 Unicode 16.0 全量基础 Emoji（默认折叠肤色变体）与精选常用 Unicode 符号/颜文字（如 `→`、`✓`、`⌘`、`¯\_(ツ)_/¯`），支持 CLDR 中英文、全拼/简拼首字母（如 `chigua`、`lmjj`）、中文口语/网络梗别名（如狗头、吃瓜、摸鱼、加班崩溃）、GitHub/Slack `:shortcode:` 与常见 Gitmoji/开发者词（`lgtm`、`bug`、`deploy`、`wip`）、拼写容错与个人高频（frecency）加权。
+- **离线语义增强层（按需下载）**：在“设置 → Emoji”可按需下载量化多语言语义模型（`multilingual-e5-small` int8，约 135 MB，纯 Rust `tract-onnx` 推理，默认支持 Hugging Face 与 `hf-mirror.com` 自动回退）。输入时先立刻呈现词法结果，停顿约 150 ms 后在后台运行语义向量检索并通过 RRF 混合重排；空闲达到配置的保活分钟数（默认 5 分钟）后自动卸载释放内存，常驻宿主不加载模型。
+
+### 快捷键与右键操作
+
+| 操作 | 快捷键或鼠标动作 |
+| --- | --- |
+| 搜索 | 唤出后自动聚焦搜索框；`Ctrl+F` / `Ctrl+K` 重新聚焦并全选 |
+| 网格选格 | 空搜索或按 `↓` / `Tab` 进入 9 列网格后用 `↑/↓/←/→`、`Page Up/Down` 移动；继续打字自动回到搜索框 |
+| 快速直选前 9 项 | `Ctrl+1`–`Ctrl+9` |
+| 切换分类 | 空搜索时 `Alt+←` / `Alt+→` 或点击顶部分类栏 |
+| 默认插入/复制 | `Enter` 或左键单击：Windows（Unicode 注入）与 macOS（已授辅助功能时 `Cmd+V`）自动上屏，Linux Wayland 自动回退为复制到剪贴板 |
+| 仅复制 | `Shift+Enter` 或 `Ctrl+C` |
+| 连续多选不收起 | `Alt+Enter`，或点击搜索栏右侧图钉按钮开启连续模式 |
+| 更多操作 | 右键任意条目打开操作条：收藏置顶（`Ctrl+D`）、复制 `:shortcode:`（`Ctrl+Shift+C`）、复制 Unicode 码点（`U+XXXX`）或临时选择 6 种肤色 |
+| 打开 Emoji 设置 | `Ctrl+,` 或右上角设置按钮 |
+| 收起面板 | `Esc` 或切换到其他窗口 |
+
+### 原生彩色渲染与个人状态隔离
+
+浮窗直接光栅化系统原生彩色 Emoji 字体（Windows `Segoe UI Emoji`、Linux `Noto Color Emoji`、macOS `Apple Color Emoji`）并缓存，不额外增大安装包体积，且显示与粘贴效果一致。高频历史、收藏置顶与自定义别名保存在独立文件 `emoji/state.json`（位于配置目录下），不写入 `config.json`，可在“设置 → Emoji”管理自定义别名或清空历史。
+
 ## 命令行
 
 ```text
@@ -441,6 +475,7 @@ sean-toolbox show diagnostics             打开运行状态
 sean-toolbox show skills                  打开 Skills 管理
 sean-toolbox show clipboard               打开跨机剪贴板
 sean-toolbox screenshot                   启动交互式截图（等同 show screenshot）
+sean-toolbox emoji                        打开 Emoji 智能搜索浮窗（等同 show emoji）
 sean-toolbox --background                 启动常驻宿主
 sean-toolbox toggle vscode                切换 id 为 vscode 的应用
 sean-toolbox launch vscode                仅启动 id 为 vscode 的应用，不切换窗口

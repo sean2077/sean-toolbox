@@ -109,11 +109,38 @@ impl Controller {
                 .into(),
         );
         ui.set_setting_screenshot_ocr_mirror_error("".into());
+        ui.set_setting_emoji_enabled(config.emoji.enabled);
+        ui.set_setting_emoji_hotkey(config.emoji.hotkey.clone().into());
+        ui.set_setting_emoji_hotkey_error("".into());
+        ui.set_setting_emoji_output_mode(match config.emoji.output_mode {
+            toolbox_core::EmojiOutputMode::AutoPaste => 0,
+            toolbox_core::EmojiOutputMode::CopyOnly => 1,
+        });
+        ui.set_setting_emoji_skin_tone(match config.emoji.skin_tone {
+            toolbox_core::EmojiSkinTone::Default => 0,
+            toolbox_core::EmojiSkinTone::Light => 1,
+            toolbox_core::EmojiSkinTone::MediumLight => 2,
+            toolbox_core::EmojiSkinTone::Medium => 3,
+            toolbox_core::EmojiSkinTone::MediumDark => 4,
+            toolbox_core::EmojiSkinTone::Dark => 5,
+        });
+        ui.set_setting_emoji_idle_minutes(config.emoji.semantic_idle_minutes.to_string().into());
+        ui.set_setting_emoji_idle_minutes_error("".into());
+        ui.set_setting_emoji_semantic_mirror(
+            config
+                .emoji
+                .semantic_mirror
+                .clone()
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_setting_emoji_semantic_mirror_error("".into());
         ui.set_settings_dirty(false);
         ui.set_settings_error("".into());
         drop(state);
         self.apply_language();
         self.sync_ocr_model_ui();
+        self.sync_emoji_settings_extras();
     }
 
     pub(crate) fn settings_changed(&self) {
@@ -145,6 +172,8 @@ impl Controller {
         config.windows.enabled = ui.get_setting_windows();
         config.screenshot.enabled = ui.get_setting_screenshot_enabled();
         config.screenshot.hotkey = ui.get_setting_screenshot_hotkey().trim().to_owned();
+        config.emoji.enabled = ui.get_setting_emoji_enabled();
+        config.emoji.hotkey = ui.get_setting_emoji_hotkey().trim().to_owned();
         let shortcut = shortcut_problem(
             &ui.get_setting_hotkey(),
             &config,
@@ -157,6 +186,11 @@ impl Controller {
             &config,
             config.screenshot.enabled,
         );
+        let emoji_shortcut = crate::model::emoji_shortcut_problem(
+            &ui.get_setting_emoji_hotkey(),
+            &config,
+            config.emoji.enabled,
+        );
         let mirror_raw = ui.get_setting_screenshot_ocr_mirror();
         let mirror_trimmed = mirror_raw.trim();
         let mirror_valid = mirror_trimmed.is_empty()
@@ -165,6 +199,20 @@ impl Controller {
                 && !mirror_trimmed
                     .bytes()
                     .any(|b| b == 0 || b.is_ascii_control()));
+        let emoji_mirror_raw = ui.get_setting_emoji_semantic_mirror();
+        let emoji_mirror_trimmed = emoji_mirror_raw.trim();
+        let emoji_mirror_valid = emoji_mirror_trimmed.is_empty()
+            || ((emoji_mirror_trimmed.starts_with("https://")
+                || emoji_mirror_trimmed.starts_with("http://"))
+                && emoji_mirror_trimmed.len() <= 512
+                && !emoji_mirror_trimmed
+                    .bytes()
+                    .any(|b| b == 0 || b.is_ascii_control()));
+        let emoji_idle_valid = ui
+            .get_setting_emoji_idle_minutes()
+            .trim()
+            .parse::<u32>()
+            .is_ok_and(|value| value <= 120);
         let idle_valid = ui
             .get_setting_idle()
             .trim()
@@ -207,6 +255,29 @@ impl Controller {
             }
             .into(),
         );
+        ui.set_setting_emoji_hotkey_error(
+            emoji_shortcut
+                .as_ref()
+                .map(|message| message.render(locale))
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_setting_emoji_semantic_mirror_error(
+            if emoji_mirror_valid {
+                String::new()
+            } else {
+                messages::config_error_emoji_semantic_mirror().render(locale)
+            }
+            .into(),
+        );
+        ui.set_setting_emoji_idle_minutes_error(
+            if emoji_idle_valid {
+                String::new()
+            } else {
+                messages::config_error_emoji_idle_minutes().render(locale)
+            }
+            .into(),
+        );
         ui.set_setting_idle_error(
             if idle_valid {
                 String::new()
@@ -217,7 +288,10 @@ impl Controller {
         );
         let ok = shortcut.is_none()
             && screenshot_shortcut.is_none()
+            && emoji_shortcut.is_none()
             && mirror_valid
+            && emoji_mirror_valid
+            && emoji_idle_valid
             && idle_valid
             && clipboard_error.is_none();
         (ok, clipboard_error)
@@ -302,6 +376,28 @@ impl Controller {
         };
         let mirror = ui.get_setting_screenshot_ocr_mirror().trim().to_owned();
         config.screenshot.ocr_mirror = (!mirror.is_empty()).then_some(mirror);
+        config.emoji.enabled = ui.get_setting_emoji_enabled();
+        config.emoji.hotkey = ui.get_setting_emoji_hotkey().trim().to_owned();
+        config.emoji.output_mode = if ui.get_setting_emoji_output_mode() == 1 {
+            toolbox_core::EmojiOutputMode::CopyOnly
+        } else {
+            toolbox_core::EmojiOutputMode::AutoPaste
+        };
+        config.emoji.skin_tone = match ui.get_setting_emoji_skin_tone() {
+            1 => toolbox_core::EmojiSkinTone::Light,
+            2 => toolbox_core::EmojiSkinTone::MediumLight,
+            3 => toolbox_core::EmojiSkinTone::Medium,
+            4 => toolbox_core::EmojiSkinTone::MediumDark,
+            5 => toolbox_core::EmojiSkinTone::Dark,
+            _ => toolbox_core::EmojiSkinTone::Default,
+        };
+        config.emoji.semantic_idle_minutes = ui
+            .get_setting_emoji_idle_minutes()
+            .trim()
+            .parse()
+            .map_err(|_| UiText::from(messages::config_error_emoji_idle_minutes()))?;
+        let emoji_mirror = ui.get_setting_emoji_semantic_mirror().trim().to_owned();
+        config.emoji.semantic_mirror = (!emoji_mirror.is_empty()).then_some(emoji_mirror);
         Ok(config)
     }
 
@@ -351,6 +447,9 @@ impl Controller {
             let idle = !ui.get_setting_idle_error().is_empty();
             let ss_hotkey = !ui.get_setting_screenshot_hotkey_error().is_empty();
             let ss_mirror = !ui.get_setting_screenshot_ocr_mirror_error().is_empty();
+            let emoji_hotkey = !ui.get_setting_emoji_hotkey_error().is_empty();
+            let emoji_mirror = !ui.get_setting_emoji_semantic_mirror_error().is_empty();
+            let emoji_idle = !ui.get_setting_emoji_idle_minutes_error().is_empty();
             if hotkey || idle {
                 // If saving from the Clipboard page while an unrelated Settings
                 // field is invalid, switch to Settings so the invalid field is visible.
@@ -365,6 +464,17 @@ impl Controller {
                     ui.set_page(page_index(UiPage::Settings));
                 }
                 ui.invoke_focus_settings_problem(if ss_hotkey { 6 } else { 7 });
+            } else if emoji_hotkey || emoji_mirror || emoji_idle {
+                if ui.get_page() != page_index(UiPage::Settings) {
+                    ui.set_page(page_index(UiPage::Settings));
+                }
+                ui.invoke_focus_settings_problem(if emoji_hotkey {
+                    8
+                } else if emoji_mirror {
+                    9
+                } else {
+                    10
+                });
             } else if let Some(clipboard_error) = clipboard_error {
                 ui.set_settings_error(ui.get_clipboard_error());
                 ui.invoke_focus_settings_problem(2 + clipboard_error.focus_field());
