@@ -83,6 +83,23 @@ impl Controller {
             toolbox_core::ScreenshotFormat::Png => 0,
             toolbox_core::ScreenshotFormat::Jpeg => 1,
         });
+        ui.set_setting_screenshot_ocr_model(config.screenshot.ocr_model.id().into());
+        ui.set_setting_screenshot_ocr_doc_ori(config.screenshot.ocr_doc_orientation);
+        ui.set_setting_screenshot_ocr_textline_ori(config.screenshot.ocr_textline_orientation);
+        let sys_lang_idx = config
+            .screenshot
+            .ocr_system_language
+            .as_deref()
+            .and_then(|tag| {
+                state
+                    .screenshot
+                    .system_languages
+                    .iter()
+                    .position(|lang| lang.tag.eq_ignore_ascii_case(tag))
+                    .map(|idx| (idx + 1) as i32)
+            })
+            .unwrap_or(0);
+        ui.set_setting_screenshot_ocr_system_lang_index(sys_lang_idx);
         ui.set_setting_screenshot_ocr_mirror(
             config
                 .screenshot
@@ -266,6 +283,22 @@ impl Controller {
             toolbox_core::ScreenshotFormat::Jpeg
         } else {
             toolbox_core::ScreenshotFormat::Png
+        };
+        config.screenshot.ocr_model =
+            toolbox_core::OcrModel::from_id(&ui.get_setting_screenshot_ocr_model())
+                .unwrap_or_default();
+        config.screenshot.ocr_doc_orientation = ui.get_setting_screenshot_ocr_doc_ori();
+        config.screenshot.ocr_textline_orientation = ui.get_setting_screenshot_ocr_textline_ori();
+        let lang_idx = ui.get_setting_screenshot_ocr_system_lang_index();
+        config.screenshot.ocr_system_language = if lang_idx <= 0 {
+            None
+        } else {
+            self.state
+                .borrow()
+                .screenshot
+                .system_languages
+                .get((lang_idx - 1) as usize)
+                .map(|lang| lang.tag.clone())
         };
         let mirror = ui.get_setting_screenshot_ocr_mirror().trim().to_owned();
         config.screenshot.ocr_mirror = (!mirror.is_empty()).then_some(mirror);
@@ -781,6 +814,57 @@ mod tests {
             assert!(receive.try_recv().is_err());
             assert!(!ui.get_settings_error().is_empty());
             assert_eq!(ui.get_clipboard_error(), ui.get_settings_error());
+        });
+    }
+
+    #[test]
+    fn selecting_ocr_model_and_orientation_flags_persists_into_saved_config() {
+        use slint::Model;
+        crate::tests::with_test_ui(|ui, controller, receive| {
+            // All 6 built-in OCR models are exposed in Settings; default is ppocrv6-medium.
+            let rows = ui.get_ocr_models();
+            assert_eq!(rows.row_count(), toolbox_core::OcrModel::ALL.len());
+            assert_eq!(ui.get_setting_screenshot_ocr_model(), "ppocrv6-medium");
+            assert!(rows.row_data(0).unwrap().selected);
+
+            // Selecting an available PaddleOCR model marks settings dirty and updates selection.
+            controller.select_setting_ocr_model("ppocrv6-tiny");
+            assert!(ui.get_settings_dirty());
+            assert_eq!(ui.get_setting_screenshot_ocr_model(), "ppocrv6-tiny");
+            let updated_rows = ui.get_ocr_models();
+            assert!(
+                updated_rows
+                    .iter()
+                    .any(|r| r.id == "ppocrv6-tiny" && r.selected)
+            );
+
+            // Toggle orientation flags and save.
+            ui.set_setting_screenshot_ocr_doc_ori(true);
+            ui.set_setting_screenshot_ocr_textline_ori(true);
+            controller.settings_changed();
+            controller.save_settings();
+
+            let Work::Save { config, .. } = receive.try_recv().unwrap() else {
+                panic!("expected settings save");
+            };
+            assert_eq!(
+                config.screenshot.ocr_model,
+                toolbox_core::OcrModel::PpOcrV6Tiny
+            );
+            assert!(config.screenshot.ocr_doc_orientation);
+            assert!(config.screenshot.ocr_textline_orientation);
+
+            // On Linux, system-native is marked unavailable and clicking it does not change selection.
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                let native_row = updated_rows
+                    .iter()
+                    .find(|r| r.id == "system-native")
+                    .unwrap();
+                assert!(!native_row.available);
+                controller.select_setting_ocr_model("system-native");
+                assert_eq!(ui.get_setting_screenshot_ocr_model(), "ppocrv6-tiny");
+            }
         });
     }
 }

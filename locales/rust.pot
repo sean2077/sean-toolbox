@@ -772,6 +772,10 @@ msgctxt "rust.config_error_ocr_mirror"
 msgid "Enter a valid http:// or https:// mirror URL, or leave it empty."
 msgstr ""
 
+msgctxt "rust.config_error_ocr_system_language"
+msgid "Enter a valid system OCR language tag (for example zh-Hans-CN), or leave it empty."
+msgstr ""
+
 msgctxt "rust.screenshot_region_block"
 msgid "Smart region"
 msgstr ""
@@ -800,16 +804,96 @@ msgctxt "rust.screenshot_text_copied"
 msgid "Copied text to clipboard."
 msgstr ""
 
+msgctxt "rust.ocr_model_name_v6_medium"
+msgid "PP-OCRv6 Medium"
+msgstr ""
+
+msgctxt "rust.ocr_model_desc_v6_medium"
+msgid "Highest offline accuracy · 50 languages (CJK, English, Japanese)"
+msgstr ""
+
+msgctxt "rust.ocr_model_name_v6_small"
+msgid "PP-OCRv6 Small"
+msgstr ""
+
+msgctxt "rust.ocr_model_desc_v6_small"
+msgid "Balanced speed and accuracy · 50 languages"
+msgstr ""
+
+msgctxt "rust.ocr_model_name_v6_tiny"
+msgid "PP-OCRv6 Tiny"
+msgstr ""
+
+msgctxt "rust.ocr_model_desc_v6_tiny"
+msgid "Fastest & lightest · Chinese and English (no Japanese kana)"
+msgstr ""
+
+msgctxt "rust.ocr_model_name_v5_mobile"
+msgid "PP-OCRv5 Mobile"
+msgstr ""
+
+msgctxt "rust.ocr_model_desc_v5_mobile"
+msgid "Lightweight PP-OCRv5 model · CJK and English"
+msgstr ""
+
+msgctxt "rust.ocr_model_name_v5_server"
+msgid "PP-OCRv5 Server"
+msgstr ""
+
+msgctxt "rust.ocr_model_desc_v5_server"
+msgid "Heavy PP-OCRv5 server model · slower on CPU"
+msgstr ""
+
+msgctxt "rust.ocr_model_name_system_native"
+msgid "System Native OCR"
+msgstr ""
+
+msgctxt "rust.ocr_model_desc_system_native"
+msgid "Zero download · Windows WinRT / macOS Vision"
+msgstr ""
+
+msgctxt "rust.ocr_model_system_ready"
+msgid "Built into the operating system (no download needed)."
+msgstr ""
+
+msgctxt "rust.ocr_model_system_unavailable"
+msgid "Available on Windows and macOS only; falls back to PP-OCRv6 Medium on Linux."
+msgstr ""
+
+msgctxt "rust.ocr_system_language_auto"
+msgid "Auto (system default)"
+msgstr ""
+
+msgctxt "rust.ocr_download_action"
+msgid "Download (~{size})"
+msgstr ""
+
+msgctxt "rust.ocr_download_popup_action"
+msgid "Download {model} (~{size})"
+msgstr ""
+
 msgctxt "rust.ocr_downloading"
 msgid "Downloading offline OCR model… {percent}%"
 msgstr ""
 
+msgctxt "rust.ocr_downloading_named"
+msgid "Downloading {model}… {percent}%"
+msgstr ""
+
 msgctxt "rust.ocr_model_required"
-msgid "Offline OCR model (~30 MB) is not downloaded yet. Download once to recognize Chinese, English, and code completely offline."
+msgid "Offline OCR model is not downloaded yet. Download once to recognize text completely offline."
+msgstr ""
+
+msgctxt "rust.ocr_model_required_named"
+msgid "{model} (~{size}) is not downloaded yet. Download once to recognize text completely offline."
 msgstr ""
 
 msgctxt "rust.ocr_running"
 msgid "Recognizing text offline…"
+msgstr ""
+
+msgctxt "rust.ocr_running_named"
+msgid "Recognizing with {model}…"
 msgstr ""
 
 msgctxt "rust.ocr_model_deleted"
@@ -824,6 +908,14 @@ msgctxt "rust.ocr_model_not_installed"
 msgid "Not downloaded (~{size}). Downloaded only when you request it."
 msgstr ""
 
+msgctxt "rust.ocr_pack_ready_short"
+msgid "Installed ({size})"
+msgstr ""
+
+msgctxt "rust.ocr_pack_not_installed_short"
+msgid "Not downloaded (~{size})"
+msgstr ""
+
 msgctxt "rust.ocr_model_downloaded"
 msgid "Offline OCR model is ready."
 msgstr ""
@@ -832,8 +924,22 @@ msgctxt "rust.ocr_no_text_found"
 msgid "No text detected in this selection."
 msgstr ""
 
+msgctxt "rust.ocr_no_text_found_with_model"
+msgid "{model} · No text detected in this selection."
+msgstr ""
+
 msgctxt "rust.ocr_blocks_found"
 msgid "{count} text block recognized"
 msgid_plural "{count} text blocks recognized"
 msgstr[0] ""
 msgstr[1] ""
+
+msgctxt "rust.ocr_blocks_found_with_model"
+msgid "{model} · {count} text block recognized"
+msgid_plural "{model} · {count} text blocks recognized"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "rust.ocr_linux_fallback_suffix"
+msgid " (System OCR unavailable on Linux; used {model})"
+msgstr ""
