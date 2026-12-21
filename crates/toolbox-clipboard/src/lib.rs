@@ -23,4 +23,4 @@ pub use backend::{Backend, BackendEvent, FetchError, Fetcher, ReadContent};
 pub use model::{BlobMeta, ClipboardContent, DEFAULT_MAX_TRANSFER_BYTES, FileEntry, Manifest};
 pub use protocol::{BlobKind, Message, PROTO_VERSION};
 pub use remote_session::SuspendSettings;
-pub use service::{Handle, Role, Settings, Status, Transfer, default_cache_dir, start};
+pub use service::{Handle, Role, Settings, Status, Suppressor, Transfer, default_cache_dir, start};

@@ -10,6 +10,7 @@ pub enum Binding {
     Launcher,
     Screenshot,
     Emoji,
+    Memos,
     Profile(String),
 }
 
@@ -225,6 +226,10 @@ fn desired(config: &Config) -> Result<Bindings, String> {
     if config.emoji.enabled && !config.emoji.hotkey.is_empty() {
         let emoji = native_key(&config.emoji.hotkey)?;
         keys.insert(emoji.id(), (emoji, Binding::Emoji));
+    }
+    if config.memos.enabled && !config.memos.hotkey.is_empty() {
+        let memos = native_key(&config.memos.hotkey)?;
+        keys.insert(memos.id(), (memos, Binding::Memos));
     }
     if config.windows.enabled {
         for profile in &config.windows.profiles {

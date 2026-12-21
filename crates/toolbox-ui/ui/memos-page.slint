@@ -1,0 +1,100 @@
+import { ComboBox } from "std-widgets.slint";
+import { SharedMessages } from "common-messages.slint";
+import { Theme, Caption, Divider, ActionButton } from "components.slint";
+import { MemoState } from "memo-types.slint";
+import { MemoWorkspace } from "memo-panel.slint";
+
+export component MemosPage inherits Rectangle {
+    background: Theme.canvas;
+    callback open-memo-settings;
+
+    public function focus-search() {
+        workspace.focus-search();
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // Management page header toolbar.
+        Rectangle {
+            background: Theme.surface;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 8px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: SharedMessages.memos;
+                        font-size: 16px;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    Caption {
+                        text: MemoState.sync-status-text;
+                    }
+                }
+
+                ActionButton {
+                    text: MemoState.view-trash
+                        ? @tr("ui.memo.back_to_active" => "Active memos")
+                        : @tr("ui.memo.view_trash" => "Trash ({0})", MemoState.trash-count);
+                    clicked => { MemoState.set-view-trash(!MemoState.view-trash); }
+                }
+
+                if MemoState.view-trash && MemoState.trash-count > 0: ActionButton {
+                    text: @tr("ui.memo.empty_trash_btn" => "Empty trash");
+                    danger: true;
+                    clicked => { MemoState.empty-trash(); }
+                }
+
+                if !MemoState.view-trash: ComboBox {
+                    width: 130px;
+                    model: [
+                        @tr("ui.memo.sort_frecency" => "Most used"),
+                        @tr("ui.memo.sort_updated" => "Recently updated"),
+                    ];
+                    current-index: MemoState.sort-mode;
+                    selected => { MemoState.set-sort-mode(self.current-index); }
+                }
+
+                if MemoState.sync-configured: ActionButton {
+                    text: MemoState.syncing
+                        ? @tr("ui.memo.syncing" => "Syncing…")
+                        : @tr("ui.memo.sync_now" => "Sync now");
+                    enabled: !MemoState.syncing;
+                    clicked => { MemoState.sync-now(); }
+                }
+
+                ActionButton {
+                    text: @tr("ui.memo.import_btn" => "Import");
+                    clicked => { MemoState.import-backup(); }
+                }
+                ActionButton {
+                    text: @tr("ui.memo.export_zip_btn" => "Export ZIP");
+                    clicked => { MemoState.export-zip(); }
+                }
+                ActionButton {
+                    text: @tr("ui.memo.export_json_btn" => "Export JSON");
+                    clicked => { MemoState.export-json(); }
+                }
+                ActionButton {
+                    text: SharedMessages.settings;
+                    clicked => { root.open-memo-settings(); }
+                }
+            }
+        }
+
+        Divider {}
+
+        workspace := MemoWorkspace {
+            vertical-stretch: 1;
+            is-floating: false;
+            list-width: 340px;
+        }
+    }
+}

@@ -22,6 +22,8 @@ pub(crate) struct UnloadGuard {
     pub emoji_visible: bool,
     pub emoji_semantic_downloading: bool,
     pub emoji_semantic_loaded: bool,
+    pub memo_panel_visible: bool,
+    pub memo_editing: bool,
     pub screenshot_active: bool,
     pub has_pins: bool,
     pub ocr_downloading: bool,
@@ -50,6 +52,8 @@ pub(crate) fn compute_unload_delay(guard: UnloadGuard) -> Option<Duration> {
         || guard.emoji_visible
         || guard.emoji_semantic_downloading
         || guard.emoji_semantic_loaded
+        || guard.memo_panel_visible
+        || guard.memo_editing
         || guard.screenshot_active
         || guard.has_pins
         || guard.ocr_downloading
@@ -101,6 +105,9 @@ impl Controller {
         if page == UiPage::Projects && !modal {
             return self.show_launcher(refresh);
         }
+        if page == UiPage::Memos && !modal {
+            return self.show_memo_panel();
+        }
         self.idle_timer.stop();
         let was_visible = {
             let mut state = self.state.borrow_mut();
@@ -111,6 +118,7 @@ impl Controller {
         };
         self.hide_launcher();
         self.hide_emoji();
+        self.hide_memo_panel();
         if !modal {
             ui.set_page(page_index(page));
         }
@@ -177,6 +185,8 @@ impl Controller {
         } else if page == UiPage::Skills {
             self.render_skills();
             self.refresh_skills();
+        } else if page == UiPage::MemosManager {
+            self.refresh_memos();
         }
         self.schedule_skills_poll();
         self.schedule_clipboard_poll();
@@ -202,6 +212,8 @@ impl Controller {
             self.refresh_skills();
         } else if changed && target == page_index(UiPage::Emoji) {
             self.sync_emoji_settings_extras();
+        } else if changed && target == page_index(UiPage::MemosManager) {
+            self.refresh_memos();
         }
         self.schedule_skills_poll();
         self.schedule_clipboard_poll();
@@ -237,7 +249,7 @@ impl Controller {
         // window must still honor `idle_seconds`.
         let last_surface = {
             let state = self.state.borrow();
-            !state.launcher_visible && !state.emoji.visible
+            !state.launcher_visible && !state.emoji.visible && !state.memos.panel_visible
         };
         self.hide_manager(last_surface);
     }
@@ -272,6 +284,8 @@ impl Controller {
             emoji_visible: state.emoji.visible,
             emoji_semantic_downloading: state.emoji.semantic_downloading,
             emoji_semantic_loaded: state.emoji.semantic_loaded,
+            memo_panel_visible: state.memos.panel_visible,
+            memo_editing: state.memos.editing,
             screenshot_active: state.screenshot.session.is_some()
                 || state.screenshot.ocr_popup.is_some()
                 || state.screenshot.capture_in_flight,

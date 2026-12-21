@@ -1,4 +1,5 @@
 use crate::Config;
+use crate::memos::{MemoCommand, MemoStatus};
 use crate::skills::{SkillsCommand, SkillsSnapshot};
 use serde::{Deserialize, Serialize};
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -15,6 +16,8 @@ pub enum UiPage {
     Clipboard,
     Screenshot,
     Emoji,
+    Memos,
+    MemosManager,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -24,6 +27,8 @@ pub enum HostCommand {
     GetConfig,
     GetSkills,
     Skills(SkillsCommand),
+    GetMemos,
+    Memo(MemoCommand),
     Clipboard(ClipboardCommand),
     /// Temporarily route this toolbox's registered shortcuts to its recorder.
     /// A matching poll renews the short lease; no persistent setting changes.
@@ -137,6 +142,8 @@ pub struct Response {
     pub shortcut_capture: Option<ShortcutCaptureState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clipboard: Option<ClipboardStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memos: Option<MemoStatus>,
 }
 impl Response {
     pub fn success(message: impl Into<String>) -> Self {

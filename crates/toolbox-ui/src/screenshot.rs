@@ -72,6 +72,7 @@ enum PendingAction {
     QuickSave,
     SaveAs,
     Pin,
+    SaveMemo,
     Ocr,
 }
 
@@ -1510,6 +1511,7 @@ impl Controller {
                 "c" | "C" => self.overlay_copy_cursor_color(surface_idx),
                 "o" | "O" => self.overlay_run_ocr(surface_idx),
                 "p" | "P" => self.overlay_pin_selection(surface_idx),
+                "m" | "M" => self.overlay_save_to_memo(surface_idx),
                 "1" => self.overlay_select_tool(surface_idx, 0),
                 "2" => self.overlay_select_tool(surface_idx, 1),
                 "3" => self.overlay_select_tool(surface_idx, 2),
@@ -1854,6 +1856,27 @@ impl Controller {
                         }
                         controller.schedule_unload();
                     }
+                    PendingAction::SaveMemo => {
+                        let title = format!(
+                            "Screenshot {}",
+                            toolbox_screenshot::io::local_timestamp_compact()
+                        );
+                        let tag = if matches!(controller.locale(), toolbox_i18n::Locale::ZhCn) {
+                            "截图".to_owned()
+                        } else {
+                            "screenshot".to_owned()
+                        };
+                        match controller.save_rgba_to_memo(&cropped, title, vec![tag]) {
+                            Ok(()) => {
+                                if restore_manager {
+                                    let _ =
+                                        controller.show(toolbox_core::UiPage::MemosManager, false);
+                                }
+                            }
+                            Err(err) => controller.error(err),
+                        }
+                        controller.schedule_unload();
+                    }
                     PendingAction::Ocr => {
                         if let Err(err) = controller.open_ocr_popup(cropped, Some(screen_pos)) {
                             controller.error(err);
@@ -1879,6 +1902,10 @@ impl Controller {
 
     pub(crate) fn overlay_pin_selection(&self, _surface_idx: usize) {
         self.finalize_live_capture(PendingAction::Pin);
+    }
+
+    pub(crate) fn overlay_save_to_memo(&self, _surface_idx: usize) {
+        self.finalize_live_capture(PendingAction::SaveMemo);
     }
 
     pub(crate) fn overlay_run_ocr(&self, _surface_idx: usize) {
@@ -2905,6 +2932,7 @@ fn connect_overlay_callbacks(overlay: &ScreenshotOverlayWindow) {
     });
     overlay.on_run_ocr(|idx| with_controller(|c| c.overlay_run_ocr(idx as usize)));
     overlay.on_pin_selection(|idx| with_controller(|c| c.overlay_pin_selection(idx as usize)));
+    overlay.on_save_to_memo(|idx| with_controller(|c| c.overlay_save_to_memo(idx as usize)));
     overlay.on_quick_save(|idx| with_controller(|c| c.overlay_quick_save(idx as usize)));
     overlay.on_save_as(|idx| with_controller(|c| c.overlay_save_as(idx as usize)));
     overlay.on_copy_and_finish(|idx| with_controller(|c| c.overlay_copy_and_finish(idx as usize)));

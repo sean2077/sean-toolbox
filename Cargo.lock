@@ -4131,6 +4131,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b330c9d1b92dfe68442ca20b009c717d5f0b1e3cf4965e62f704c3c6e95a1305"
 
 [[package]]
+name = "pinyin"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e225f595052d9c46045755be4b8d7950b6d9f3c33e0c0b74ba58f11bbfa8c64b"
+
+[[package]]
 name = "piper"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5840,8 +5846,10 @@ dependencies = [
 name = "toolbox-host"
 version = "0.5.0"
 dependencies = [
+ "arboard",
  "cc",
  "global-hotkey",
+ "image",
  "libc",
  "serde_json",
  "tempfile",
@@ -5849,11 +5857,13 @@ dependencies = [
  "toolbox-core",
  "toolbox-i18n",
  "toolbox-ipc",
+ "toolbox-memos",
  "toolbox-skills",
  "toolbox-windows",
  "tray-icon",
  "windows-sys 0.61.2",
  "winit",
+ "x11rb",
  "zbus",
 ]
 
@@ -5875,6 +5885,24 @@ dependencies = [
  "thiserror 2.0.21",
  "toolbox-core",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "toolbox-memos"
+version = "0.5.0"
+dependencies = [
+ "chrono",
+ "crc32fast",
+ "flate2",
+ "hex",
+ "image",
+ "pinyin",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toolbox-core",
+ "uuid",
 ]
 
 [[package]]
@@ -5930,6 +5958,7 @@ dependencies = [
 name = "toolbox-ui"
 version = "0.5.0"
 dependencies = [
+ "arboard",
  "cc",
  "image",
  "log",
@@ -5942,6 +5971,7 @@ dependencies = [
  "toolbox-emoji",
  "toolbox-i18n",
  "toolbox-ipc",
+ "toolbox-memos",
  "toolbox-projects",
  "toolbox-screenshot",
  "windows-sys 0.61.2",

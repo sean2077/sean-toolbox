@@ -5,6 +5,7 @@ mod emoji;
 mod i18n;
 mod launcher;
 mod lifecycle;
+mod memos;
 mod model;
 mod pin;
 mod profiles;
@@ -122,6 +123,7 @@ pub(crate) struct State {
     pub shortcut_ending: Option<u64>,
     pub applied_language: Locale,
     pub skills: skills::SkillsUiState,
+    pub memos: memos::MemosUiState,
     pub screenshot: screenshot::ScreenshotUiState,
     pub pins: pin::PinsUiState,
     pub emoji: emoji::EmojiUiState,
@@ -165,6 +167,7 @@ impl State {
             shortcut_ending: None,
             applied_language: Locale::ZhCn,
             skills: skills::SkillsUiState::default(),
+            memos: memos::MemosUiState::default(),
             screenshot: screenshot::ScreenshotUiState::default(),
             pins: pin::PinsUiState::default(),
             emoji: emoji::EmojiUiState::default(),
@@ -176,6 +179,7 @@ pub(crate) struct Controller {
     ui: slint::Weak<AppWindow>,
     launcher: slint::Weak<LauncherWindow>,
     emoji_win: slint::Weak<EmojiWindow>,
+    memo_panel: slint::Weak<MemoPanelWindow>,
     pub(crate) state: RefCell<State>,
     work: mpsc::Sender<Work>,
     pub(crate) query_generation: Arc<AtomicU64>,
@@ -188,13 +192,18 @@ pub(crate) struct Controller {
     pub(crate) profiles_model: Rc<VecModel<ProfileRow>>,
     pub(crate) skills_rows_model: Rc<VecModel<SkillListRow>>,
     pub(crate) skills_apps_model: Rc<VecModel<SkillAppRow>>,
+    pub(crate) memo_rows_model: Rc<VecModel<MemoListRow>>,
+    pub(crate) memo_tags_model: Rc<VecModel<MemoTagChip>>,
+    pub(crate) memo_code_model: Rc<VecModel<CodeLine>>,
 }
 
 impl Controller {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         ui: &AppWindow,
         launcher: &LauncherWindow,
         emoji_win: &EmojiWindow,
+        memo_panel: &MemoPanelWindow,
         work: mpsc::Sender<Work>,
         query_generation: Arc<AtomicU64>,
         revision: u64,
@@ -203,6 +212,9 @@ impl Controller {
         let profiles_model = Rc::new(VecModel::<ProfileRow>::default());
         let skills_rows_model = Rc::new(VecModel::<SkillListRow>::default());
         let skills_apps_model = Rc::new(VecModel::<SkillAppRow>::default());
+        let memo_rows_model = Rc::new(VecModel::<MemoListRow>::default());
+        let memo_tags_model = Rc::new(VecModel::<MemoTagChip>::default());
+        let memo_code_model = Rc::new(VecModel::<CodeLine>::default());
         ui.set_profiles(profiles_model.clone().into());
         let skills = ui.global::<SkillsState>();
         skills.set_rows(skills_rows_model.clone().into());
@@ -211,6 +223,7 @@ impl Controller {
             ui: ui.as_weak(),
             launcher: launcher.as_weak(),
             emoji_win: emoji_win.as_weak(),
+            memo_panel: memo_panel.as_weak(),
             state: RefCell::new(State::new(revision, visible)),
             work,
             query_generation,
@@ -223,6 +236,9 @@ impl Controller {
             profiles_model,
             skills_rows_model,
             skills_apps_model,
+            memo_rows_model,
+            memo_tags_model,
+            memo_code_model,
         }
     }
 
@@ -242,6 +258,12 @@ impl Controller {
         self.emoji_win
             .upgrade()
             .expect("Emoji window exists while controller is installed")
+    }
+
+    pub(crate) fn memo_panel(&self) -> MemoPanelWindow {
+        self.memo_panel
+            .upgrade()
+            .expect("MemoPanel exists while controller is installed")
     }
 
     pub(crate) fn send(&self, work: Work) {
@@ -343,6 +365,9 @@ impl Controller {
         self.emoji_window()
             .global::<Palette>()
             .set_color_scheme(scheme);
+        self.memo_panel()
+            .global::<Palette>()
+            .set_color_scheme(scheme);
         self.apply_native_theme();
     }
 
@@ -356,6 +381,7 @@ impl Controller {
             self.ui().window(),
             self.launcher().window(),
             self.emoji_window().window(),
+            self.memo_panel().window(),
         ] {
             window.with_winit_window(|window| window.set_theme(native));
         }
@@ -715,6 +741,10 @@ impl Controller {
                             ui.set_setting_screenshot_save_dir(path.into());
                             self.settings_changed();
                         }
+                        4 => {
+                            ui.set_setting_memos_data_dir(path.into());
+                            self.settings_changed();
+                        }
                         _ => {
                             ui.set_setting_code_path(path.into());
                             self.settings_changed();
@@ -794,6 +824,12 @@ impl Controller {
             }
             Event::SkillsLoaded(result) => self.receive_skills(result, false),
             Event::SkillsSubmitted(result) => self.receive_skills(result, true),
+            Event::MemosResponse(result) => self.receive_memos_response(result),
+            Event::ClipboardCandidate(cand) => self.receive_clipboard_candidate(cand),
+            Event::MemoImagePicked(path) => self.receive_memo_image_picked(path),
+            Event::MemoBackupPathPicked { path, action } => {
+                self.receive_memo_backup_path_picked(path, action);
+            }
             Event::SkillFolderPicked(path) => self.import_skill_folder(path),
             Event::ServerError(error) => self.error(messages::activation_failed(error)),
             Event::Ready { reply } => {
@@ -831,9 +867,11 @@ fn arguments() -> Result<(UiPage, String), String> {
                     Some("clipboard") => UiPage::Clipboard,
                     Some("screenshot") => UiPage::Screenshot,
                     Some("emoji") => UiPage::Emoji,
+                    Some("memos") => UiPage::Memos,
+                    Some("memos-manager") => UiPage::MemosManager,
                     _ => {
                         return Err(
-                            "--page expects projects/windows/settings/diagnostics/skills/clipboard/screenshot/emoji"
+                            "--page expects projects/windows/settings/diagnostics/skills/clipboard/screenshot/emoji/memos/memos-manager"
                                 .into(),
                         );
                     }
@@ -869,12 +907,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ui = AppWindow::new()?;
     let launcher = LauncherWindow::new()?;
     let emoji_win = EmojiWindow::new()?;
+    let memo_panel = MemoPanelWindow::new()?;
     #[cfg(windows)]
     {
         // The software renderer's default font fallback can omit CJK glyphs.
         ui.set_platform_font_family("Microsoft YaHei UI".into());
         launcher.set_platform_font_family("Microsoft YaHei UI".into());
         emoji_win.set_platform_font_family("Microsoft YaHei UI".into());
+        memo_panel.set_platform_font_family("Microsoft YaHei UI".into());
     }
     // `git describe` of the build, or `v<package version>` without tags.
     ui.set_version_label(env!("SEAN_TOOLBOX_VERSION").into());
@@ -882,6 +922,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.global::<Theme>().set_command_key("⌘".into());
         launcher.global::<Theme>().set_command_key("⌘".into());
         emoji_win.global::<Theme>().set_command_key("⌘".into());
+        memo_panel.global::<Theme>().set_command_key("⌘".into());
     }
     let (send, receive) = mpsc::channel();
     let query_generation = Arc::new(AtomicU64::new(0));
@@ -889,12 +930,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &ui,
         &launcher,
         &emoji_win,
+        &memo_panel,
         send,
         query_generation.clone(),
         0,
         false,
     ));
     APP.with(|app| *app.borrow_mut() = Some(controller.clone()));
+    controller.init_memo_ui();
     ui.on_navigate(|page| with_controller(|c| c.navigate(page)));
     ui.on_dismiss(|| with_controller(Controller::dismiss));
     ui.on_query_changed(|query| with_controller(|c| c.query_changed(query.into())));
@@ -1146,11 +1189,13 @@ mod tests {
             let ui = AppWindow::new().unwrap();
             let launcher = LauncherWindow::new().unwrap();
             let emoji_win = EmojiWindow::new().unwrap();
+            let memo_panel = MemoPanelWindow::new().unwrap();
             let (send, receive) = mpsc::channel();
             let controller = Controller::new(
                 &ui,
                 &launcher,
                 &emoji_win,
+                &memo_panel,
                 send,
                 Arc::new(AtomicU64::new(0)),
                 1,

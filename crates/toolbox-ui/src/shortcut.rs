@@ -43,7 +43,8 @@ impl Controller {
         if !(target == 1 && ui.get_editing() && ui.get_page() == 1
             || target == 2 && ui.get_page() == 2
             || target == 3 && (ui.get_page() == 2 || ui.get_page() == 6)
-            || target == 4 && (ui.get_page() == 2 || ui.get_page() == 7))
+            || target == 4 && (ui.get_page() == 2 || ui.get_page() == 7)
+            || target == 5 && ui.get_page() == 2)
             || !ui.get_loaded()
             || ui.get_saving()
             || ui.get_dialog_busy()
@@ -204,6 +205,8 @@ impl Controller {
             self.ui().set_setting_screenshot_hotkey_error(error);
         } else if target == 4 {
             self.ui().set_setting_emoji_hotkey_error(error);
+        } else if target == 5 {
+            self.ui().set_setting_memos_hotkey_error(error);
         } else {
             self.ui().set_setting_hotkey_error(error);
         }
@@ -237,6 +240,9 @@ impl Controller {
             ui.set_setting_emoji_hotkey(shortcut.into());
             self.settings_changed();
             ui.invoke_focus_settings_problem(8);
+        } else if session.target == 5 {
+            ui.set_setting_memos_hotkey(shortcut.into());
+            self.settings_changed();
         } else {
             ui.set_setting_hotkey(shortcut.into());
             self.settings_changed();
@@ -343,6 +349,8 @@ impl Controller {
                     ui.set_setting_screenshot_hotkey_error(error);
                 } else if session.target == 4 {
                     ui.set_setting_emoji_hotkey_error(error);
+                } else if session.target == 5 {
+                    ui.set_setting_memos_hotkey_error(error);
                 } else {
                     ui.set_setting_hotkey_error(error);
                 }

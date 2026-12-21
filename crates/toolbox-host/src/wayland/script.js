@@ -70,6 +70,10 @@ function show_emoji() {
     start_unit('sean-toolbox-show@emoji.service');
 }
 
+function show_memos() {
+    start_unit('sean-toolbox-show@memos.service');
+}
+
 function is_window_on_current_desktop(w) {
     if (w.onAllDesktops) {
         return true;
@@ -305,6 +309,14 @@ if (EMOJI) {
                           'Sean Toolbox: emoji',
                           EMOJI, show_emoji)) {
         log('could not register ' + EMOJI + ' for emoji');
+    }
+}
+
+if (MEMOS) {
+    if (!registerShortcut('Sean Toolbox: memos',
+                          'Sean Toolbox: memos',
+                          MEMOS, show_memos)) {
+        log('could not register ' + MEMOS + ' for memos');
     }
 }
 

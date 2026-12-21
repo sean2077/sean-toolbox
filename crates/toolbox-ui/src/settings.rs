@@ -135,6 +135,21 @@ impl Controller {
                 .into(),
         );
         ui.set_setting_emoji_semantic_mirror_error("".into());
+        ui.set_setting_memos_enabled(config.memos.enabled);
+        ui.set_setting_memos_hotkey(config.memos.hotkey.clone().into());
+        ui.set_setting_memos_hotkey_error("".into());
+        ui.set_setting_memos_data_dir(config.memos.data_dir.clone().unwrap_or_default().into());
+        ui.set_setting_memos_sync_repo(
+            config
+                .memos
+                .sync_repo_url
+                .clone()
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_setting_memos_sync_branch(config.memos.sync_branch.clone().into());
+        ui.set_setting_memos_sync_interval(config.memos.sync_interval_minutes.to_string().into());
+        ui.set_setting_memos_sync_error("".into());
         ui.set_settings_dirty(false);
         ui.set_settings_error("".into());
         drop(state);
@@ -174,6 +189,8 @@ impl Controller {
         config.screenshot.hotkey = ui.get_setting_screenshot_hotkey().trim().to_owned();
         config.emoji.enabled = ui.get_setting_emoji_enabled();
         config.emoji.hotkey = ui.get_setting_emoji_hotkey().trim().to_owned();
+        config.memos.enabled = ui.get_setting_memos_enabled();
+        config.memos.hotkey = ui.get_setting_memos_hotkey().trim().to_owned();
         let shortcut = shortcut_problem(
             &ui.get_setting_hotkey(),
             &config,
@@ -191,6 +208,37 @@ impl Controller {
             &config,
             config.emoji.enabled,
         );
+        let memos_shortcut = crate::model::memos_shortcut_problem(
+            &ui.get_setting_memos_hotkey(),
+            &config,
+            config.memos.enabled,
+        );
+        let memos_branch = ui.get_setting_memos_sync_branch();
+        let memos_branch_trimmed = memos_branch.trim();
+        let memos_interval_valid = ui
+            .get_setting_memos_sync_interval()
+            .trim()
+            .parse::<u32>()
+            .is_ok_and(|v| v <= 1440);
+        let memos_sync_err = if memos_branch_trimmed.is_empty()
+            || memos_branch_trimmed.contains("..")
+            || memos_branch_trimmed.contains(' ')
+            || memos_branch_trimmed.starts_with('-')
+        {
+            if matches!(locale, Locale::ZhCn) {
+                "同步分支名称无效".to_owned()
+            } else {
+                "Invalid sync branch name".to_owned()
+            }
+        } else if !memos_interval_valid {
+            if matches!(locale, Locale::ZhCn) {
+                "自动拉取间隔须为 0–1440 分钟".to_owned()
+            } else {
+                "Auto-pull interval must be 0–1440 minutes".to_owned()
+            }
+        } else {
+            String::new()
+        };
         let mirror_raw = ui.get_setting_screenshot_ocr_mirror();
         let mirror_trimmed = mirror_raw.trim();
         let mirror_valid = mirror_trimmed.is_empty()
@@ -247,6 +295,14 @@ impl Controller {
                 .unwrap_or_default()
                 .into(),
         );
+        ui.set_setting_memos_hotkey_error(
+            memos_shortcut
+                .as_ref()
+                .map(|message| message.render(locale))
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_setting_memos_sync_error(memos_sync_err.clone().into());
         ui.set_setting_screenshot_ocr_mirror_error(
             if mirror_valid {
                 String::new()
@@ -289,6 +345,8 @@ impl Controller {
         let ok = shortcut.is_none()
             && screenshot_shortcut.is_none()
             && emoji_shortcut.is_none()
+            && memos_shortcut.is_none()
+            && memos_sync_err.is_empty()
             && mirror_valid
             && emoji_mirror_valid
             && emoji_idle_valid
@@ -398,6 +456,18 @@ impl Controller {
             .map_err(|_| UiText::from(messages::config_error_emoji_idle_minutes()))?;
         let emoji_mirror = ui.get_setting_emoji_semantic_mirror().trim().to_owned();
         config.emoji.semantic_mirror = (!emoji_mirror.is_empty()).then_some(emoji_mirror);
+        config.memos.enabled = ui.get_setting_memos_enabled();
+        config.memos.hotkey = ui.get_setting_memos_hotkey().trim().to_owned();
+        let memos_dir = ui.get_setting_memos_data_dir().trim().to_owned();
+        config.memos.data_dir = (!memos_dir.is_empty()).then_some(memos_dir);
+        let memos_repo = ui.get_setting_memos_sync_repo().trim().to_owned();
+        config.memos.sync_repo_url = (!memos_repo.is_empty()).then_some(memos_repo);
+        config.memos.sync_branch = ui.get_setting_memos_sync_branch().trim().to_owned();
+        config.memos.sync_interval_minutes = ui
+            .get_setting_memos_sync_interval()
+            .trim()
+            .parse()
+            .map_err(|_| UiText::Raw("Invalid memos sync interval".into()))?;
         Ok(config)
     }
 
@@ -634,7 +704,7 @@ impl Controller {
         let spawned = slint::spawn_local(async move {
             match kind {
                 DialogKind::Browse(browse_kind) => {
-                    let handle = if browse_kind == 1 || browse_kind == 3 {
+                    let handle = if browse_kind == 1 || browse_kind == 3 || browse_kind == 4 {
                         dialog.pick_folder().await
                     } else {
                         dialog.pick_file().await

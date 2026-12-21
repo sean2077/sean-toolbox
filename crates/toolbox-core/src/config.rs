@@ -1,3 +1,4 @@
+use crate::memos::MemosConfig;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -532,6 +533,7 @@ pub struct Config {
     pub clipboard: ClipboardSyncConfig,
     pub screenshot: ScreenshotConfig,
     pub emoji: EmojiConfig,
+    pub memos: MemosConfig,
 }
 
 impl Default for Config {
@@ -545,6 +547,7 @@ impl Default for Config {
             clipboard: ClipboardSyncConfig::default(),
             screenshot: ScreenshotConfig::default(),
             emoji: EmojiConfig::default(),
+            memos: MemosConfig::default(),
         }
     }
 }
@@ -597,6 +600,8 @@ struct GroupedConfig {
     screenshot: ScreenshotConfig,
     #[serde(default)]
     emoji: EmojiConfig,
+    #[serde(default)]
+    memos: MemosConfig,
 }
 
 impl From<GroupedConfig> for Config {
@@ -610,6 +615,7 @@ impl From<GroupedConfig> for Config {
             clipboard: config.clipboard,
             screenshot: config.screenshot,
             emoji: config.emoji,
+            memos: config.memos,
         }
     }
 }
@@ -633,6 +639,8 @@ struct LegacyConfig {
     screenshot: ScreenshotConfig,
     #[serde(default)]
     emoji: EmojiConfig,
+    #[serde(default)]
+    memos: MemosConfig,
 }
 
 impl Default for LegacyConfig {
@@ -652,6 +660,7 @@ impl Default for LegacyConfig {
             clipboard: config.clipboard,
             screenshot: config.screenshot,
             emoji: config.emoji,
+            memos: config.memos,
         }
     }
 }
@@ -680,6 +689,7 @@ impl From<LegacyConfig> for Config {
             clipboard: config.clipboard,
             screenshot: config.screenshot,
             emoji: config.emoji,
+            memos: config.memos,
         };
         // Version 1 files are the last flat layout; a missing version stays
         // invalid instead of being silently adopted.
@@ -736,6 +746,8 @@ pub enum ConfigError {
     ScreenshotShortcut(String),
     /// The emoji picker shortcut does not parse; carries the parser reason.
     EmojiShortcut(String),
+    /// The memos shortcut does not parse; carries the parser reason.
+    MemosShortcut(String),
     /// A profile shortcut does not parse: profile id and parser reason.
     ProfileShortcut(String, String),
     QuakeDimensions(String),
@@ -750,6 +762,10 @@ pub enum ConfigError {
     InvalidOcrSystemLanguage,
     InvalidEmojiSemanticMirror,
     InvalidEmojiIdleMinutes,
+    InvalidMemosDataDir,
+    InvalidMemosSyncRepo,
+    InvalidMemosSyncBranch,
+    InvalidMemosSyncInterval,
     Clipboard(ClipboardConfigError),
 }
 
@@ -765,6 +781,7 @@ impl std::fmt::Display for ConfigError {
             Self::LauncherShortcut(error)
             | Self::ScreenshotShortcut(error)
             | Self::EmojiShortcut(error)
+            | Self::MemosShortcut(error)
             | Self::ProfileShortcut(_, error) => f.write_str(error),
             Self::QuakeDimensions(id) => write!(
                 f,
@@ -782,6 +799,12 @@ impl std::fmt::Display for ConfigError {
             Self::InvalidEmojiSemanticMirror => f.write_str("Invalid Emoji semantic mirror URL"),
             Self::InvalidEmojiIdleMinutes => {
                 f.write_str("Emoji semantic idle timeout must be between 0 and 120 minutes")
+            }
+            Self::InvalidMemosDataDir => f.write_str("Invalid memos data directory"),
+            Self::InvalidMemosSyncRepo => f.write_str("Invalid memos sync repository URL"),
+            Self::InvalidMemosSyncBranch => f.write_str("Invalid memos sync branch"),
+            Self::InvalidMemosSyncInterval => {
+                f.write_str("Memos sync interval must be between 0 and 1440 minutes")
             }
             Self::Clipboard(reason) => write!(f, "Clipboard: {reason}"),
         }
@@ -826,6 +849,43 @@ impl Config {
                     self.screenshot.hotkey.clone(),
                 ));
             }
+        }
+        if !self.memos.hotkey.is_empty() {
+            let memo_key =
+                HotkeySpec::parse(&self.memos.hotkey).map_err(ConfigError::MemosShortcut)?;
+            if self.memos.enabled && !hotkeys.insert(memo_key.canonical()) {
+                return Err(ConfigError::DuplicateShortcut(self.memos.hotkey.clone()));
+            }
+        }
+        if self
+            .memos
+            .data_dir
+            .as_ref()
+            .is_some_and(|s| s.contains('\0') || s.len() > 4096)
+        {
+            return Err(ConfigError::InvalidMemosDataDir);
+        }
+        if self.memos.sync_repo_url.as_ref().is_some_and(|s| {
+            let trimmed = s.trim();
+            !trimmed.is_empty()
+                && (trimmed.len() > 512
+                    || trimmed.starts_with('-')
+                    || trimmed.bytes().any(|b| b == 0 || b.is_ascii_control()))
+        }) {
+            return Err(ConfigError::InvalidMemosSyncRepo);
+        }
+        let branch = self.memos.sync_branch.trim();
+        if branch.is_empty()
+            || branch.len() > 128
+            || branch.starts_with('-')
+            || branch.contains("..")
+            || branch.contains(' ')
+            || branch.bytes().any(|b| b == 0 || b.is_ascii_control())
+        {
+            return Err(ConfigError::InvalidMemosSyncBranch);
+        }
+        if self.memos.sync_interval_minutes > 1440 {
+            return Err(ConfigError::InvalidMemosSyncInterval);
         }
         if self
             .screenshot
@@ -1572,6 +1632,31 @@ mod tests {
         assert!(parsed.clipboard.enabled);
         assert_eq!(parsed.clipboard.role, ClipboardRole::Connect);
         assert_eq!(serde_json::to_value(&parsed).unwrap()["schema_version"], 2);
+    }
+
+    #[test]
+    fn memos_config_defaults_unbound_and_validates_fields() {
+        let mut config = Config::default();
+        assert!(config.memos.enabled);
+        assert!(config.memos.hotkey.is_empty());
+        assert_eq!(config.memos.sync_branch, "main");
+        assert_eq!(config.memos.sync_interval_minutes, 10);
+        assert!(config.check().is_ok());
+
+        config.memos.hotkey = config.projects.hotkey.clone();
+        assert!(matches!(
+            config.check(),
+            Err(ConfigError::DuplicateShortcut(_))
+        ));
+        config.memos.hotkey = "Ctrl+Alt+M".into();
+        assert!(config.check().is_ok());
+
+        config.memos.sync_branch = "bad..branch".into();
+        assert_eq!(config.check(), Err(ConfigError::InvalidMemosSyncBranch));
+        config.memos.sync_branch = "main".into();
+
+        config.memos.sync_interval_minutes = 2000;
+        assert_eq!(config.check(), Err(ConfigError::InvalidMemosSyncInterval));
     }
 
     #[test]

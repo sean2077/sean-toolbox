@@ -434,6 +434,30 @@ sean-toolbox clipboard resume
 - 左键拖拽移动窗口；滚轮缩放（25%–400%）；`Ctrl + 滚轮` 调整透明度（25%–100%）。
 - 双击或 `Esc` 关闭贴图；`Ctrl+C` 复制、`Ctrl+S` 另存为、`O` 离线识别文字/二维码、`0` 还原 100%。
 - 右键菜单提供复制、另存为、识别、还原尺寸、透明度预设与关闭。
+- 截图工具栏（快捷键 `M`）与贴图右键菜单均支持“存入备忘快贴”，将当前图像直接收藏为图片备忘。
+
+## 备忘快贴
+
+在“设置 → 备忘快贴”中录制一个全局快捷键（默认留空，不抢占系统热键），也可以从托盘菜单点击“备忘快贴”或运行 `sean-toolbox memo` 唤出置顶浮动面板；管理窗口侧栏的“备忘快贴”页用于大屏整理、回收站恢复、导入导出与同步管理。
+
+### 面板操作与快捷键
+
+- **检索与筛选**：支持按备注标题、正文、`#标签` 以及中文全拼/首字母搜索，按类型（全部/文本/代码/图片）与标签快速筛选；默认按置顶优先 + 使用频次/最近使用（Frecency）排序。
+- **一键快贴**：`Enter` 或双击条目写入剪贴板、收起面板并自动模拟粘贴（Windows `SendInput`、macOS `CGEvent`、Linux X11 `XTest`；Linux Wayland 通过 XDG `RemoteDesktop` Portal 持久授权模拟 `Ctrl+V`，未授权时自动降级为仅复制）；`Shift+Enter` 模拟 `Ctrl+Shift+V`（适合终端）；`Ctrl+C` 仅复制不粘贴；`Alt+1`–`Alt+9` 直接快贴前 9 条。
+- **剪贴板直录**：剪贴板中有尚未收录的新文本或图片时，面板顶部显示轻提示条，支持一键“直接记录（`Ctrl+D`）”或“编辑后保存”；在搜索框中按 `Ctrl+V` 遇到剪贴板图片时自动进入新建图片备忘；`Ctrl+N` 新建、`Ctrl+E` 编辑、`Ctrl+P` 置顶、`Esc` 分级返回（退出编辑 → 清空搜索 → 隐藏面板）。
+- **隐私、模板与防误删**：
+  - 标记“敏感”的条目在列表与预览中默认打码（`••••`），点击“显示明文”才可见；标记“敏感”或“仅本机”的条目快贴时自动跳过跨机剪贴板广播。
+  - 按条目开启“模板变量”后，粘贴/复制时自动展开 `{{date}}`、`{{time}}`、`{{datetime}}`、`{{clipboard}}`。
+  - 限制单条文本 ≤ 512 KiB、单张图片 ≤ 20 MiB；删除进入回收站并弹出短时撤销条，主窗口可恢复或彻底清除。
+
+### GitHub 私有仓库同步与备份
+
+在“设置 → 备忘快贴”填写 GitHub **私有仓库**地址（SSH 或已配置系统凭证的 HTTPS，复用本机 `git` CLI，不在配置中保存 PAT）和分支名（默认 `main`）：
+
+- 同步树采用一文件一条目（`items/<uuid>.json`）+ 内容寻址图片（`images/<sha256>.png`）；本机使用频次（`usage.json`）与标记为“仅本机（`local_only`）”的条目保存在独立本地目录，绝不推送到仓库。
+- 宿主启动拉取一次、运行中默认每 10 分钟定时拉取（设为 `0` 关闭定时），本地增删改防抖 5 秒自动提交并推送；离线时不影响本地使用。
+- 两台设备离线改了同一条备忘时，程序自动按较新 `updated_at` 保留原 ID，较旧版本另存为带 `#冲突副本` 标签的新条目，永不遗留 Git 冲突标记。
+- 主窗口同时提供自有格式 ZIP（含图片）和 JSON 导入导出，导入按内容哈希自动去重合并。
 
 ## Emoji 智能搜索
 
@@ -474,8 +498,15 @@ sean-toolbox show settings                打开设置
 sean-toolbox show diagnostics             打开运行状态
 sean-toolbox show skills                  打开 Skills 管理
 sean-toolbox show clipboard               打开跨机剪贴板
+sean-toolbox show memos                   打开备忘快贴浮动面板
+sean-toolbox show memos-manager           打开主界面的“备忘快贴”管理页
 sean-toolbox screenshot                   启动交互式截图（等同 show screenshot）
 sean-toolbox emoji                        打开 Emoji 智能搜索浮窗（等同 show emoji）
+sean-toolbox memo                         打开备忘快贴浮动面板
+sean-toolbox memo status                  输出备忘快贴与同步状态
+sean-toolbox memo sync                    立即执行一次 GitHub 备忘同步
+sean-toolbox memo add "文本" [--title T] [--tag TAG]... [--code LANG] [--file PATH] [--image PATH] [--sensitive] [--local] [--pin] [--template]
+                                         从参数、文件、图片或标准输入新增备忘
 sean-toolbox --background                 启动常驻宿主
 sean-toolbox toggle vscode                切换 id 为 vscode 的应用
 sean-toolbox launch vscode                仅启动 id 为 vscode 的应用，不切换窗口

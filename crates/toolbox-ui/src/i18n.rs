@@ -41,7 +41,8 @@ impl From<ConfigError> for UiText {
             ConfigError::IdleTimeout => messages::invalid_idle_timeout(),
             ConfigError::LauncherShortcut(_)
             | ConfigError::ScreenshotShortcut(_)
-            | ConfigError::EmojiShortcut(_) => messages::shortcut_supported_keys(),
+            | ConfigError::EmojiShortcut(_)
+            | ConfigError::MemosShortcut(_) => messages::shortcut_supported_keys(),
             ConfigError::ProfileShortcut(id, _) => messages::config_error_profile_shortcut(id),
             ConfigError::QuakeDimensions(id) => messages::config_error_quake_dimensions(id),
             ConfigError::InvalidProfileId(id) => messages::config_error_profile_id(id),
@@ -59,6 +60,10 @@ impl From<ConfigError> for UiText {
                 messages::config_error_emoji_semantic_mirror()
             }
             ConfigError::InvalidEmojiIdleMinutes => messages::config_error_emoji_idle_minutes(),
+            ConfigError::InvalidMemosDataDir
+            | ConfigError::InvalidMemosSyncRepo
+            | ConfigError::InvalidMemosSyncBranch
+            | ConfigError::InvalidMemosSyncInterval => return UiText::Raw(error.to_string()),
             ConfigError::Clipboard(error) => match error {
                 ClipboardConfigError::InvalidMaxTransferBytes => {
                     messages::config_error_clipboard_max_transfer()

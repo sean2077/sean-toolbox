@@ -139,6 +139,22 @@ pub struct Status {
     pub suspended_by: Option<String>,
 }
 
+/// Cloneable lightweight handle to suppress broadcasting specific local
+/// clipboard payloads (such as sensitive or local-only memos) to the peer.
+#[derive(Clone)]
+pub struct Suppressor {
+    events: Sender<Event>,
+}
+
+impl Suppressor {
+    pub fn suppress_local_content(&self, content: ClipboardContent) {
+        let (ack, applied) = mpsc::channel();
+        if self.events.send(Event::SuppressLocal(content, ack)).is_ok() {
+            let _ = applied.recv_timeout(Duration::from_millis(250));
+        }
+    }
+}
+
 pub struct Handle {
     status: Arc<Mutex<Status>>,
     stop: Arc<AtomicBool>,
@@ -170,6 +186,18 @@ impl Handle {
         let (ack, applied) = mpsc::channel();
         if self.events.send(Event::ManualSuspend(paused, ack)).is_ok() {
             let _ = applied.recv_timeout(Duration::from_millis(250));
+        }
+    }
+
+    /// Suppress forwarding the specified local clipboard content to the remote
+    /// peer for a short window (used for sensitive or local-only memos).
+    pub fn suppress_local_content(&self, content: ClipboardContent) {
+        self.suppressor().suppress_local_content(content);
+    }
+
+    pub fn suppressor(&self) -> Suppressor {
+        Suppressor {
+            events: self.events.clone(),
         }
     }
 
@@ -365,6 +393,7 @@ enum Event {
     SendDone(String, SendOutcome),
     RemoteSession(Option<String>),
     ManualSuspend(bool, Sender<()>),
+    SuppressLocal(ClipboardContent, Sender<()>),
     ClearCache,
     Stop,
 }
@@ -977,6 +1006,10 @@ impl Worker {
             Event::RemoteSession(session) => self.remote_session_changed(session),
             Event::ManualSuspend(paused, ack) => {
                 self.set_manual_suspend(paused);
+                let _ = ack.send(());
+            }
+            Event::SuppressLocal(content, ack) => {
+                self.guard.suppress_local(&content, Instant::now());
                 let _ = ack.send(());
             }
             Event::ClearCache => {
