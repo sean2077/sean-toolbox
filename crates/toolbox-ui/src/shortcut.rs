@@ -41,7 +41,9 @@ impl Controller {
         self.end_shortcut_capture();
         let ui = self.ui();
         if !(target == 1 && ui.get_editing() && ui.get_page() == 1
-            || (target == 2 || target == 3 || target == 4) && ui.get_page() == 2)
+            || target == 2 && ui.get_page() == 2
+            || target == 3 && (ui.get_page() == 2 || ui.get_page() == 6)
+            || target == 4 && (ui.get_page() == 2 || ui.get_page() == 7))
             || !ui.get_loaded()
             || ui.get_saving()
             || ui.get_dialog_busy()

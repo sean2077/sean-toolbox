@@ -606,7 +606,7 @@ pub fn page_index(page: UiPage) -> i32 {
         UiPage::Skills => 4,
         UiPage::Clipboard => 5,
         UiPage::Screenshot => 6,
-        UiPage::Emoji => 2,
+        UiPage::Emoji => 7,
     }
 }
 pub fn page_from_index(index: i32) -> UiPage {
@@ -617,6 +617,7 @@ pub fn page_from_index(index: i32) -> UiPage {
         4 => UiPage::Skills,
         5 => UiPage::Clipboard,
         6 => UiPage::Screenshot,
+        7 => UiPage::Emoji,
         _ => UiPage::Projects,
     }
 }
