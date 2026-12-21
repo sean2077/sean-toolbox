@@ -74,12 +74,6 @@ pub enum DialogKind {
     SkillImport,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OcrTarget {
-    Overlay(usize),
-    Pin(i32),
-}
-
 pub enum Work {
     Load {
         force: bool,
@@ -119,14 +113,15 @@ pub enum Work {
     OpenTarget(String),
     RunOcr {
         request_id: u64,
-        target: OcrTarget,
         image: image::RgbaImage,
+        options: toolbox_screenshot::OcrRunOptions,
     },
-    DownloadOcrModel {
+    DownloadOcrPacks {
+        packs: Vec<toolbox_screenshot::OcrPackId>,
         mirror: Option<String>,
         cancel: Arc<AtomicBool>,
     },
-    UnloadOcrEngine,
+    UnloadOcrEngine(Option<toolbox_screenshot::OcrPackId>),
     /// Pre-warm the offline emoji semantic engine in the background.
     WarmEmojiSemantic,
     /// Run offline semantic search for an emoji query on the dedicated worker lane.
@@ -186,13 +181,16 @@ pub enum Event {
     Exported(Result<Option<PathBuf>, UiText>),
     LinkOpened(Result<(), UiText>),
     OcrDownloadProgress {
+        pack: toolbox_screenshot::OcrPackId,
         percent: i32,
         file: String,
     },
-    OcrDownloadDone(Result<toolbox_screenshot::OcrModelInfo, String>),
+    OcrDownloadDone {
+        packs: Vec<toolbox_screenshot::OcrPackId>,
+        result: Result<Vec<toolbox_screenshot::OcrPackStatus>, String>,
+    },
     OcrResult {
         request_id: u64,
-        target: OcrTarget,
         result: Result<toolbox_screenshot::OcrOutput, String>,
     },
     EmojiSemanticReady(bool),
@@ -248,10 +246,10 @@ struct ShortcutWork {
 enum OcrWork {
     Recognize {
         request_id: u64,
-        target: OcrTarget,
         image: image::RgbaImage,
+        options: toolbox_screenshot::OcrRunOptions,
     },
-    Unload,
+    Unload(Option<toolbox_screenshot::OcrPackId>),
 }
 
 enum EmojiWork {
@@ -335,18 +333,18 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
             }
             Work::RunOcr {
                 request_id,
-                target,
                 image,
+                options,
             } => {
                 let _ = ocr_tx.send(OcrWork::Recognize {
                     request_id,
-                    target,
                     image,
+                    options,
                 });
                 continue;
             }
-            Work::UnloadOcrEngine => {
-                let _ = ocr_tx.send(OcrWork::Unload);
+            Work::UnloadOcrEngine(pack) => {
+                let _ = ocr_tx.send(OcrWork::Unload(pack));
                 continue;
             }
             Work::WarmEmojiSemantic => {
@@ -403,30 +401,38 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
                     });
                 continue;
             }
-            Work::DownloadOcrModel { mirror, cancel } => {
+            Work::DownloadOcrPacks {
+                packs,
+                mirror,
+                cancel,
+            } => {
                 let _ = thread::Builder::new()
                     .name("toolbox-ui-ocr-download".into())
                     .spawn(move || {
                         let root = toolbox_screenshot::default_models_root();
                         let mut last_pct = -1i32;
-                        let result = toolbox_screenshot::download_models(
+                        let mut last_pack = None;
+                        let result = toolbox_screenshot::download_packs(
                             &root,
+                            &packs,
                             mirror.as_deref(),
                             &cancel,
                             |progress| {
                                 let pct = (progress.downloaded_bytes.saturating_mul(100))
                                     .checked_div(progress.total_bytes)
                                     .map_or(0, |v| v.min(100) as i32);
-                                if pct != last_pct {
+                                if pct != last_pct || last_pack != Some(progress.current_pack) {
                                     last_pct = pct;
+                                    last_pack = Some(progress.current_pack);
                                     crate::post(Event::OcrDownloadProgress {
+                                        pack: progress.current_pack,
                                         percent: pct,
                                         file: progress.current_file,
                                     });
                                 }
                             },
                         );
-                        crate::post(Event::OcrDownloadDone(result));
+                        crate::post(Event::OcrDownloadDone { packs, result });
                     });
                 continue;
             }
@@ -580,17 +586,14 @@ fn run_ocr(receiver: Receiver<OcrWork>) {
         match work {
             OcrWork::Recognize {
                 request_id,
-                target,
                 image,
+                options,
             } => {
-                let result = runner.recognize(&image);
-                crate::post(Event::OcrResult {
-                    request_id,
-                    target,
-                    result,
-                });
+                let result = runner.recognize(&image, &options);
+                crate::post(Event::OcrResult { request_id, result });
             }
-            OcrWork::Unload => runner.unload(),
+            OcrWork::Unload(Some(pack)) => runner.unload_if_pack(pack),
+            OcrWork::Unload(None) => runner.unload(),
         }
     }
 }

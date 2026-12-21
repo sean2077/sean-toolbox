@@ -356,6 +356,83 @@ pub enum ScreenshotFormat {
     Jpeg,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OcrModel {
+    #[default]
+    #[serde(rename = "ppocrv6-medium")]
+    PpOcrV6Medium,
+    #[serde(rename = "ppocrv6-small")]
+    PpOcrV6Small,
+    #[serde(rename = "ppocrv6-tiny")]
+    PpOcrV6Tiny,
+    #[serde(rename = "ppocrv5-mobile")]
+    PpOcrV5Mobile,
+    #[serde(rename = "ppocrv5-server")]
+    PpOcrV5Server,
+    #[serde(rename = "system-native")]
+    SystemNative,
+}
+
+impl OcrModel {
+    pub const ALL: &'static [Self] = &[
+        Self::PpOcrV6Medium,
+        Self::PpOcrV6Small,
+        Self::PpOcrV6Tiny,
+        Self::PpOcrV5Mobile,
+        Self::PpOcrV5Server,
+        Self::SystemNative,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::PpOcrV6Medium => "ppocrv6-medium",
+            Self::PpOcrV6Small => "ppocrv6-small",
+            Self::PpOcrV6Tiny => "ppocrv6-tiny",
+            Self::PpOcrV5Mobile => "ppocrv5-mobile",
+            Self::PpOcrV5Server => "ppocrv5-server",
+            Self::SystemNative => "system-native",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "ppocrv6-medium" => Some(Self::PpOcrV6Medium),
+            "ppocrv6-small" => Some(Self::PpOcrV6Small),
+            "ppocrv6-tiny" => Some(Self::PpOcrV6Tiny),
+            "ppocrv5-mobile" => Some(Self::PpOcrV5Mobile),
+            "ppocrv5-server" => Some(Self::PpOcrV5Server),
+            "system-native" => Some(Self::SystemNative),
+            _ => None,
+        }
+    }
+
+    pub fn is_paddle(self) -> bool {
+        !matches!(self, Self::SystemNative)
+    }
+
+    pub fn is_available_on(self, platform: Platform) -> bool {
+        match self {
+            Self::SystemNative => matches!(platform, Platform::Windows | Platform::Macos),
+            _ => true,
+        }
+    }
+
+    pub fn is_available_here(self) -> bool {
+        self.is_available_on(Platform::current())
+    }
+
+    /// Resolve a configured model for `platform`. Returns `(effective_model, fell_back)`
+    /// where `fell_back` is `true` when `SystemNative` is configured on Linux and
+    /// transparently falls back to `PpOcrV6Medium`.
+    pub fn resolve_for(self, platform: Platform) -> (Self, bool) {
+        if self.is_available_on(platform) {
+            (self, false)
+        } else {
+            (Self::PpOcrV6Medium, true)
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ScreenshotConfig {
@@ -363,6 +440,14 @@ pub struct ScreenshotConfig {
     pub hotkey: String,
     pub quick_save_dir: Option<String>,
     pub quick_save_format: ScreenshotFormat,
+    /// Selected default OCR engine/model.
+    pub ocr_model: OcrModel,
+    /// Enable optional page-level orientation correction (0/90/180/270°) for PaddleOCR.
+    pub ocr_doc_orientation: bool,
+    /// Enable optional text-line orientation correction (0/180°) for PaddleOCR.
+    pub ocr_textline_orientation: bool,
+    /// Optional BCP-47 language override for system-native OCR (Windows).
+    pub ocr_system_language: Option<String>,
     /// Optional Hugging Face mirror base URL for offline OCR model downloads.
     pub ocr_mirror: Option<String>,
 }
@@ -374,6 +459,10 @@ impl Default for ScreenshotConfig {
             hotkey: "Ctrl+Alt+A".into(),
             quick_save_dir: None,
             quick_save_format: ScreenshotFormat::Png,
+            ocr_model: OcrModel::default(),
+            ocr_doc_orientation: false,
+            ocr_textline_orientation: false,
+            ocr_system_language: None,
             ocr_mirror: None,
         }
     }
@@ -658,6 +747,7 @@ pub enum ConfigError {
     InvalidVsCodePath,
     InvalidScreenshotSaveDir,
     InvalidOcrMirror,
+    InvalidOcrSystemLanguage,
     InvalidEmojiSemanticMirror,
     InvalidEmojiIdleMinutes,
     Clipboard(ClipboardConfigError),
@@ -688,6 +778,7 @@ impl std::fmt::Display for ConfigError {
             Self::InvalidVsCodePath => f.write_str("Invalid VS Code override"),
             Self::InvalidScreenshotSaveDir => f.write_str("Invalid screenshot save directory"),
             Self::InvalidOcrMirror => f.write_str("Invalid OCR mirror URL"),
+            Self::InvalidOcrSystemLanguage => f.write_str("Invalid system OCR language tag"),
             Self::InvalidEmojiSemanticMirror => f.write_str("Invalid Emoji semantic mirror URL"),
             Self::InvalidEmojiIdleMinutes => {
                 f.write_str("Emoji semantic idle timeout must be between 0 and 120 minutes")
@@ -752,6 +843,21 @@ impl Config {
                     || trimmed.bytes().any(|b| b == 0 || b.is_ascii_control()))
         }) {
             return Err(ConfigError::InvalidOcrMirror);
+        }
+        if self
+            .screenshot
+            .ocr_system_language
+            .as_ref()
+            .is_some_and(|s| {
+                let trimmed = s.trim();
+                !trimmed.is_empty()
+                    && (trimmed.len() > 35
+                        || !trimmed
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+            })
+        {
+            return Err(ConfigError::InvalidOcrSystemLanguage);
         }
         if !self.emoji.hotkey.is_empty() {
             let emoji_key =
@@ -1412,6 +1518,48 @@ mod tests {
         assert_eq!(config.check(), Err(ConfigError::InvalidOcrMirror));
         config.screenshot.ocr_mirror = Some("https://hf-mirror.com".into());
         assert!(config.check().is_ok());
+
+        // OCR model defaults and cross-platform resolution.
+        assert_eq!(config.screenshot.ocr_model, OcrModel::PpOcrV6Medium);
+        assert!(!config.screenshot.ocr_doc_orientation);
+        assert!(!config.screenshot.ocr_textline_orientation);
+        assert_eq!(
+            OcrModel::SystemNative.resolve_for(Platform::Linux),
+            (OcrModel::PpOcrV6Medium, true)
+        );
+        assert_eq!(
+            OcrModel::SystemNative.resolve_for(Platform::Windows),
+            (OcrModel::SystemNative, false)
+        );
+        assert_eq!(
+            OcrModel::SystemNative.resolve_for(Platform::Macos),
+            (OcrModel::SystemNative, false)
+        );
+
+        // System OCR language tag validation.
+        config.screenshot.ocr_system_language = Some("zh-Hans-CN".into());
+        assert!(config.check().is_ok());
+        config.screenshot.ocr_system_language = Some("bad lang!".into());
+        assert_eq!(config.check(), Err(ConfigError::InvalidOcrSystemLanguage));
+        config.screenshot.ocr_system_language = None;
+        assert!(config.check().is_ok());
+
+        // Legacy screenshot section without ocr_model deserializes cleanly to defaults.
+        let legacy_ss: Config = serde_json::from_str(
+            r#"{"schema_version":2,"screenshot":{"enabled":true,"hotkey":"Ctrl+Alt+A","quick_save_format":"png"}}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy_ss.screenshot.ocr_model, OcrModel::PpOcrV6Medium);
+        assert!(!legacy_ss.screenshot.ocr_doc_orientation);
+        assert!(!legacy_ss.screenshot.ocr_textline_orientation);
+
+        // Every OcrModel round-trips via id and serde.
+        for model in OcrModel::ALL {
+            assert_eq!(OcrModel::from_id(model.id()), Some(*model));
+            let json = serde_json::to_string(model).unwrap();
+            assert_eq!(json, format!("\"{}\"", model.id()));
+            assert_eq!(serde_json::from_str::<OcrModel>(&json).unwrap(), *model);
+        }
     }
 
     #[test]
