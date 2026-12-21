@@ -1,4 +1,4 @@
-import { LineEdit, TextEdit, Spinner } from "std-widgets.slint";
+import { ComboBox, LineEdit, TextEdit, Spinner } from "std-widgets.slint";
 import { Hint } from "components.slint";
 
 component IconToolButton inherits Rectangle {
@@ -564,10 +564,10 @@ export component OcrResultWindow inherits Window {
     no-frame: true;
     always-on-top: true;
     background: #141923;
-    preferred-width: 420px;
-    preferred-height: 340px;
-    min-width: 320px;
-    min-height: 220px;
+    preferred-width: 500px;
+    preferred-height: 360px;
+    min-width: 380px;
+    min-height: 240px;
 
     in property <string> platform-font-family;
     default-font-family: root.platform-font-family;
@@ -577,11 +577,15 @@ export component OcrResultWindow inherits Window {
     in property <int> ocr-state: 0;
     in property <int> ocr-download-percent: 0;
     in property <string> ocr-status-text;
+    in property <string> download-button-label;
+    in property <[string]> model-labels;
+    in-out property <int> selected-model-index: 0;
     in-out property <string> ocr-result-text;
     in property <string> qr-result-text;
     in property <bool> qr-is-url: false;
 
     callback drag-window();
+    callback select-ocr-model(int);
     callback download-ocr-model();
     callback cancel-ocr-download();
     callback retry-ocr();
@@ -633,6 +637,16 @@ export component OcrResultWindow inherits Window {
                             font-weight: 600;
                             horizontal-stretch: 1;
                             vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        ComboBox {
+                            width: 190px;
+                            height: 28px;
+                            model: root.model-labels;
+                            current-index <=> root.selected-model-index;
+                            enabled: root.ocr-state != 2;
+                            accessible-label: @tr("ui.screenshot.ocr_model_switcher" => "OCR model");
+                            selected => { root.select-ocr-model(self.current-index); }
                         }
                         IconToolButton {
                             icon: @image-url("icons/close.svg");
@@ -709,7 +723,7 @@ export component OcrResultWindow inherits Window {
                             background: #2563EB;
                             HorizontalLayout {
                                 padding-left: 14px; padding-right: 14px;
-                                Text { text: @tr("ui.screenshot.download_ocr" => "Download Offline OCR Model (~30 MB)"); color: #FFFFFF; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                Text { text: root.download-button-label; color: #FFFFFF; font-size: 12px; font-weight: 600; vertical-alignment: center; }
                             }
                             TouchArea { mouse-cursor: pointer; clicked => { root.download-ocr-model(); } }
                         }
@@ -763,7 +777,7 @@ export component OcrResultWindow inherits Window {
                         spacing: 8px;
                         Spinner { indeterminate: true; width: 20px; height: 20px; }
                         Text {
-                            text: @tr("ui.screenshot.ocr_running" => "Recognizing text offline…");
+                            text: root.ocr-status-text;
                             color: #E2E8F0;
                             font-size: 12px;
                             vertical-alignment: center;

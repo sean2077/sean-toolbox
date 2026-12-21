@@ -2,17 +2,13 @@
 //! captures with smooth scroll zoom, opacity adjustment, native drag,
 //! right-click copy/save/OCR/close, and double-click / Esc dismissal.
 
-use crate::{
-    Controller, PinWindow, with_controller,
-    worker::{OcrTarget, Work},
-};
+use crate::{Controller, PinWindow, with_controller};
 use slint::{
     ComponentHandle, Rgba8Pixel, SharedPixelBuffer, Timer,
     winit_030::{WinitWindowAccessor, winit},
 };
 use std::time::Duration;
 use toolbox_i18n::messages;
-use toolbox_screenshot::OcrOutput;
 
 pub(crate) struct PinInstance {
     pub id: i32,
@@ -259,86 +255,26 @@ impl Controller {
     }
 
     pub(crate) fn pin_run_ocr(&self, pin_id: i32) {
-        let img = self
+        let info = self
             .state
             .borrow()
             .pins
             .pins
             .iter()
             .find(|p| p.id == pin_id)
-            .map(|p| p.image.clone());
-        let Some(img) = img else {
+            .map(|p| {
+                let pos = p
+                    .window
+                    .window()
+                    .with_winit_window(|w| w.outer_position().ok().map(|pt| (pt.x + 24, pt.y + 24)))
+                    .flatten();
+                (p.image.clone(), pos)
+            });
+        let Some((img, screen_pos)) = info else {
             return;
         };
-
-        let qr_results = toolbox_screenshot::decode_qr_codes(&img);
-        let root = toolbox_screenshot::default_models_root();
-        let status = toolbox_screenshot::model_status(&root);
-
-        if !status.installed {
-            if let Some(first_qr) = qr_results.first() {
-                if let Some(pin) = self
-                    .state
-                    .borrow()
-                    .pins
-                    .pins
-                    .iter()
-                    .find(|p| p.id == pin_id)
-                {
-                    pin.window.set_ocr_text(first_qr.content.clone().into());
-                    pin.window.set_ocr_visible(true);
-                }
-            } else {
-                self.show_pin_hud(pin_id, messages::ocr_model_required().render(self.locale()));
-            }
-            return;
-        }
-
-        self.show_pin_hud(pin_id, messages::ocr_running().render(self.locale()));
-        let req_id = {
-            let mut state = self.state.borrow_mut();
-            state.screenshot.ocr_next_request_id += 1;
-            state.screenshot.ocr_next_request_id
-        };
-        self.send(Work::RunOcr {
-            request_id: req_id,
-            target: OcrTarget::Pin(pin_id),
-            image: img,
-        });
-    }
-
-    pub(crate) fn receive_pin_ocr_result(&self, pin_id: i32, result: Result<OcrOutput, String>) {
-        match result {
-            Ok(output) => {
-                let text = if output.full_text.is_empty() {
-                    messages::ocr_no_text_found().render(self.locale())
-                } else {
-                    output.full_text
-                };
-                if let Some(pin) = self
-                    .state
-                    .borrow()
-                    .pins
-                    .pins
-                    .iter()
-                    .find(|p| p.id == pin_id)
-                {
-                    pin.window.set_ocr_text(text.into());
-                    pin.window.set_ocr_visible(true);
-                    pin.window.set_hud_text("".into());
-                }
-            }
-            Err(err) => self.show_pin_hud(pin_id, err),
-        }
-    }
-
-    pub(crate) fn pin_copy_ocr(&self, pin_id: i32, text: String) {
-        match toolbox_screenshot::copy_text_to_clipboard(&text) {
-            Ok(()) => self.show_pin_hud(
-                pin_id,
-                messages::screenshot_text_copied().render(self.locale()),
-            ),
-            Err(err) => self.show_pin_hud(pin_id, err),
+        if let Err(err) = self.open_ocr_popup(img, screen_pos) {
+            self.show_pin_hud(pin_id, err);
         }
     }
 
@@ -393,7 +329,6 @@ fn connect_pin_callbacks(pin: &PinWindow) {
     pin.on_ocr_pin(|id| with_controller(|c| c.pin_run_ocr(id)));
     pin.on_reset_zoom(|id| with_controller(|c| c.pin_reset_zoom(id)));
     pin.on_set_opacity(|id, op| with_controller(|c| c.pin_set_opacity(id, op)));
-    pin.on_copy_ocr(|id, text| with_controller(|c| c.pin_copy_ocr(id, text.into())));
     pin.on_close_pin(|id| with_controller(|c| c.close_pin(id)));
     let close_id = pin.get_pin_id();
     pin.window().on_close_requested(move || {

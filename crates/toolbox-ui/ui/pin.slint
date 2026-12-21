@@ -1,5 +1,3 @@
-import { TextEdit } from "std-widgets.slint";
-
 component PinMenuItem inherits Rectangle {
     in property <string> label;
     in property <bool> danger: false;
@@ -49,8 +47,6 @@ export component PinWindow inherits Window {
     in-out property <bool> menu-visible: false;
     in-out property <length> menu-x: 8px;
     in-out property <length> menu-y: 8px;
-    in-out property <bool> ocr-visible: false;
-    in-out property <string> ocr-text;
 
     callback drag-window(int);
     callback scroll-zoom(int, float, bool);
@@ -59,7 +55,6 @@ export component PinWindow inherits Window {
     callback ocr-pin(int);
     callback reset-zoom(int);
     callback set-opacity(int, float);
-    callback copy-ocr(int, string);
     callback close-pin(int);
 
     keys := FocusScope {
@@ -67,9 +62,7 @@ export component PinWindow inherits Window {
         height: 100%;
         key-pressed(event) => {
             if event.text == Key.Escape {
-                if root.ocr-visible {
-                    root.ocr-visible = false;
-                } else if root.menu-visible {
+                if root.menu-visible {
                     root.menu-visible = false;
                 } else {
                     root.close-pin(root.pin-id);
@@ -198,40 +191,6 @@ export component PinWindow inherits Window {
                 }
                 Rectangle { height: 1px; background: #FFFFFF22; }
                 PinMenuItem { label: @tr("ui.pin.close" => "Close pin"); danger: true; clicked => { root.menu-visible = false; root.close-pin(root.pin-id); } }
-            }
-        }
-
-        // Inline OCR / QR result popover on pin
-        if root.ocr-visible: Rectangle {
-            x: 8px;
-            y: 8px;
-            width: max(180px, parent.width - 16px);
-            height: max(120px, parent.height - 16px);
-            border-radius: 8px;
-            background: #141923F5;
-            border-width: 1px;
-            border-color: #38BDF888;
-            VerticalLayout {
-                padding: 8px;
-                spacing: 6px;
-                HorizontalLayout {
-                    spacing: 6px;
-                    Text {
-                        text: @tr("ui.screenshot.ocr_panel_title" => "Text & QR Recognition");
-                        color: #F8FAFC;
-                        font-size: 12px;
-                        font-weight: 600;
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
-                    }
-                    PinMenuItem { label: @tr("ui.screenshot.copy_all_text" => "Copy text"); clicked => { root.copy-ocr(root.pin-id, root.ocr-text); } }
-                    PinMenuItem { label: "×"; clicked => { root.ocr-visible = false; } }
-                }
-                TextEdit {
-                    text <=> root.ocr-text;
-                    vertical-stretch: 1;
-                    wrap: word-wrap;
-                }
             }
         }
     }

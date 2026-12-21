@@ -54,6 +54,7 @@ impl From<ConfigError> for UiText {
             ConfigError::InvalidVsCodePath => messages::config_error_vscode_path(),
             ConfigError::InvalidScreenshotSaveDir => messages::config_error_screenshot_save_dir(),
             ConfigError::InvalidOcrMirror => messages::config_error_ocr_mirror(),
+            ConfigError::InvalidOcrSystemLanguage => messages::config_error_ocr_system_language(),
             ConfigError::Clipboard(error) => match error {
                 ClipboardConfigError::InvalidMaxTransferBytes => {
                     messages::config_error_clipboard_max_transfer()

@@ -2,26 +2,28 @@
 //! vector annotation editor, standalone OCR/QR popup (V2), and Pin handoff (V3).
 
 use crate::{
-    Controller, OcrResultWindow, ScreenshotOverlayWindow, format_bytes, with_controller,
-    worker::{Event, OcrTarget, Work},
+    Controller, OcrModelRow, OcrResultWindow, ScreenshotOverlayWindow, format_bytes,
+    with_controller,
+    worker::{Event, Work},
 };
 use slint::{
-    ComponentHandle, Rgba8Pixel, SharedPixelBuffer, Timer,
+    ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, VecModel,
     winit_030::{WinitWindowAccessor, winit},
 };
 use std::{
+    collections::HashMap,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
-use toolbox_core::ScreenshotFormat;
-use toolbox_i18n::messages;
+use toolbox_core::{OcrModel, Platform, ScreenshotFormat};
+use toolbox_i18n::{Locale, messages};
 use toolbox_screenshot::{
-    Annotation, AnnotationDoc, AnnotationKind, ImageFormat, MosaicKind, OcrModelInfo, OcrOutput,
-    PointF, QrCodeResult, RectI, RgbaColor, ToolKind, WindowRect, render_annotations_layer,
-    render_export,
+    Annotation, AnnotationDoc, AnnotationKind, ImageFormat, MosaicKind, OcrOutput, OcrPackId,
+    OcrPackStatus, OcrRunOptions, PointF, QrCodeResult, RectI, RgbaColor, SystemOcrLanguage,
+    ToolKind, WindowRect, render_annotations_layer, render_export,
 };
 
 const STROKE_SIZES: [f32; 3] = [2.0, 4.0, 7.0];
@@ -164,6 +166,9 @@ pub(crate) struct OcrPopupState {
     pub image: image::RgbaImage,
     pub request_id: u64,
     pub qr_results: Vec<QrCodeResult>,
+    pub active_model: OcrModel,
+    pub fallback_from: Option<OcrModel>,
+    pub popup_models: Vec<OcrModel>,
 }
 
 pub(crate) struct ScreenshotUiState {
@@ -173,8 +178,11 @@ pub(crate) struct ScreenshotUiState {
     pub pending_restore_manager: bool,
     pub pending_wayland_request: Option<u64>,
     pub next_wayland_request_id: u64,
-    pub ocr_model_info: OcrModelInfo,
+    pub pack_statuses: HashMap<OcrPackId, OcrPackStatus>,
+    pub system_languages: Vec<SystemOcrLanguage>,
     pub ocr_downloading: bool,
+    pub ocr_downloading_packs: Vec<OcrPackId>,
+    pub ocr_downloading_current_pack: Option<OcrPackId>,
     pub ocr_download_percent: i32,
     pub ocr_download_cancel: Option<Arc<AtomicBool>>,
     pub ocr_download_auto_run: bool,
@@ -184,7 +192,11 @@ pub(crate) struct ScreenshotUiState {
 impl Default for ScreenshotUiState {
     fn default() -> Self {
         let root = toolbox_screenshot::default_models_root();
-        let ocr_model_info = toolbox_screenshot::model_status(&root);
+        let pack_statuses = toolbox_screenshot::all_pack_statuses(&root)
+            .into_iter()
+            .map(|s| (s.pack, s))
+            .collect();
+        let system_languages = toolbox_screenshot::available_system_languages();
         Self {
             session: None,
             ocr_popup: None,
@@ -192,14 +204,59 @@ impl Default for ScreenshotUiState {
             pending_restore_manager: false,
             pending_wayland_request: None,
             next_wayland_request_id: 1,
-            ocr_model_info,
+            pack_statuses,
+            system_languages,
             ocr_downloading: false,
+            ocr_downloading_packs: Vec::new(),
+            ocr_downloading_current_pack: None,
             ocr_download_percent: 0,
             ocr_download_cancel: None,
             ocr_download_auto_run: false,
             ocr_next_request_id: 1,
         }
     }
+}
+
+fn ocr_model_name(model: OcrModel, locale: Locale) -> String {
+    match model {
+        OcrModel::PpOcrV6Medium => messages::ocr_model_name_v6_medium().render(locale),
+        OcrModel::PpOcrV6Small => messages::ocr_model_name_v6_small().render(locale),
+        OcrModel::PpOcrV6Tiny => messages::ocr_model_name_v6_tiny().render(locale),
+        OcrModel::PpOcrV5Mobile => messages::ocr_model_name_v5_mobile().render(locale),
+        OcrModel::PpOcrV5Server => messages::ocr_model_name_v5_server().render(locale),
+        OcrModel::SystemNative => messages::ocr_model_name_system_native().render(locale),
+    }
+}
+
+fn ocr_model_desc(model: OcrModel, locale: Locale) -> String {
+    match model {
+        OcrModel::PpOcrV6Medium => messages::ocr_model_desc_v6_medium().render(locale),
+        OcrModel::PpOcrV6Small => messages::ocr_model_desc_v6_small().render(locale),
+        OcrModel::PpOcrV6Tiny => messages::ocr_model_desc_v6_tiny().render(locale),
+        OcrModel::PpOcrV5Mobile => messages::ocr_model_desc_v5_mobile().render(locale),
+        OcrModel::PpOcrV5Server => messages::ocr_model_desc_v5_server().render(locale),
+        OcrModel::SystemNative => messages::ocr_model_desc_system_native().render(locale),
+    }
+}
+
+fn ocr_pack_display_name(pack: OcrPackId, locale: Locale) -> String {
+    match pack {
+        OcrPackId::PpOcrV6Medium => ocr_model_name(OcrModel::PpOcrV6Medium, locale),
+        OcrPackId::PpOcrV6Small => ocr_model_name(OcrModel::PpOcrV6Small, locale),
+        OcrPackId::PpOcrV6Tiny => ocr_model_name(OcrModel::PpOcrV6Tiny, locale),
+        OcrPackId::PpOcrV5Mobile => ocr_model_name(OcrModel::PpOcrV5Mobile, locale),
+        OcrPackId::PpOcrV5Server => ocr_model_name(OcrModel::PpOcrV5Server, locale),
+        OcrPackId::DocOrientation => "PP-LCNet doc-ori".into(),
+        OcrPackId::TextlineOrientation => "PP-LCNet textline-ori".into(),
+    }
+}
+
+fn popup_available_models() -> Vec<OcrModel> {
+    OcrModel::ALL
+        .iter()
+        .copied()
+        .filter(|m| m.is_available_here())
+        .collect()
 }
 
 impl ScreenshotSession {
@@ -1862,7 +1919,7 @@ impl Controller {
     }
 
     /// V2: Open standalone movable OCR & QR result window for `img`.
-    fn open_ocr_popup(
+    pub(crate) fn open_ocr_popup(
         &self,
         img: image::RgbaImage,
         screen_pos: Option<(i32, i32)>,
@@ -1922,85 +1979,208 @@ impl Controller {
         }
         popup.window().request_redraw();
 
-        let root = toolbox_screenshot::default_models_root();
-        let model_info = toolbox_screenshot::model_status(&root);
-
-        let (req_id, downloading, dl_pct) = {
+        self.refresh_ocr_pack_statuses();
+        let popup_models = popup_available_models();
+        {
             let mut state = self.state.borrow_mut();
-            state.screenshot.ocr_model_info = model_info.clone();
+            let configured_model = state.config.screenshot.ocr_model;
+            let (active_model, fell_back) = configured_model.resolve_for(Platform::current());
             state.screenshot.ocr_next_request_id += 1;
             let req_id = state.screenshot.ocr_next_request_id;
             state.screenshot.ocr_popup = Some(OcrPopupState {
                 window: popup,
-                image: img.clone(),
+                image: img,
                 request_id: req_id,
                 qr_results,
+                active_model,
+                fallback_from: fell_back.then_some(configured_model),
+                popup_models,
             });
-            (
-                req_id,
-                state.screenshot.ocr_downloading,
-                state.screenshot.ocr_download_percent,
-            )
-        };
+        }
 
-        self.dispatch_ocr_popup_work(req_id, img, model_info.installed, downloading, dl_pct);
+        self.sync_ocr_popup_models();
+        self.dispatch_ocr_popup_work();
         Ok(())
     }
 
-    fn dispatch_ocr_popup_work(
-        &self,
-        req_id: u64,
-        img: image::RgbaImage,
-        installed: bool,
-        downloading: bool,
-        dl_pct: i32,
-    ) {
+    fn refresh_ocr_pack_statuses(&self) {
+        let root = toolbox_screenshot::default_models_root();
+        let statuses: HashMap<OcrPackId, OcrPackStatus> =
+            toolbox_screenshot::all_pack_statuses(&root)
+                .into_iter()
+                .map(|s| (s.pack, s))
+                .collect();
+        self.state.borrow_mut().screenshot.pack_statuses = statuses;
+    }
+
+    fn sync_ocr_popup_models(&self) {
         let locale = self.locale();
-        if downloading {
+        let state = self.state.borrow();
+        let Some(popup) = state.screenshot.ocr_popup.as_ref() else {
+            return;
+        };
+        let labels: Vec<SharedString> = popup
+            .popup_models
+            .iter()
+            .map(|&model| {
+                let name = ocr_model_name(model, locale);
+                let ready = match OcrPackId::from_model(model) {
+                    Some(pack) => state
+                        .screenshot
+                        .pack_statuses
+                        .get(&pack)
+                        .is_some_and(|s| s.installed),
+                    None => true,
+                };
+                if ready {
+                    format!("{name} ✓").into()
+                } else {
+                    format!("{name} ↓").into()
+                }
+            })
+            .collect();
+        let selected_index = popup
+            .popup_models
+            .iter()
+            .position(|&m| m == popup.active_model)
+            .unwrap_or(0) as i32;
+        popup
+            .window
+            .set_model_labels(ModelRc::new(VecModel::from(labels)));
+        popup.window.set_selected_model_index(selected_index);
+    }
+
+    pub(crate) fn select_ocr_popup_model(&self, index: i32) {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            let next_req = state.screenshot.ocr_next_request_id + 1;
+            let Some(popup) = state.screenshot.ocr_popup.as_mut() else {
+                return;
+            };
+            let Some(&model) = usize::try_from(index)
+                .ok()
+                .and_then(|i| popup.popup_models.get(i))
+            else {
+                return;
+            };
+            if popup.active_model == model {
+                false
+            } else {
+                popup.active_model = model;
+                popup.fallback_from = None;
+                popup.request_id = next_req;
+                state.screenshot.ocr_next_request_id = next_req;
+                true
+            }
+        };
+        if changed {
+            self.refresh_ocr_pack_statuses();
+            self.sync_ocr_popup_models();
+            self.dispatch_ocr_popup_work();
+        }
+    }
+
+    fn dispatch_ocr_popup_work(&self) {
+        let locale = self.locale();
+        let root = toolbox_screenshot::default_models_root();
+        let snapshot = {
+            let state = self.state.borrow();
+            let Some(popup) = state.screenshot.ocr_popup.as_ref() else {
+                return;
+            };
+            (
+                popup.request_id,
+                popup.image.clone(),
+                popup.active_model,
+                state.config.screenshot.ocr_doc_orientation,
+                state.config.screenshot.ocr_textline_orientation,
+                state.config.screenshot.ocr_system_language.clone(),
+                state.screenshot.ocr_downloading,
+                state.screenshot.ocr_downloading_packs.clone(),
+                state.screenshot.ocr_download_percent,
+            )
+        };
+        let (
+            req_id,
+            img,
+            active_model,
+            doc_ori,
+            textline_ori,
+            sys_lang,
+            downloading,
+            dl_packs,
+            dl_pct,
+        ) = snapshot;
+
+        let model_name = ocr_model_name(active_model, locale);
+        let missing = toolbox_screenshot::missing_packs(
+            &root,
+            active_model,
+            doc_ori,
+            textline_ori,
+            Platform::current(),
+        );
+        if downloading && missing.iter().any(|p| dl_packs.contains(p)) {
             self.set_ocr_popup_ui(
                 2,
                 dl_pct,
-                messages::ocr_downloading(dl_pct).render(locale),
+                messages::ocr_downloading_named(model_name, dl_pct).render(locale),
                 String::new(),
             );
             return;
         }
-        if !installed {
+        if !missing.is_empty() {
+            let total_missing_bytes: u64 = missing.iter().map(|p| p.expected_bytes()).sum();
+            let size_label = format_bytes(total_missing_bytes);
+            if let Some(popup) = self.state.borrow().screenshot.ocr_popup.as_ref() {
+                popup.window.set_download_button_label(
+                    messages::ocr_download_popup_action(model_name.clone(), size_label.clone())
+                        .render(locale)
+                        .into(),
+                );
+            }
             self.set_ocr_popup_ui(
                 1,
                 0,
-                messages::ocr_model_required().render(locale),
+                messages::ocr_model_required_named(model_name, size_label).render(locale),
                 String::new(),
             );
             return;
         }
-        self.set_ocr_popup_ui(3, 0, messages::ocr_running().render(locale), String::new());
+        self.set_ocr_popup_ui(
+            3,
+            0,
+            messages::ocr_running_named(model_name).render(locale),
+            String::new(),
+        );
         self.send(Work::RunOcr {
             request_id: req_id,
-            target: OcrTarget::Overlay(0),
             image: img,
+            options: OcrRunOptions {
+                model: active_model,
+                doc_orientation: doc_ori,
+                textline_orientation: textline_ori,
+                system_language: sys_lang,
+            },
         });
     }
 
     pub(crate) fn retry_ocr_popup(&self) {
-        let root = toolbox_screenshot::default_models_root();
-        let model_info = toolbox_screenshot::model_status(&root);
-        let next = {
+        self.refresh_ocr_pack_statuses();
+        let has_popup = {
             let mut state = self.state.borrow_mut();
-            state.screenshot.ocr_model_info = model_info.clone();
             state.screenshot.ocr_next_request_id += 1;
             let req_id = state.screenshot.ocr_next_request_id;
-            let downloading = state.screenshot.ocr_downloading;
-            let dl_pct = state.screenshot.ocr_download_percent;
             if let Some(popup) = state.screenshot.ocr_popup.as_mut() {
                 popup.request_id = req_id;
-                Some((req_id, popup.image.clone(), downloading, dl_pct))
+                true
             } else {
-                None
+                false
             }
         };
-        if let Some((req_id, img, downloading, dl_pct)) = next {
-            self.dispatch_ocr_popup_work(req_id, img, model_info.installed, downloading, dl_pct);
+        if has_popup {
+            self.sync_ocr_popup_models();
+            self.dispatch_ocr_popup_work();
         }
     }
 
@@ -2081,30 +2261,104 @@ impl Controller {
         }
     }
 
-    /// Start downloading PP-OCRv6 offline models on demand (from Settings or OCR Popup).
-    pub(crate) fn start_ocr_model_download(&self, auto_run_popup: bool) {
-        let (cancel, mirror) = {
+    pub(crate) fn select_setting_ocr_model(&self, model_id: &str) {
+        let Some(model) = OcrModel::from_id(model_id) else {
+            return;
+        };
+        if !model.is_available_here() {
+            return;
+        }
+        let ui = self.ui();
+        if ui.get_setting_screenshot_ocr_model().as_str() == model.id() {
+            return;
+        }
+        ui.set_setting_screenshot_ocr_model(model.id().into());
+        self.settings_changed();
+        self.sync_ocr_model_ui();
+    }
+
+    /// Download all missing packs required by the currently selected popup model
+    /// (including enabled orientation classifiers) and auto-run OCR on completion.
+    pub(crate) fn start_ocr_popup_download(&self) {
+        let root = toolbox_screenshot::default_models_root();
+        let missing = {
+            let state = self.state.borrow();
+            let Some(popup) = state.screenshot.ocr_popup.as_ref() else {
+                return;
+            };
+            toolbox_screenshot::missing_packs(
+                &root,
+                popup.active_model,
+                state.config.screenshot.ocr_doc_orientation,
+                state.config.screenshot.ocr_textline_orientation,
+                Platform::current(),
+            )
+        };
+        if missing.is_empty() {
+            self.retry_ocr_popup();
+            return;
+        }
+        self.start_ocr_packs_download(missing, true);
+    }
+
+    /// Download a single pack triggered from Settings / Screenshot page.
+    pub(crate) fn start_ocr_pack_download_by_id(&self, pack_id: &str) {
+        let Some(pack) = OcrPackId::from_id(pack_id) else {
+            return;
+        };
+        self.start_ocr_packs_download(vec![pack], false);
+    }
+
+    fn effective_ocr_mirror(&self) -> Option<String> {
+        let draft = self.ui().get_setting_screenshot_ocr_mirror().to_string();
+        let trimmed = draft.trim();
+        if !trimmed.is_empty()
+            && (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+            && trimmed.len() <= 512
+            && !trimmed.bytes().any(|b| b == 0 || b.is_ascii_control())
+        {
+            return Some(trimmed.to_owned());
+        }
+        self.state.borrow().config.screenshot.ocr_mirror.clone()
+    }
+
+    fn start_ocr_packs_download(&self, packs: Vec<OcrPackId>, auto_run_popup: bool) {
+        if packs.is_empty() {
+            return;
+        }
+        let mirror = self.effective_ocr_mirror();
+        let cancel = {
             let mut state = self.state.borrow_mut();
             if state.screenshot.ocr_downloading {
                 return;
             }
             let cancel = Arc::new(AtomicBool::new(false));
             state.screenshot.ocr_downloading = true;
+            state.screenshot.ocr_downloading_packs = packs.clone();
+            state.screenshot.ocr_downloading_current_pack = packs.first().copied();
             state.screenshot.ocr_download_percent = 0;
             state.screenshot.ocr_download_cancel = Some(cancel.clone());
             state.screenshot.ocr_download_auto_run = auto_run_popup;
-            (cancel, state.config.screenshot.ocr_mirror.clone())
+            cancel
         };
         self.sync_ocr_model_ui();
         if auto_run_popup {
+            let label = packs
+                .first()
+                .map(|&p| ocr_pack_display_name(p, self.locale()))
+                .unwrap_or_default();
             self.set_ocr_popup_ui(
                 2,
                 0,
-                messages::ocr_downloading(0).render(self.locale()),
+                messages::ocr_downloading_named(label, 0).render(self.locale()),
                 String::new(),
             );
         }
-        self.send(Work::DownloadOcrModel { mirror, cancel });
+        self.send(Work::DownloadOcrPacks {
+            packs,
+            mirror,
+            cancel,
+        });
     }
 
     pub(crate) fn cancel_ocr_model_download(&self) {
@@ -2113,13 +2367,18 @@ impl Controller {
         }
     }
 
-    pub(crate) fn delete_ocr_model(&self) {
+    pub(crate) fn delete_ocr_pack_by_id(&self, pack_id: &str) {
+        if self.state.borrow().screenshot.ocr_downloading {
+            return;
+        }
+        let Some(pack) = OcrPackId::from_id(pack_id) else {
+            return;
+        };
         let root = toolbox_screenshot::default_models_root();
-        match toolbox_screenshot::delete_models(&root) {
+        match toolbox_screenshot::delete_pack(&root, pack) {
             Ok(()) => {
-                self.state.borrow_mut().screenshot.ocr_model_info =
-                    toolbox_screenshot::model_status(&root);
-                self.send(Work::UnloadOcrEngine);
+                self.refresh_ocr_pack_statuses();
+                self.send(Work::UnloadOcrEngine(Some(pack)));
                 self.sync_ocr_model_ui();
                 self.say(messages::ocr_model_deleted());
             }
@@ -2130,45 +2389,190 @@ impl Controller {
     pub(crate) fn sync_ocr_model_ui(&self) {
         let locale = self.locale();
         let ui = self.ui();
-        let state = self.state.borrow();
-        let ss = &state.screenshot;
-        ui.set_ocr_model_installed(ss.ocr_model_info.installed);
-        ui.set_ocr_model_downloading(ss.ocr_downloading);
-        ui.set_ocr_model_percent(ss.ocr_download_percent);
-        let status = if ss.ocr_downloading {
-            messages::ocr_downloading(ss.ocr_download_percent).render(locale)
-        } else if ss.ocr_model_info.installed {
-            messages::ocr_model_ready(format_bytes(ss.ocr_model_info.disk_bytes)).render(locale)
-        } else {
-            messages::ocr_model_not_installed(format_bytes(ss.ocr_model_info.expected_bytes))
-                .render(locale)
+        let selected_model = OcrModel::from_id(&ui.get_setting_screenshot_ocr_model())
+            .unwrap_or_else(|| self.state.borrow().config.screenshot.ocr_model);
+
+        let (rows, any_downloading, show_sys_langs, sys_lang_labels, doc_ori, textline_ori) = {
+            let state = self.state.borrow();
+            let ss = &state.screenshot;
+            let rows: Vec<OcrModelRow> = OcrModel::ALL
+                .iter()
+                .map(|&model| {
+                    let available = model.is_available_here();
+                    let selected = model == selected_model;
+                    let name = ocr_model_name(model, locale);
+                    let summary = ocr_model_desc(model, locale);
+                    if let Some(pack) = OcrPackId::from_model(model) {
+                        let st = ss.pack_statuses.get(&pack);
+                        let installed = st.is_some_and(|s| s.installed);
+                        let disk_bytes = st.map_or(0, |s| s.disk_bytes);
+                        let expected_bytes = pack.expected_bytes();
+                        let downloading =
+                            ss.ocr_downloading && ss.ocr_downloading_packs.contains(&pack);
+                        let percent = if downloading {
+                            if ss.ocr_downloading_current_pack == Some(pack)
+                                || ss.ocr_downloading_packs.len() == 1
+                            {
+                                ss.ocr_download_percent
+                            } else {
+                                0
+                            }
+                        } else {
+                            0
+                        };
+                        let status = if downloading {
+                            messages::ocr_downloading_named(name.clone(), percent).render(locale)
+                        } else if installed {
+                            messages::ocr_model_ready(format_bytes(disk_bytes)).render(locale)
+                        } else {
+                            messages::ocr_model_not_installed(format_bytes(expected_bytes))
+                                .render(locale)
+                        };
+                        let action_label =
+                            messages::ocr_download_action(format_bytes(expected_bytes))
+                                .render(locale);
+                        OcrModelRow {
+                            id: model.id().into(),
+                            name: name.into(),
+                            summary: summary.into(),
+                            status: status.into(),
+                            action_label: action_label.into(),
+                            selected,
+                            available,
+                            downloadable: true,
+                            installed,
+                            downloading,
+                            percent,
+                        }
+                    } else {
+                        let status = if available {
+                            messages::ocr_model_system_ready().render(locale)
+                        } else {
+                            messages::ocr_model_system_unavailable().render(locale)
+                        };
+                        OcrModelRow {
+                            id: model.id().into(),
+                            name: name.into(),
+                            summary: summary.into(),
+                            status: status.into(),
+                            action_label: "".into(),
+                            selected,
+                            available,
+                            downloadable: false,
+                            installed: available,
+                            downloading: false,
+                            percent: 0,
+                        }
+                    }
+                })
+                .collect();
+
+            let show_sys_langs = cfg!(windows)
+                && selected_model == OcrModel::SystemNative
+                && ss.system_languages.len() > 1;
+            let mut sys_lang_labels: Vec<SharedString> =
+                vec![messages::ocr_system_language_auto().render(locale).into()];
+            for lang in &ss.system_languages {
+                sys_lang_labels.push(format!("{} ({})", lang.display_name, lang.tag).into());
+            }
+
+            let pack_tuple = |pack: OcrPackId| {
+                let st = ss.pack_statuses.get(&pack);
+                let installed = st.is_some_and(|s| s.installed);
+                let disk_bytes = st.map_or(0, |s| s.disk_bytes);
+                let expected = pack.expected_bytes();
+                let downloading = ss.ocr_downloading && ss.ocr_downloading_packs.contains(&pack);
+                let percent = if downloading {
+                    ss.ocr_download_percent
+                } else {
+                    0
+                };
+                let status = if downloading {
+                    messages::ocr_downloading(percent).render(locale)
+                } else if installed {
+                    messages::ocr_pack_ready_short(format_bytes(disk_bytes)).render(locale)
+                } else {
+                    messages::ocr_pack_not_installed_short(format_bytes(expected)).render(locale)
+                };
+                let action = messages::ocr_download_action(format_bytes(expected)).render(locale);
+                (status, action, installed, downloading, percent)
+            };
+
+            (
+                rows,
+                ss.ocr_downloading,
+                show_sys_langs,
+                sys_lang_labels,
+                pack_tuple(OcrPackId::DocOrientation),
+                pack_tuple(OcrPackId::TextlineOrientation),
+            )
         };
-        ui.set_ocr_model_status(status.into());
+
+        ui.set_ocr_models(ModelRc::new(VecModel::from(rows)));
+        ui.set_ocr_any_downloading(any_downloading);
+        ui.set_ocr_show_system_languages(show_sys_langs);
+        ui.set_ocr_system_language_labels(ModelRc::new(VecModel::from(sys_lang_labels)));
+
+        ui.set_ocr_doc_ori_status(doc_ori.0.into());
+        ui.set_ocr_doc_ori_action_label(doc_ori.1.into());
+        ui.set_ocr_doc_ori_installed(doc_ori.2);
+        ui.set_ocr_doc_ori_downloading(doc_ori.3);
+        ui.set_ocr_doc_ori_percent(doc_ori.4);
+
+        ui.set_ocr_textline_ori_status(textline_ori.0.into());
+        ui.set_ocr_textline_ori_action_label(textline_ori.1.into());
+        ui.set_ocr_textline_ori_installed(textline_ori.2);
+        ui.set_ocr_textline_ori_downloading(textline_ori.3);
+        ui.set_ocr_textline_ori_percent(textline_ori.4);
+
+        self.sync_ocr_popup_models();
     }
 
-    pub(crate) fn receive_ocr_download_progress(&self, percent: i32, file: String) {
-        self.state.borrow_mut().screenshot.ocr_download_percent = percent.clamp(0, 100);
+    pub(crate) fn receive_ocr_download_progress(
+        &self,
+        pack: OcrPackId,
+        percent: i32,
+        file: String,
+    ) {
+        let clamped = percent.clamp(0, 100);
+        let popup_matches = {
+            let mut state = self.state.borrow_mut();
+            state.screenshot.ocr_download_percent = clamped;
+            state.screenshot.ocr_downloading_current_pack = Some(pack);
+            state.screenshot.ocr_popup.as_ref().is_some_and(|p| {
+                OcrPackId::from_model(p.active_model)
+                    .is_some_and(|pk| state.screenshot.ocr_downloading_packs.contains(&pk))
+                    || state.screenshot.ocr_download_auto_run
+            })
+        };
         self.sync_ocr_model_ui();
-        let status = format!(
-            "{} ({})",
-            messages::ocr_downloading(percent).render(self.locale()),
-            file
-        );
-        self.set_ocr_popup_ui(2, percent, status, String::new());
+        if popup_matches {
+            let name = ocr_pack_display_name(pack, self.locale());
+            let status = format!(
+                "{} ({})",
+                messages::ocr_downloading_named(name, clamped).render(self.locale()),
+                file
+            );
+            self.set_ocr_popup_ui(2, clamped, status, String::new());
+        }
     }
 
-    pub(crate) fn receive_ocr_download_done(&self, result: Result<OcrModelInfo, String>) {
+    pub(crate) fn receive_ocr_download_done(
+        &self,
+        _packs: Vec<OcrPackId>,
+        result: Result<Vec<OcrPackStatus>, String>,
+    ) {
         let auto_run = {
             let mut state = self.state.borrow_mut();
             state.screenshot.ocr_downloading = false;
+            state.screenshot.ocr_downloading_packs.clear();
+            state.screenshot.ocr_downloading_current_pack = None;
             state.screenshot.ocr_download_cancel = None;
             let auto = state.screenshot.ocr_download_auto_run;
             state.screenshot.ocr_download_auto_run = false;
-            if let Ok(info) = &result {
-                state.screenshot.ocr_model_info = info.clone();
-            }
             auto
         };
+        self.refresh_ocr_pack_statuses();
         self.sync_ocr_model_ui();
         match result {
             Ok(_) => {
@@ -2178,7 +2582,7 @@ impl Controller {
                 }
             }
             Err(err) => {
-                if self.state.borrow().screenshot.ocr_popup.is_some() {
+                if auto_run && self.state.borrow().screenshot.ocr_popup.is_some() {
                     self.set_ocr_popup_ui(5, 0, err, String::new());
                 } else {
                     self.error(err);
@@ -2188,40 +2592,34 @@ impl Controller {
         self.schedule_unload();
     }
 
-    pub(crate) fn receive_ocr_result(
-        &self,
-        request_id: u64,
-        target: OcrTarget,
-        result: Result<OcrOutput, String>,
-    ) {
-        match target {
-            OcrTarget::Overlay(_) => {
-                let is_current = self
-                    .state
-                    .borrow()
-                    .screenshot
-                    .ocr_popup
-                    .as_ref()
-                    .is_some_and(|p| p.request_id == request_id);
-                if !is_current {
-                    return;
-                }
-                match result {
-                    Ok(output) => {
-                        let count = output.blocks.len();
-                        let status = if count == 0 {
-                            messages::ocr_no_text_found().render(self.locale())
-                        } else {
-                            messages::ocr_blocks_found(count).render(self.locale())
-                        };
-                        self.set_ocr_popup_ui(4, 100, status, output.full_text);
-                    }
-                    Err(err) => self.set_ocr_popup_ui(5, 0, err, String::new()),
-                }
+    pub(crate) fn receive_ocr_result(&self, request_id: u64, result: Result<OcrOutput, String>) {
+        let fallback_from = {
+            let state = self.state.borrow();
+            let Some(popup) = state.screenshot.ocr_popup.as_ref() else {
+                return;
+            };
+            if popup.request_id != request_id {
+                return;
             }
-            OcrTarget::Pin(pin_id) => {
-                self.receive_pin_ocr_result(pin_id, result);
+            popup.fallback_from
+        };
+        match result {
+            Ok(output) => {
+                let locale = self.locale();
+                let model_name = ocr_model_name(output.used_model, locale);
+                let count = output.blocks.len();
+                let mut status = if count == 0 {
+                    messages::ocr_no_text_found_with_model(model_name.clone()).render(locale)
+                } else {
+                    messages::ocr_blocks_found_with_model(count, model_name.clone()).render(locale)
+                };
+                if output.fell_back_from.is_some() || fallback_from.is_some() {
+                    status
+                        .push_str(&messages::ocr_linux_fallback_suffix(model_name).render(locale));
+                }
+                self.set_ocr_popup_ui(4, 100, status, output.full_text);
             }
+            Err(err) => self.set_ocr_popup_ui(5, 0, err, String::new()),
         }
     }
 
@@ -2519,7 +2917,8 @@ fn connect_overlay_callbacks(overlay: &ScreenshotOverlayWindow) {
 
 fn connect_ocr_popup_callbacks(popup: &OcrResultWindow) {
     popup.on_drag_window(|| with_controller(Controller::drag_ocr_popup));
-    popup.on_download_ocr_model(|| with_controller(|c| c.start_ocr_model_download(true)));
+    popup.on_select_ocr_model(|idx| with_controller(|c| c.select_ocr_popup_model(idx)));
+    popup.on_download_ocr_model(|| with_controller(Controller::start_ocr_popup_download));
     popup.on_cancel_ocr_download(|| with_controller(Controller::cancel_ocr_model_download));
     popup.on_retry_ocr(|| with_controller(Controller::retry_ocr_popup));
     popup.on_copy_ocr_text(|text| with_controller(|c| c.ocr_popup_copy_text(text.into())));
