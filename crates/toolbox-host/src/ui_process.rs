@@ -149,7 +149,7 @@ impl UiProcess {
                     UiPage::Settings => "settings",
                     UiPage::Diagnostics => "diagnostics",
                     UiPage::Skills => "skills",
-                    UiPage::Clipboard => "clipboard",
+                    UiPage::Link => "link",
                     UiPage::Screenshot => "screenshot",
                     UiPage::Emoji => "emoji",
                     UiPage::Memos => "memos",
@@ -415,11 +415,8 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         tx.send(Some(UiPage::Windows)).unwrap();
         tx.send(Some(UiPage::Settings)).unwrap();
-        tx.send(Some(UiPage::Clipboard)).unwrap();
-        assert_eq!(
-            drain_latest_show(&rx, UiPage::Projects),
-            Some(UiPage::Clipboard)
-        );
+        tx.send(Some(UiPage::Link)).unwrap();
+        assert_eq!(drain_latest_show(&rx, UiPage::Projects), Some(UiPage::Link));
 
         tx.send(Some(UiPage::Windows)).unwrap();
         tx.send(None).unwrap();

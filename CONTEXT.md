@@ -5,7 +5,7 @@
 ## 核心概念
 
 **宿主（host）**：
-常驻进程 `toolbox-host`，二进制名 `sean-toolbox`。负责单实例、全局快捷键、托盘、配置事务、窗口 worker、Skills worker 与后台调度以及剪贴板 worker；不链接 Slint、SQLite 或项目索引模块。
+常驻进程 `toolbox-host`，二进制名 `sean-toolbox`。负责单实例、全局快捷键、托盘、配置事务、窗口 worker、Skills worker 与后台调度以及跨机协同 worker（`link`：鼠键共享 + 星型多端剪贴板）；不链接 Slint、SQLite 或项目索引模块。
 _Equivalent (en)_: host
 _Avoid_: 服务端、后台界面
 
@@ -94,4 +94,9 @@ _Equivalent (en)_: memo quick-paste, memo panel
 
 **开发工具箱（DevTools）**：
 纯 Rust + Slint 实现的离线开发者高频工具集（`toolbox-devtools` + `DevToolsWindow`）。以独立可调整大小窗口（标题 `Sean Toolbox — DevTools` / `Sean Toolbox — 开发工具箱`）按需启动，关闭后参与空闲释放；涵盖 JSON/TOML、编解码与 URL 解析、哈希与 HMAC、JWT 解析、时间戳、正则测试、文本对比、UUID/随机生成、命名与文本处理、进制转换、IP/CIDR 子网计算、颜色与对比度、二维码生成 13 项工具，支持中英文/拼音搜索与剪贴板智能探测。
+
+**跨机协同（Link）**：
+统一的跨机鼠键共享（KVM）与星型多端剪贴板同步模块（`toolbox-link-net` + `toolbox-kvm` + `toolbox-clipboard` + 可选 Windows 提权服务 `toolbox-kvm-service`）。基于 Noise NNpsk0（`link.key`）与双独立 TCP 通道（默认 `24802` 剪贴板 / `24803` 鼠键，`24804/udp` 可选局域网自动发现），支持 Linux Wayland/X11、Windows（用户态零 UAC + 可选系统服务）与 macOS 全双向控制端（Hub）/被控端（Client）、5×5 二维屏幕拓扑网格、USB HID Usage 物理键码与修饰键重映射。
+_Equivalent (en)_: link, cross-machine link
+_Avoid_: 剪贴板同步（仅指子能力，不再作为顶层入口）
 _Equivalent (en)_: DevTools, developer tools

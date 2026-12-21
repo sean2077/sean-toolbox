@@ -124,6 +124,8 @@ def package(
     for binary in binaries:
         if not (binary_dir / binary).is_file():
             raise FileNotFoundError(f"Missing {binary_dir / binary}; build both release binaries first")
+    if system == "windows" and (binary_dir / "sean-toolbox-kvm-service.exe").is_file():
+        binaries.append("sean-toolbox-kvm-service.exe")
     inventory = (repo / "target/THIRD_PARTY_LICENSES.txt") if license_inventory is None else license_inventory
     verify_license_inventory(inventory, system, architecture)
 

@@ -2,8 +2,8 @@
 use crate::focus_watch::{FocusQueue, FocusWatch};
 use crate::{
     autostart,
-    clipboard_worker::ClipboardWorker,
     hotkeys::{Binding, Hotkeys},
+    link_worker::LinkWorker,
     memos_worker::MemosWorker,
     shortcut_capture::ShortcutCapture,
     skills_worker::SkillsWorker,
@@ -22,8 +22,8 @@ use std::{
     time::{Duration, Instant},
 };
 use toolbox_core::{
-    AppProfile, ClipboardCommand, Config, HostCommand, HostStatus, PROTOCOL_VERSION, Platform,
-    Request, Response, UiPage, storage::ConfigStore,
+    AppProfile, Config, HostCommand, HostStatus, LinkCommand, LinkTarget, PROTOCOL_VERSION,
+    Platform, Request, Response, UiPage, storage::ConfigStore,
 };
 use toolbox_i18n::{Locale, messages};
 use toolbox_windows::{WindowCapabilities, WindowService};
@@ -266,7 +266,7 @@ struct App {
     executable: PathBuf,
     pressed: HashSet<u32>,
     shortcut_capture: ShortcutCapture,
-    clipboard: ClipboardWorker,
+    link: LinkWorker,
     quit_replies: Vec<Reply>,
 }
 
@@ -355,9 +355,9 @@ impl App {
                 eprintln!("Sean Toolbox: window cleanup: {error}");
             }
         });
-        let mut clipboard = ClipboardWorker::new(store.path(), &config.clipboard);
-        let memos = MemosWorker::new(store.path(), &config.memos, clipboard.suppressor());
-        let clipboard_warnings = clipboard.take_warnings();
+        let mut link = LinkWorker::new(store.path(), &config.link);
+        let memos = MemosWorker::new(store.path(), &config.memos, link.suppressor());
+        let link_warnings = link.take_warnings();
         #[cfg(target_os = "linux")]
         let screenshot_dbus = {
             let dbus_proxy = proxy.clone();
@@ -371,7 +371,7 @@ impl App {
             revision,
             status: HostStatus {
                 process_id: std::process::id(),
-                warnings: clipboard_warnings,
+                warnings: link_warnings,
                 ..HostStatus::default()
             },
             hotkeys: None,
@@ -397,7 +397,7 @@ impl App {
             executable,
             pressed: HashSet::new(),
             shortcut_capture: ShortcutCapture::default(),
-            clipboard,
+            link,
             quit_replies: Vec::new(),
         })
     }
@@ -583,7 +583,7 @@ impl App {
         let warnings = hotkeys.commit(prepared);
         self.status.hotkeys = hotkeys.available();
         self.status.warnings.retain(|s| {
-            !s.starts_with("Hotkeys:") && !s.starts_with("Wayland:") && !s.starts_with("Clipboard:")
+            !s.starts_with("Hotkeys:") && !s.starts_with("Wayland:") && !s.starts_with("Link")
         });
         self.status.warnings.extend(warnings);
         #[cfg(target_os = "linux")]
@@ -598,9 +598,9 @@ impl App {
         }
         let language_changed = self.config.general.language != config.general.language;
         self.config = config;
-        self.clipboard.apply(&self.config.clipboard);
+        self.link.apply(&self.config.link);
         self.memos.reconfigure(&self.config.memos);
-        self.status.warnings.extend(self.clipboard.take_warnings());
+        self.status.warnings.extend(self.link.take_warnings());
         #[cfg(windows)]
         {
             if !needs_focus_watch(&self.config) {
@@ -658,7 +658,7 @@ impl App {
             revision: self.revision,
             skills: None,
             shortcut_capture: None,
-            clipboard: self.clipboard.status(),
+            link: Some(self.link.status()),
             memos: Some(self.memos.status()),
         }
     }
@@ -683,20 +683,28 @@ impl App {
                 self.memos.submit(command, reply);
                 return;
             }
-            HostCommand::Clipboard(command) => match command {
-                ClipboardCommand::Status => self.response("Clipboard status", false),
-                ClipboardCommand::ClearCache => {
-                    self.clipboard.clear_cache();
-                    self.response("Clipboard cache cleared", false)
+            HostCommand::Link(command) => match command {
+                LinkCommand::Status => self.response("Link status", false),
+                LinkCommand::ClearCache => {
+                    self.link.clear_cache();
+                    self.response("Link clipboard cache cleared", false)
                 }
-                ClipboardCommand::Pause => {
-                    self.clipboard.set_manual_suspend(true);
-                    self.response("Clipboard paused", false)
+                LinkCommand::Pause(target) => {
+                    self.link.set_manual_suspend(target, true);
+                    self.response("Link paused", false)
                 }
-                ClipboardCommand::Resume => {
-                    self.clipboard.set_manual_suspend(false);
-                    self.response("Clipboard resumed", false)
+                LinkCommand::Resume(target) => {
+                    self.link.set_manual_suspend(target, false);
+                    self.response("Link resumed", false)
                 }
+                LinkCommand::Switch { target } => match self.link.switch_kvm(target) {
+                    Ok(()) => self.response("Link KVM switched", false),
+                    Err(error) => Response::error(error),
+                },
+                LinkCommand::Service(action) => match self.link.manage_windows_service(action) {
+                    Ok(msg) => self.response(&msg, false),
+                    Err(error) => Response::error(error),
+                },
             },
             HostCommand::Skills(command) => match self.skills.submit(command) {
                 Ok(snapshot) => Response {
@@ -779,15 +787,9 @@ impl App {
                 ),
                 ("windows", messages::tray_windows().render(locale)),
                 ("skills", messages::common_skills().render(locale)),
-                ("clipboard", messages::tray_clipboard().render(locale)),
-                (
-                    "clipboard_pause",
-                    messages::tray_clipboard_pause().render(locale),
-                ),
-                (
-                    "clipboard_resume",
-                    messages::tray_clipboard_resume().render(locale),
-                ),
+                ("link", messages::tray_link().render(locale)),
+                ("link_pause", messages::tray_link_pause().render(locale)),
+                ("link_resume", messages::tray_link_resume().render(locale)),
                 ("settings", messages::common_settings().render(locale)),
                 ("diagnostics", messages::tray_diagnostics().render(locale)),
                 ("quit", messages::tray_quit().render(locale)),
@@ -878,7 +880,7 @@ impl ApplicationHandler<Event> for App {
             hotkeys.shutdown();
         }
         self.skills.stop();
-        self.clipboard.stop();
+        self.link.stop();
         self.stop_window_worker();
         self.ui.stop();
         let response = self.response("Sean Toolbox stopped", false);
@@ -961,14 +963,14 @@ impl ApplicationHandler<Event> for App {
             Event::Menu(event) => {
                 let locale = Locale::from_tag(&self.config.general.language);
                 match event.id.0.as_str() {
-                    "clipboard_pause" => {
-                        self.clipboard.set_manual_suspend(true);
-                        self.status.last_action = messages::tray_clipboard_pause().render(locale);
+                    "link_pause" => {
+                        self.link.set_manual_suspend(LinkTarget::All, true);
+                        self.status.last_action = messages::tray_link_pause().render(locale);
                         return;
                     }
-                    "clipboard_resume" => {
-                        self.clipboard.set_manual_suspend(false);
-                        self.status.last_action = messages::tray_clipboard_resume().render(locale);
+                    "link_resume" => {
+                        self.link.set_manual_suspend(LinkTarget::All, false);
+                        self.status.last_action = messages::tray_link_resume().render(locale);
                         return;
                     }
                     _ => {}
@@ -983,7 +985,7 @@ impl ApplicationHandler<Event> for App {
                     "settings" => UiPage::Settings,
                     "diagnostics" => UiPage::Diagnostics,
                     "skills" => UiPage::Skills,
-                    "clipboard" => UiPage::Clipboard,
+                    "link" => UiPage::Link,
                     "quit" => {
                         event_loop.exit();
                         return;
@@ -1098,7 +1100,7 @@ impl Drop for App {
             hotkeys.shutdown();
         }
         self.skills.stop();
-        self.clipboard.stop();
+        self.link.stop();
         self.stop_window_worker();
         self.ui.stop();
     }

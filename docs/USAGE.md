@@ -4,7 +4,7 @@
 
 ## 打开工具箱
 
-点击应用图标或左键点击托盘图标，会打开主界面（管理窗口）的“窗口切换”页，侧栏可进入最近项目、Skills、跨机剪贴板、截图、Emoji、设置和运行状态。宿主已在后台运行时，再次点击图标会唤起主界面。
+点击应用图标或左键点击托盘图标，会打开主界面（管理窗口）的“窗口切换”页，侧栏可进入最近项目、Skills、跨机协同、截图、Emoji、备忘快贴、设置和运行状态。宿主已在后台运行时，再次点击图标会唤起主界面。
 
 `Ctrl+Alt+Space`、托盘菜单的“最近项目”和 `sean-toolbox show projects` 用于打开独立的最近项目面板。开机启动或 `--background` 仍只启动常驻宿主。
 
@@ -162,7 +162,7 @@ Skills 的独立状态（包括部署方式和每日更新）与主副本保存�
 | 保存当前编辑页 | `Ctrl+S` |
 | 最近项目 / 窗口切换 | `Ctrl+1` / `Ctrl+2` |
 | 设置 / 运行状态 | `Ctrl+3` / `Ctrl+4` |
-| Skills / 跨机剪贴板 / 截图 / Emoji | `Ctrl+5` / `Ctrl+6` / `Ctrl+7` / `Ctrl+8` |
+| Skills / 跨机协同 / 截图 / Emoji | `Ctrl+5` / `Ctrl+6` / `Ctrl+7` / `Ctrl+8` |
 
 macOS 也支持上述快捷键对应的 `⌘` 组合键；悬停导航项可查看对应快捷键。确认框和 Skills 详情优先接收 `Esc`，先退出当前确认或详情，再处理窗口关闭。
 
@@ -170,98 +170,57 @@ macOS 也支持上述快捷键对应的 `⌘` 组合键；悬停导航项可查�
 
 主动点击关闭按钮、选择“关闭界面”或按 `Esc` 关闭最后一个界面时，进程立即退出。另一界面仍可见、存在草稿、文件对话框或操作尚未完成时，会继续保留界面进程。关闭有修改的管理窗口时，会询问是否放弃修改。托盘和全局快捷键由常驻宿主继续处理。
 
-## 跨机剪贴板
+## 跨机协同
 
-工具箱内置 Windows 与 Linux Wayland 两台设备之间的剪贴板同步，面向固定配对的两台电脑，不做自动发现、云端或历史记录。
+工具箱内置跨机协同（`link`）模块，将**鼠键共享（KVM）**与**星型多端剪贴板同步**统一在单一加密体系与配置段中，支持 Linux（Wayland Portal+EIS 主力 / X11 后端）、Windows（用户态零 UAC + 可选提权服务）和 macOS（Quartz）三端全双向协作与多台设备的 5×5 二维屏幕拓扑。
 
-### 角色与密钥
+### 角色、端口与密钥
 
-- 监听端（例如 Linux）：`role=listen`，监听 `0.0.0.0:24802`。
-- 连接端（例如 Windows）：`role=connect`，`peer` 填监听端的局域网地址或主机名加 `:24802`（例如 `192.168.1.10:24802`）。
-- 协议使用 Noise NNpsk0；两端必须有相同的 32 字节预共享密钥。没有密钥或密钥不一致时只报告认证失败。
+- **控制端（Hub）**：`role=hub`，接管鼠键边缘捕获并作为星型中心管理多台被控设备，默认监听 `0.0.0.0:24802`（剪贴板）与 `0.0.0.0:24803`（鼠键 KVM，`TCP_NODELAY`），可选开启 `24804/udp` 局域网自动发现。双独立 TCP 通道避免大文件传输阻塞鼠标移动。
+- **被控端（Client）**：`role=client`，填写控制端的 `hub_address`（IP 或主机名）；若开启局域网自动发现，留空也可在同网段自动发现并跟随 DHCP 变更重连。
+- 所有通道共用 32 字节预共享密钥 `link.key`（`Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s` 端到端加密；UDP 发现信标亦经 HMAC-SHA256 认证）。
 
 生成密钥：
 
 ```text
-sean-toolbox clipboard keygen
+sean-toolbox link keygen
 ```
 
-- Linux：`~/.config/sean-toolbox/clipboard.key`（0600）
-- Windows：`%LOCALAPPDATA%\SeanToolbox\clipboard.key`
-- 密钥不进 `config.json`，也不要出现在命令行参数里；拷贝时用 scp 传文件。
+- Linux：`~/.config/sean-toolbox/link.key`（0600）
+- Windows：`%LOCALAPPDATA%\SeanToolbox\link.key`
+- macOS：`~/Library/Application Support/SeanToolbox/link.key`
+- 密钥不进 `config.json`，跨机传输请用 `scp` 拷贝文件。
 
-### 行为
+### 鼠键共享（KVM）特性
 
-- **文字、HTML、图片**：复制后立即发到另一台电脑并写入它的剪贴板，粘贴不用等，对方离线也能粘。
-- **文件和文件夹**：复制时只发送文件清单；在另一台电脑真正粘贴时才开始传。小文件（不到一秒能传完）直接粘出来。大文件这次粘贴先落空，桌面通知显示"正在接收"，传完再通知"文件已就绪"，再粘贴一次就从本机缓存直接粘出。Dolphin 等 Qt 程序读剪贴板最多只等 1 秒，所以大文件无法一次粘贴到位。
-- 任一边重新复制，都会替换掉对方剪贴板上还没传的文件，并取消正在进行的传输。复制之后又被改动过的文件不会发送。
-- 文字/HTML 单项上限 16 MiB，图片 64 MiB，超出的部分不同步并弹通知；文件总量上限由 `max_transfer_bytes` 决定（最大 1 GiB）。密码管理器标记的敏感内容不同步。本机历史继续用 Klipper / Win+V。
+- **物理键码直传（USB HID Usage）**：在控制端采集物理键位，被控端按目标系统扫描码原样注入，中文输入法（fcitx5-rime / Weasel / macOS 输入法）与系统组合键原生可用；支持按设备配置修饰键重映射（如跨 macOS 一键互换 `Ctrl ↔ Cmd`）。
+- **二维屏幕网格与多屏边缘**：在「跨机协同」页（`Ctrl+6`）通过 5×5 网格排布设备，相邻边缘自动双向联通（支持 `Hub ↔ Client A ↔ Client B` 直接跨屏）；跨边按共享边比例映射光标位置，可为单台设备限定单块显示器边缘并设置角落死区、切换延迟或双击防误触。
+- **安全兜底与零卡键**：离开屏幕、断线、暂停或触发紧急脱困快捷键（默认 `Ctrl+Alt+Shift+Escape`）时自动释放全部已按下的键位与鼠标按钮；支持锁屏到当前机器（默认 `ScrollLock`）、切机快捷键、防休眠与切入唤醒屏幕。
+- **Windows 权限模式**：默认纯用户态零 UAC 开箱即用；如需在被控端操作管理员窗口、UAC 弹窗和锁屏，可勾选“Windows 提权服务模式”并在管理员终端运行 `sean-toolbox link service install` 注册 `sean-toolbox-kvm-service.exe`（仅暴露窄范围输入注入管道）。
 
-### 远程控制时让位
+### 星型多端剪贴板
 
-UU 远程、ToDesk、AnyDesk、RustDesk、VNC 等远控软件自带剪贴板同步。它们和本工具箱同时运行时，双方都会把对方的写入当成"本机复制"再转发，导致远程端粘贴到的内容被另一台电脑的剪贴板覆盖。工具箱因此提供自动让位：
+- 所有已连接且启用剪贴板的设备共享剪贴板（可在拓扑中按设备独立开关 KVM 与剪贴板）。
+- **文字、HTML、图片**：复制后经 Hub 实时广播给其余已启用剪贴板的设备；单项上限文字/HTML 16 MiB、图片 64 MiB，敏感标记内容不同步。
+- **文件和文件夹**：复制时仅广播清单；任一设备真正粘贴时按需从源设备经 Hub 流式拉取（总上限由 `max_transfer_bytes` 控制，最大 1 GiB），接收缓存位于 `$XDG_CACHE_HOME/sean-toolbox/clipboard` / `%LOCALAPPDATA%\sean-toolbox\clipboard`（超 24 小时或 2 GiB 自动清理）。
 
-- 检测到名单中的远控进程时，暂停双向剪贴板同步：不读本机 selection，不把对端内容写进本机；连接和心跳保持。
-- UU 远程的主机进程常年驻留，只有连接了 viewer 时才会启动 `ffmpeg` 编码子进程，所以 `uuremote-server` 只在存在 `ffmpeg` 子进程时才算活跃。其他远控进程按进程名判断。名单只包含被控端进程；`GameViewer.exe`、`uuremote-viewer` 这类控制端/viewer 进程不参与自动暂停，因为机器作为控制端时仍然需要本工具箱。
-- 远控会话消失后默认再等 3 秒恢复，避免编码器重启造成短暂恢复。暂停期间发生的复制全部丢弃，恢复时不补发，防止把旧剪贴板灌回本机。
-- 剪贴板页显示"同步状态"，可手动"暂停同步 / 恢复同步"；手动暂停不写入配置，重启后回到自动判断。自动暂停会持续到远控会话结束，界面上的"恢复同步"只撤销手动暂停；要覆盖自动判断，需关闭设置里的"远程控制时暂停"并保存（宿主会重启剪贴板服务）。
-- 这是"只保留一个同步器"的互斥：如果同时使用 Deskflow、Synergy、Input Leap 或 KDE Connect 的剪贴板功能，请直接关闭它们的剪贴板同步，本工具箱不会因为它们的常驻进程而暂停。
+### 远程控制让位与手动暂停
 
-自动检测默认开启，进程名单可在 `config.json` 的 `clipboard.suspend.processes` 中增删；`uu_child` 置空表示 `uuremote-server` 一运行就暂停。
+`link.suspend` 支持手动暂停（托盘 / 界面 / `sean-toolbox link pause [all|kvm|clipboard]`）以及可选的远控进程自动暂停（默认 `auto=false`，避免与 UU 远程控制端/不兼容剪贴板协议冲突）。
 
-**Windows 被控端（例如让另一台电脑控制 Windows）**：UU 官方的被控服务常驻，进程名无法区分“正在被控”和“只是安装了 UU”，viewer 进程更不能作为暂停信号。因此在 Windows 被控端保持 `suspend.auto=false`，在让另一台电脑控制该机器之前，用托盘菜单的“暂停剪贴板同步”（或 `sean-toolbox clipboard pause`）手动暂停；会话结束后选“恢复剪贴板同步”或 `clipboard resume`。这样 UU 官方被控端与官方控制端之间的剪贴板可以正常使用，同时不会和本工具箱互踩。托盘菜单也提供“跨机剪贴板”页入口。
-
-**已知限制（2026-11-22）**：UU Remote 的 Linux host 0.2.64 与官方 Windows viewer 4.48 的文本剪贴板协议不兼容。host 发出 rich format offer 后 viewer 只回确认、不请求数据；反向 viewer 也不发送剪贴板。实测即使暂停本工具箱，UU 双向仍失败，本工具箱的自动让位只能防止两套同步器互踩，不能修复 UU 自身。遇到这种组合时，可关闭本工具箱的“远程控制时暂停”并让 Sean Toolbox 负责两台电脑之间的剪贴板，或等待上游修复；上游跟踪：https://github.com/VallierDev/uu-remote-linux/issues/211
-
-### 配置
-
-在界面里改即可：“设置”页的“跨机剪贴板”分类，或左侧导航的“跨机剪贴板”页（快捷键 `Ctrl+6`，设置在上，连接状态、传输进度和缓存在下）。角色选“监听”时显示监听地址，选“连接”时显示对端地址；对端地址可以填 IP 或主机名加端口，主机名每次重连都会重新解析。改完点“保存设置”，宿主会按新配置重启剪贴板服务。
-
-对应的 `config.json` 段：
-
-```json
-"clipboard": {
-  "enabled": true,
-  "role": "listen",
-  "listen": "0.0.0.0:24802",
-  "peer": "",
-  "max_transfer_bytes": 1073741824,
-  "suspend": {
-    "auto": true,
-    "processes": [
-      "uuremote-server",
-      "todesk",
-      "anydesk",
-      "rustdesk",
-      "sunshine",
-      "teamviewer",
-      "wayvnc",
-      "krfb",
-      "x11vnc",
-      "parsecd.exe"
-    ],
-    "uu_child": ["ffmpeg"],
-    "recover_delay_seconds": 3
-  }
-}
-```
-
-连接端把 `role` 改成 `connect`，填 `peer`。旧版本写入的 `mode` 字段会被忽略，保存时去掉。两端必须使用同一协议版本（v3）；版本不一致时状态里会提示两边都更新。配置总是保存为 schema 2；旧 schema 1 会迁移。
-
-### 状态、缓存与网络
+### 配置与命令行
 
 ```text
-sean-toolbox clipboard status
-sean-toolbox clipboard clear-cache
-sean-toolbox clipboard pause
-sean-toolbox clipboard resume
+sean-toolbox link keygen [--force]
+sean-toolbox link status
+sean-toolbox link pause [all|kvm|clipboard]
+sean-toolbox link resume [all|kvm|clipboard]
+sean-toolbox link switch <device_id|local|next>
+sean-toolbox link clear-cache
+sean-toolbox link service status|install|uninstall|restart
 ```
 
-`status` 输出连接状态、最近收发、收发计数、文件传输进度、缓存占用、暂停状态和错误；`suspended_by` 为 `manual` 或触发暂停的远控进程名。`pause` / `resume` 与界面按钮相同：`pause` 增加手动暂停，`resume` 只撤销手动暂停；自动检测到的远控会话仍会保持暂停。两者只影响当前运行，不修改配置。监听端需要在防火墙放行 `24802/tcp`（建议仅允许局域网私网来源）；建议给监听端做 DHCP 保留，或把 `peer` 填成能解析的主机名。
-
-收到的文件先放在 `$XDG_CACHE_HOME/sean-toolbox/clipboard`（Linux）或 `%LOCALAPPDATA%\sean-toolbox\clipboard`（Windows），粘贴时由目标程序拷到你选的位置。缓存在启动时、每次收完文件时和每小时清理一次：超过 24 小时的删除，总量超过 2 GiB 时从最旧的删；当前剪贴板上的那份保留，被删后下次粘贴会重新获取。`clear-cache` 或界面里的“清空缓存”删除全部已接收文件（正在进行的传输除外）。发送方不复制文件，没有缓存。
-
-断线后指数退避重连（最长 30 秒）；45 秒收不到对方任何数据即判定断线，睡眠唤醒或对端重启后自动恢复。
+控制端防火墙需放行私网来源的 `24802/tcp`、`24803/tcp`（以及开启自动发现时的 `24804/udp`）。
 
 ## 配置文件
 
@@ -546,17 +505,19 @@ sean-toolbox skills daily on              开启每日自动更新
 sean-toolbox skills daily off             关闭每日自动更新
 sean-toolbox skills deploy symlink        新启用的部署目标使用符号链接
 sean-toolbox skills deploy copy           新启用的部署目标使用复制
-sean-toolbox clipboard keygen             生成 32 字节跨机剪贴板预共享密钥
-sean-toolbox clipboard status             输出跨机剪贴板运行状态
-sean-toolbox clipboard clear-cache        清空跨机剪贴板已接收文件缓存
-sean-toolbox clipboard pause              手动暂停跨机剪贴板同步
-sean-toolbox clipboard resume             撤销手动暂停
+sean-toolbox link keygen [--force]        生成 32 字节跨机协同预共享密钥（link.key）
+sean-toolbox link status                  输出跨机协同（KVM 与多端剪贴板）状态
+sean-toolbox link clear-cache             清空跨机剪贴板已接收文件缓存
+sean-toolbox link pause [all|kvm|clipboard]    手动暂停跨机协同
+sean-toolbox link resume [all|kvm|clipboard]   恢复跨机协同
+sean-toolbox link switch <device|local|next>   切换当前 KVM 焦点设备
+sean-toolbox link service status|install|uninstall|restart  管理 Windows 可选提权服务
 sean-toolbox quit                         退出宿主和界面
 sean-toolbox --version                    显示版本
 sean-toolbox --help                       显示帮助
 ```
 
-打开界面的命令会按需启动宿主。`status`、`config`、`toggle`、`launch`、`skills`、`clipboard status|clear-cache|pause|resume`、`quit` 需要宿主正在运行；`config-path`、`clipboard keygen`、`--version` 和 `--help` 可直接使用。后台启动日志位于配置目录的 `host.log`。
+打开界面的命令会按需启动宿主。`status`、`config`、`toggle`、`launch`、`skills`、`link status|clear-cache|pause|resume|switch|service`、`quit` 需要宿主正在运行；`config-path`、`link keygen`、`--version` 和 `--help` 可直接使用。后台启动日志位于配置目录的 `host.log`。
 
 Skills 命令立即返回是否接受任务，接受不代表更新完成。使用 `sean-toolbox skills status`（等同 `list`）查看 `skills.busy`、`skills.last_error` 和各项结果；更新完成后 `busy` 变为 `false`。
 

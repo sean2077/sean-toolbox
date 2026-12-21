@@ -1,11 +1,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod clipboard;
 mod devtools;
 mod emoji;
 mod i18n;
 mod launcher;
 mod lifecycle;
+mod link;
 mod memos;
 mod model;
 mod pin;
@@ -44,7 +44,7 @@ use std::{
     },
 };
 use toolbox_core::{
-    AppProfile, ClipboardStatus, Config, HostStatus, Platform, Response,
+    AppProfile, Config, HostStatus, LinkPeerConfig, LinkStatus, Platform, Response,
     ThemePreference as ThemePref, UiPage,
 };
 #[cfg(test)]
@@ -115,8 +115,10 @@ pub(crate) struct State {
     pub rendered_generation: u64,
     pub host_pid: u32,
     pub host_status: Option<HostStatus>,
-    pub clipboard_status: Option<ClipboardStatus>,
-    pub clipboard_checked: bool,
+    pub link_status: Option<LinkStatus>,
+    pub link_checked: bool,
+    pub link_peers_draft: Vec<LinkPeerConfig>,
+    pub link_selected_peer: Option<usize>,
     pub last_error: UiText,
     pub status_text: Option<UiText>,
     pub confirmation_text: Option<(Message, Message)>,
@@ -160,8 +162,10 @@ impl State {
             rendered_generation: 0,
             host_pid: 0,
             host_status: None,
-            clipboard_status: None,
-            clipboard_checked: false,
+            link_status: None,
+            link_checked: false,
+            link_peers_draft: Vec::new(),
+            link_selected_peer: None,
             last_error: UiText::default(),
             status_text: None,
             confirmation_text: None,
@@ -189,7 +193,7 @@ pub(crate) struct Controller {
     pub(crate) query_generation: Arc<AtomicU64>,
     pub(crate) idle_timer: Timer,
     pub(crate) skills_timer: Timer,
-    pub(crate) clipboard_timer: Timer,
+    pub(crate) link_timer: Timer,
     pub(crate) shortcut_timer: Timer,
     pub(crate) emoji_debounce_timer: Timer,
     pub(crate) emoji_semantic_idle_timer: Timer,
@@ -237,7 +241,7 @@ impl Controller {
             query_generation,
             idle_timer: Timer::default(),
             skills_timer: Timer::default(),
-            clipboard_timer: Timer::default(),
+            link_timer: Timer::default(),
             shortcut_timer: Timer::default(),
             emoji_debounce_timer: Timer::default(),
             emoji_semantic_idle_timer: Timer::default(),
@@ -295,7 +299,7 @@ impl Controller {
             ui.global::<SkillsState>().set_loading(false);
             ui.global::<SkillsState>().set_loaded(false);
             self.shortcut_timer.stop();
-            self.clipboard_timer.stop();
+            self.link_timer.stop();
             ui.set_shortcut_recording(0);
             ui.set_shortcut_pending(0);
             {
@@ -361,7 +365,7 @@ impl Controller {
         self.validate_profile(false);
         self.validate_settings();
         self.sync_project_message();
-        self.sync_clipboard_status();
+        self.sync_link_status();
         self.sync_ocr_model_ui();
         self.sync_emoji_language();
         self.refresh_devtools_locale();
@@ -505,10 +509,10 @@ impl Controller {
                     // A forced reload discards the old draft before dispatch.
                     // Never discard a new draft entered while IPC was in flight.
                     if self.dirty() {
-                        if let Some(clipboard) = response.clipboard {
-                            self.receive_clipboard_status(clipboard);
+                        if let Some(link) = response.link {
+                            self.receive_link_status(link);
                         } else {
-                            self.clear_clipboard_status();
+                            self.clear_link_status();
                         }
                         if response.revision != self.state.borrow().revision {
                             self.error(
@@ -530,10 +534,10 @@ impl Controller {
                         state.config = config;
                         state.revision = response.revision;
                     }
-                    if let Some(clipboard) = response.clipboard {
-                        self.receive_clipboard_status(clipboard);
+                    if let Some(link) = response.link {
+                        self.receive_link_status(link);
                     } else {
-                        self.clear_clipboard_status();
+                        self.clear_link_status();
                     }
                     ui.set_loaded(true);
                     self.sync_settings();
@@ -579,10 +583,10 @@ impl Controller {
                             state.config = response.config.unwrap_or(config);
                             state.revision = response.revision;
                         }
-                        if let Some(clipboard) = response.clipboard {
-                            self.receive_clipboard_status(clipboard);
+                        if let Some(link) = response.link {
+                            self.receive_link_status(link);
                         } else {
-                            self.clear_clipboard_status();
+                            self.clear_link_status();
                         }
                         if let Some(status) = response.status {
                             self.receive_status(status);
@@ -617,8 +621,8 @@ impl Controller {
                             ui.set_profile_error(error.clone().into());
                         } else if kind == SaveKind::Settings {
                             ui.set_settings_error(error.clone().into());
-                            if ui.get_page() == page_index(UiPage::Clipboard) {
-                                ui.set_clipboard_error(error.clone().into());
+                            if ui.get_page() == page_index(UiPage::Link) {
+                                ui.set_link_error(error.clone().into());
                             }
                         }
                         self.error(error);
@@ -725,10 +729,10 @@ impl Controller {
                 ui.set_diagnostic_loading(false);
                 match result {
                     Ok(response) => {
-                        if let Some(clipboard) = response.clipboard {
-                            self.receive_clipboard_status(clipboard);
+                        if let Some(link) = response.link {
+                            self.receive_link_status(link);
                         } else {
-                            self.clear_clipboard_status();
+                            self.clear_link_status();
                         }
                         if let Some(status) = response.status {
                             self.receive_status(status);
@@ -884,7 +888,7 @@ fn arguments() -> Result<(UiPage, String), String> {
                     Some("settings") => UiPage::Settings,
                     Some("diagnostics") => UiPage::Diagnostics,
                     Some("skills") => UiPage::Skills,
-                    Some("clipboard") => UiPage::Clipboard,
+                    Some("link") => UiPage::Link,
                     Some("screenshot") => UiPage::Screenshot,
                     Some("emoji") => UiPage::Emoji,
                     Some("memos") => UiPage::Memos,
@@ -892,7 +896,7 @@ fn arguments() -> Result<(UiPage, String), String> {
                     Some("devtools") => UiPage::DevTools,
                     _ => {
                         return Err(
-                            "--page expects projects/windows/settings/diagnostics/skills/clipboard/screenshot/emoji/memos/memos-manager/devtools"
+                            "--page expects projects/windows/settings/diagnostics/skills/link/screenshot/emoji/memos/memos-manager/devtools"
                                 .into(),
                         );
                     }
@@ -901,7 +905,7 @@ fn arguments() -> Result<(UiPage, String), String> {
             "--endpoint" => endpoint = args.next().ok_or("--endpoint expects an identifier")?,
             "--help" | "-h" => {
                 println!(
-                    "sean-toolbox-ui [--page projects|windows|settings|diagnostics|skills|clipboard] [--endpoint ID]\nDefaults to the management window's window-switcher page (windows).\nStart sean-toolbox to launch the resident host first."
+                    "sean-toolbox-ui [--page projects|windows|settings|diagnostics|skills|link] [--endpoint ID]\nDefaults to the management window's window-switcher page (windows).\nStart sean-toolbox to launch the resident host first."
                 );
                 std::process::exit(0);
             }
@@ -998,10 +1002,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_apply_import(|replace| with_controller(|c| c.apply_import(replace)));
     ui.on_cancel_import(|| with_controller(Controller::cancel_import));
     ui.on_refresh_status(|| with_controller(Controller::refresh_status));
-    ui.on_clear_clipboard_cache(|| with_controller(Controller::clear_clipboard_cache));
-    ui.on_set_clipboard_suspended(|paused| {
-        with_controller(|controller| controller.set_clipboard_suspended(paused))
+    ui.on_clear_link_cache(|| with_controller(Controller::clear_link_cache));
+    ui.on_set_link_suspended(|paused| {
+        with_controller(|controller| controller.set_link_suspended(paused))
     });
+    ui.on_switch_link_kvm(|target| {
+        with_controller(|controller| controller.switch_link_kvm(target.into()))
+    });
+    ui.on_use_discovered_hub(|addr| {
+        with_controller(|controller| controller.use_discovered_hub(addr.into()))
+    });
+    ui.on_link_grid_cell_clicked(|x, y| {
+        with_controller(|controller| controller.link_grid_cell_clicked(x, y))
+    });
+    ui.on_link_peer_edited(|| with_controller(Controller::link_peer_edited));
+    ui.on_link_move_peer(|dx, dy| {
+        with_controller(|controller| controller.link_move_selected_peer(dx, dy))
+    });
+    ui.on_link_remove_peer(|| with_controller(Controller::link_remove_selected_peer));
     ui.on_take_screenshot(|| {
         with_controller(|c| {
             if let Err(err) = c.start_screenshot(true) {
@@ -3674,15 +3692,15 @@ mod tests {
             press_ctrl("S");
             assert_eq!(profile_saves.get(), 1, "Caps Lock Ctrl+S must still save");
 
-            // Clipboard page (page 5) supports Ctrl+S (including Caps Lock) and
+            // Link page (page 5) supports Ctrl+S (including Caps Lock) and
             // Ctrl+F without leaking focus to hidden Diagnostics details.
-            ui.set_page(page_index(UiPage::Clipboard));
+            ui.set_page(page_index(UiPage::Link));
             ui.invoke_focus_page();
             ui.set_settings_dirty(true);
             press_ctrl("S");
             assert_eq!(settings_saves.get(), 1);
             press_ctrl("F");
-            assert_eq!(ui.get_page(), page_index(UiPage::Clipboard));
+            assert_eq!(ui.get_page(), page_index(UiPage::Link));
         });
     }
 

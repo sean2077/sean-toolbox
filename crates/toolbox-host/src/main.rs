@@ -2,10 +2,10 @@
 
 mod auto_paste;
 mod autostart;
-mod clipboard_worker;
 #[cfg(any(windows, test))]
 mod focus_watch;
 mod hotkeys;
+mod link_worker;
 mod memos_worker;
 mod runtime;
 mod shortcut_capture;
@@ -21,7 +21,8 @@ use std::{
     time::{Duration, Instant},
 };
 use toolbox_core::{
-    ClipboardCommand, HostCommand, MemoCommand, MemoDraft, MemoKind, Response, UiPage,
+    HostCommand, LinkCommand, LinkServiceAction, LinkTarget, MemoCommand, MemoDraft, MemoKind,
+    Response, UiPage,
     skills::SkillsCommand,
     storage::{ConfigStore, default_config_path},
 };
@@ -70,7 +71,7 @@ fn start(args: &[String]) -> Result<(), String> {
     let command = match args.first().map(String::as_str) {
         Some("--help" | "-h" | "help") => {
             println!(
-                "Sean Toolbox — 个人工具箱\n\nsean-toolbox                              打开主界面（窗口切换页）\nsean-toolbox show [projects|windows|settings|diagnostics|skills|clipboard|screenshot|emoji|memos|memos-manager|devtools]\n                                         默认打开主界面（窗口切换页）\nsean-toolbox screenshot                   启动交互式截图\nsean-toolbox emoji                        打开 Emoji 智能搜索浮窗\nsean-toolbox devtools                     打开开发工具箱独立窗口\nsean-toolbox memo [status|sync|add [text] [--title T] [--tag TAG]... [--code LANG] [--file PATH] [--image PATH] [--sensitive] [--local] [--pin] [--template]]\n                                         管理备忘快贴与同步\nsean-toolbox --background                 常驻托盘，不打开界面\nsean-toolbox toggle <profile-id>           切换应用窗口\nsean-toolbox launch <profile-id>           仅启动应用，不切换窗口\nsean-toolbox status                       输出 JSON 诊断\nsean-toolbox config                       输出当前配置与版本\nsean-toolbox config-path                  输出配置路径\nsean-toolbox skills [list|status|update|discover]\nsean-toolbox skills daily on|off           每日自动更新 Skills\nsean-toolbox skills deploy symlink|copy     设置默认部署方式\nsean-toolbox clipboard status|clear-cache|pause|resume|keygen\n                                         管理跨机剪贴板同步\nsean-toolbox quit                         退出宿主与界面\nsean-toolbox --version\n\n首次默认热键：Ctrl+Alt+Space（最近项目）、Ctrl+Alt+A（截图）、Ctrl+Alt+E（Emoji）；VS Code F4、Chrome F5。WezTerm 默认不绑键，由 quake 下拉或托盘切换。\n配置可在界面修改。两份可执行文件必须保留在同一目录。"
+                "Sean Toolbox — 个人工具箱\n\nsean-toolbox                              打开主界面（窗口切换页）\nsean-toolbox show [projects|windows|settings|diagnostics|skills|link|screenshot|emoji|memos|memos-manager|devtools]\n                                         默认打开主界面（窗口切换页）\nsean-toolbox screenshot                   启动交互式截图\nsean-toolbox emoji                        打开 Emoji 智能搜索浮窗\nsean-toolbox devtools                     打开开发工具箱独立窗口\nsean-toolbox memo [status|sync|add [text] [--title T] [--tag TAG]... [--code LANG] [--file PATH] [--image PATH] [--sensitive] [--local] [--pin] [--template]]\n                                         管理备忘快贴与同步\nsean-toolbox --background                 常驻托盘，不打开界面\nsean-toolbox toggle <profile-id>           切换应用窗口\nsean-toolbox launch <profile-id>           仅启动应用，不切换窗口\nsean-toolbox status                       输出 JSON 诊断\nsean-toolbox config                       输出当前配置与版本\nsean-toolbox config-path                  输出配置路径\nsean-toolbox skills [list|status|update|discover]\nsean-toolbox skills daily on|off           每日自动更新 Skills\nsean-toolbox skills deploy symlink|copy     设置默认部署方式\nsean-toolbox link status|keygen [--force]|pause [all|kvm|clipboard]|resume [all|kvm|clipboard]|switch <device|local|next>|clear-cache|service <status|install|uninstall|restart>\n                                         管理跨机协同（鼠键共享与多端剪贴板）\nsean-toolbox quit                         退出宿主与界面\nsean-toolbox --version\n\n首次默认热键：Ctrl+Alt+Space（最近项目）、Ctrl+Alt+A（截图）、Ctrl+Alt+E（Emoji）；VS Code F4、Chrome F5。WezTerm 默认不绑键，由 quake 下拉或托盘切换。\n配置可在界面修改。两份可执行文件必须保留在同一目录。"
             );
             return Ok(());
         }
@@ -100,20 +101,9 @@ fn start(args: &[String]) -> Result<(), String> {
         Some("status") if args.len() == 1 => HostCommand::Status,
         Some("config") if args.len() == 1 => HostCommand::GetConfig,
         Some("skills") if args.len() <= 3 => parse_skills_command(&args[1..])?,
-        Some("clipboard") if args.len() == 2 => match args[1].as_str() {
-            "status" => HostCommand::Clipboard(ClipboardCommand::Status),
-            "clear-cache" => HostCommand::Clipboard(ClipboardCommand::ClearCache),
-            "pause" => HostCommand::Clipboard(ClipboardCommand::Pause),
-            "resume" => HostCommand::Clipboard(ClipboardCommand::Resume),
-            "keygen" => {
-                generate_clipboard_key()?;
-                return Ok(());
-            }
-            _ => {
-                return Err(
-                    "Usage: sean-toolbox clipboard status|clear-cache|pause|resume|keygen".into(),
-                );
-            }
+        Some("link") => match parse_link_command(&args[1..])? {
+            Some(cmd) => cmd,
+            None => return Ok(()),
         },
         Some("quit") if args.len() == 1 => HostCommand::Quit,
         _ => return Err("Unknown arguments. Run sean-toolbox --help".into()),
@@ -178,12 +168,76 @@ fn allow_host_foreground(response: &Response) {
     }
 }
 
-fn generate_clipboard_key() -> Result<(), String> {
-    let path = default_config_path()?.with_file_name("clipboard.key");
-    let key = toolbox_clipboard::crypto::generate_key();
-    toolbox_clipboard::crypto::write_key(&path, &key).map_err(|error| error.to_string())?;
+fn generate_link_key(force: bool) -> Result<(), String> {
+    let path = default_config_path()?.with_file_name("link.key");
+    let key = toolbox_link_net::generate_key();
+    if force {
+        toolbox_link_net::write_key_force(&path, &key).map_err(|error| error.to_string())?;
+    } else {
+        toolbox_link_net::write_key(&path, &key).map_err(|error| error.to_string())?;
+    }
     println!("{}", path.display());
     Ok(())
+}
+
+fn parse_link_target(raw: Option<&String>) -> Result<LinkTarget, String> {
+    match raw.map(String::as_str) {
+        None | Some("all") => Ok(LinkTarget::All),
+        Some("kvm") => Ok(LinkTarget::Kvm),
+        Some("clipboard") => Ok(LinkTarget::Clipboard),
+        Some(other) => Err(format!(
+            "Unknown link target '{other}' (expected all|kvm|clipboard)"
+        )),
+    }
+}
+
+fn parse_link_command(args: &[String]) -> Result<Option<HostCommand>, String> {
+    match args.first().map(String::as_str) {
+        None | Some("status") if args.len() <= 1 => {
+            Ok(Some(HostCommand::Link(LinkCommand::Status)))
+        }
+        Some("clear-cache") if args.len() == 1 => {
+            Ok(Some(HostCommand::Link(LinkCommand::ClearCache)))
+        }
+        Some("pause") if args.len() <= 2 => {
+            let target = parse_link_target(args.get(1))?;
+            Ok(Some(HostCommand::Link(LinkCommand::Pause(target))))
+        }
+        Some("resume") if args.len() <= 2 => {
+            let target = parse_link_target(args.get(1))?;
+            Ok(Some(HostCommand::Link(LinkCommand::Resume(target))))
+        }
+        Some("switch") if args.len() == 2 => Ok(Some(HostCommand::Link(LinkCommand::Switch {
+            target: args[1].clone(),
+        }))),
+        Some("keygen") if args.len() <= 2 => {
+            let force = match args.get(1).map(String::as_str) {
+                None => false,
+                Some("--force") => true,
+                Some(other) => return Err(format!("Unknown keygen flag: {other}")),
+            };
+            generate_link_key(force)?;
+            Ok(None)
+        }
+        Some("service") if args.len() == 2 => {
+            let action = match args[1].as_str() {
+                "status" => LinkServiceAction::Status,
+                "install" => LinkServiceAction::Install,
+                "uninstall" => LinkServiceAction::Uninstall,
+                "restart" => LinkServiceAction::Restart,
+                other => {
+                    return Err(format!(
+                        "Unknown service action '{other}' (expected status|install|uninstall|restart)"
+                    ));
+                }
+            };
+            Ok(Some(HostCommand::Link(LinkCommand::Service(action))))
+        }
+        _ => Err(
+            "Usage: sean-toolbox link status|keygen [--force]|pause [all|kvm|clipboard]|resume [all|kvm|clipboard]|switch <device|local|next>|clear-cache|service <status|install|uninstall|restart>"
+                .into(),
+        ),
+    }
 }
 
 fn parse_page(page: &str) -> Result<UiPage, String> {
@@ -193,7 +247,7 @@ fn parse_page(page: &str) -> Result<UiPage, String> {
         "settings" => Ok(UiPage::Settings),
         "diagnostics" => Ok(UiPage::Diagnostics),
         "skills" => Ok(UiPage::Skills),
-        "clipboard" => Ok(UiPage::Clipboard),
+        "link" => Ok(UiPage::Link),
         "screenshot" => Ok(UiPage::Screenshot),
         "emoji" => Ok(UiPage::Emoji),
         "memos" => Ok(UiPage::Memos),

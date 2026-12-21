@@ -1,0 +1,320 @@
+import { ComboBox, LineEdit, Switch } from "std-widgets.slint";
+import { Theme, Caption, FieldLabel, SectionLabel, Divider, Card, ActionButton, SettingRow } from "components.slint";
+import { SharedMessages } from "common-messages.slint";
+
+export struct LinkGridCell {
+    x: int,
+    y: int,
+    occupied: bool,
+    is-hub: bool,
+    device-id: string,
+    label: string,
+    online: bool,
+    active: bool,
+    selected: bool,
+}
+
+export struct LinkPeerRow {
+    device-id: string,
+    device-name: string,
+    status-text: string,
+    kvm-online: bool,
+    clipboard-online: bool,
+}
+
+export struct DiscoveredHubRow {
+    device-id: string,
+    device-name: string,
+    address: string,
+}
+
+// Unified Cross-machine Link settings card (used on both Settings and Link pages).
+export component LinkSettingsCard inherits Card {
+    in-out property <bool> link-enabled;
+    in-out property <int> role;
+    in-out property <string> device-id;
+    in-out property <string> device-name;
+    in-out property <string> listen-host;
+    in-out property <string> hub-address;
+    in-out property <string> clipboard-port: "24802";
+    in-out property <string> kvm-port: "24803";
+    in-out property <bool> discovery-enabled: true;
+    in-out property <bool> clipboard-enabled: true;
+    in-out property <bool> kvm-enabled: true;
+    in-out property <string> limit: "1024";
+    in-out property <bool> prevent-sleep: true;
+    in-out property <bool> wake-on-enter: true;
+    in-out property <string> switch-delay: "0";
+    in-out property <string> double-tap: "0";
+    in-out property <string> corner-dead-zone: "16";
+    in-out property <bool> windows-elevated-service: false;
+    in-out property <bool> auto-suspend: false;
+    in-out property <string> lock-hotkey: "ScrollLock";
+    in-out property <string> cycle-hotkey;
+    in-out property <string> emergency-hotkey: "Ctrl+Alt+Shift+Escape";
+    in property <string> error;
+    in property <bool> editable: true;
+    private property <int> address-focus-token: 0;
+    callback changed();
+
+    public function focus-field(field: int) {
+        if field == 1 {
+            limit-input.focus();
+        } else {
+            root.address-focus-token += 1;
+        }
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+        SettingRow {
+            title: @tr("ui.link.enable_title" => "Enable cross-machine link");
+            description: @tr("ui.link.enable_hint" => "Unified Noise NNpsk0 encrypted channel for mouse/keyboard sharing and multi-device clipboard. Key file: link.key.");
+            Switch { checked <=> root.link-enabled; accessible-label: @tr("ui.link.enable_title" => "Enable cross-machine link"); enabled: root.editable; toggled => { root.changed(); } }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.link.role_field" => "Role");
+            description: @tr("ui.link.role_hint" => "Hub controls keyboard/mouse and relays clipboard for all connected devices. Client connects to the Hub.");
+            control-width: 210px;
+            ComboBox {
+                model: [@tr("ui.link.role_hub" => "Hub (controller)"), @tr("ui.link.role_client" => "Client (controlled)")];
+                current-index <=> root.role;
+                accessible-label: @tr("ui.link.role_field" => "Role");
+                enabled: root.editable;
+                selected => { root.changed(); }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.link.identity_title" => "Device identity");
+            description: @tr("ui.link.identity_hint" => "ASCII device ID (blank uses hostname) and display name shown in the topology grid.");
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit { height: 34px; width: 120px; text <=> root.device-id; placeholder-text: "u26"; enabled: root.editable; edited => { root.changed(); } }
+                LineEdit { height: 34px; width: 150px; text <=> root.device-name; placeholder-text: "sean-ubuntu"; enabled: root.editable; edited => { root.changed(); } }
+            }
+        }
+        Divider {}
+        if root.role == 0: SettingRow {
+            private property <int> focus-token: root.address-focus-token;
+            changed focus-token => { if self.focus-token > 0 { listen-input.focus(); root.address-focus-token = 0; } }
+            init => { if self.focus-token > 0 { listen-input.focus(); root.address-focus-token = 0; } }
+            title: @tr("ui.link.listen_host_field" => "Listen IP");
+            description: @tr("ui.link.listen_host_hint" => "Local interface IP to bind for clipboard and KVM ports. 0.0.0.0 listens on all interfaces.");
+            control-width: 200px;
+            listen-input := LineEdit { height: 34px; text <=> root.listen-host; placeholder-text: "0.0.0.0"; accessible-label: @tr("ui.link.listen_host_field" => "Listen IP"); enabled: root.editable; edited => { root.changed(); } }
+        }
+        if root.role == 1: SettingRow {
+            private property <int> focus-token: root.address-focus-token;
+            changed focus-token => { if self.focus-token > 0 { hub-input.focus(); root.address-focus-token = 0; } }
+            init => { if self.focus-token > 0 { hub-input.focus(); root.address-focus-token = 0; } }
+            title: @tr("ui.link.hub_address_field" => "Hub address");
+            description: @tr("ui.link.hub_address_hint" => "IP address or hostname of the Hub PC. Leave blank to connect via LAN discovery.");
+            control-width: 200px;
+            hub-input := LineEdit { height: 34px; text <=> root.hub-address; placeholder-text: "192.168.1.10"; accessible-label: @tr("ui.link.hub_address_field" => "Hub address"); enabled: root.editable; edited => { root.changed(); } }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.link.ports_title" => "Ports (Clipboard / KVM)");
+            description: @tr("ui.link.ports_hint" => "Dedicated TCP ports avoid head-of-line blocking between large file transfers and mouse movement.");
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit { height: 34px; width: 90px; text <=> root.clipboard-port; input-type: number; enabled: root.editable; edited => { root.changed(); } }
+                Text { text: "/"; color: Theme.secondary; font-size: 13px; vertical-alignment: center; }
+                LineEdit { height: 34px; width: 90px; text <=> root.kvm-port; input-type: number; enabled: root.editable; edited => { root.changed(); } }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.link.discovery_title" => "LAN auto-discovery");
+            description: @tr("ui.link.discovery_hint" => "Use HMAC-authenticated UDP beacons so clients automatically follow Hub DHCP IP changes.");
+            Switch { checked <=> root.discovery-enabled; accessible-label: @tr("ui.link.discovery_title" => "LAN auto-discovery"); enabled: root.editable; toggled => { root.changed(); } }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.link.capabilities_title" => "Sub-modules (KVM / Clipboard)");
+            description: @tr("ui.link.capabilities_hint" => "Enable keyboard & mouse sharing and star-hub clipboard sync independently.");
+            HorizontalLayout {
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text { text: @tr("ui.link.kvm_short" => "KVM"); color: Theme.secondary; font-size: 13px; vertical-alignment: center; }
+                    Switch { checked <=> root.kvm-enabled; enabled: root.editable; toggled => { root.changed(); } }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text { text: @tr("ui.link.clipboard_short" => "Clipboard"); color: Theme.secondary; font-size: 13px; vertical-alignment: center; }
+                    Switch { checked <=> root.clipboard-enabled; enabled: root.editable; toggled => { root.changed(); } }
+                }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.link.limit_title" => "Clipboard max file transfer");
+            description: @tr("ui.link.limit_hint" => "Text, HTML and images push immediately. Files up to this limit transfer on demand when pasted.");
+            HorizontalLayout {
+                spacing: 6px;
+                limit-input := LineEdit { height: 34px; width: 100px; text <=> root.limit; input-type: number; enabled: root.editable; edited => { root.changed(); } }
+                Text { text: "MiB"; color: Theme.secondary; font-size: 13px; vertical-alignment: center; }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.link.kvm_power_title" => "Prevent sleep / wake on enter");
+            description: @tr("ui.link.kvm_power_hint" => "Keep displays awake while KVM is active and wake the target screen when the cursor enters.");
+            HorizontalLayout {
+                spacing: 14px;
+                Switch { checked <=> root.prevent-sleep; enabled: root.editable; toggled => { root.changed(); } }
+                Switch { checked <=> root.wake-on-enter; enabled: root.editable; toggled => { root.changed(); } }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.link.edge_guard_title" => "Edge guard (delay ms / double-tap ms / corner px)");
+            description: @tr("ui.link.edge_guard_hint" => "Optional delay or double-tap before switching screens, plus dead-zone pixels ignored at screen corners.");
+            HorizontalLayout {
+                spacing: 6px;
+                LineEdit { height: 34px; width: 68px; text <=> root.switch-delay; input-type: number; enabled: root.editable; edited => { root.changed(); } }
+                LineEdit { height: 34px; width: 68px; text <=> root.double-tap; input-type: number; enabled: root.editable; edited => { root.changed(); } }
+                LineEdit { height: 34px; width: 68px; text <=> root.corner-dead-zone; input-type: number; enabled: root.editable; edited => { root.changed(); } }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.link.hotkeys_title" => "KVM hotkeys (lock / cycle / emergency escape)");
+            description: @tr("ui.link.hotkeys_hint" => "In-stream hotkeys processed on the Hub so you can lock to one PC, cycle, or force return immediately.");
+            HorizontalLayout {
+                spacing: 6px;
+                LineEdit { height: 34px; width: 105px; text <=> root.lock-hotkey; placeholder-text: "ScrollLock"; enabled: root.editable; edited => { root.changed(); } }
+                LineEdit { height: 34px; width: 105px; text <=> root.cycle-hotkey; placeholder-text: "Ctrl+Alt+Tab"; enabled: root.editable; edited => { root.changed(); } }
+                LineEdit { height: 34px; width: 145px; text <=> root.emergency-hotkey; placeholder-text: "Ctrl+Alt+Shift+Escape"; enabled: root.editable; edited => { root.changed(); } }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.link.elevated_service_title" => "Windows elevated service mode");
+            description: @tr("ui.link.elevated_service_hint" => "Delegate Windows input injection to sean-toolbox-kvm-service for Admin windows, UAC and lock screen.");
+            Switch { checked <=> root.windows-elevated-service; enabled: root.editable; toggled => { root.changed(); } }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.link.auto_suspend_title" => "Pause during remote control");
+            description: @tr("ui.link.auto_suspend_hint" => "Pause Link automatically while a remote-control host process is active.");
+            Switch { checked <=> root.auto-suspend; enabled: root.editable; toggled => { root.changed(); } }
+        }
+        if root.error != "": VerticalLayout { padding-left: 14px; padding-right: 14px; padding-bottom: 12px; Caption { text: root.error; color: Theme.danger; } }
+    }
+}
+
+// 5x5 interactive screen topology grid + selected peer editor (Hub mode).
+export component LinkTopologyCard inherits Card {
+    in property <[LinkGridCell]> grid-cells;
+    in property <bool> has-selected-peer: false;
+    in-out property <string> peer-device-id;
+    in-out property <string> peer-device-name;
+    in-out property <bool> peer-kvm-enabled: true;
+    in-out property <bool> peer-clipboard-enabled: true;
+    in-out property <string> peer-edge-monitor;
+    in-out property <string> peer-switch-hotkey;
+    in-out property <int> peer-modifier-preset: 0;
+    in property <bool> editable: true;
+
+    callback cell-clicked(int, int);
+    callback peer-edited();
+    callback move-peer(int, int);
+    callback remove-peer();
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            FieldLabel { text: @tr("ui.link.topology_title" => "2D Screen Topology (5×5 Grid)"); horizontal-stretch: 1; }
+            Caption { text: @tr("ui.link.topology_hint" => "Click an empty cell to add a device, or click a device to edit edge/modifier rules."); }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            for row in [0, 1, 2, 3, 4]: HorizontalLayout {
+                spacing: 6px;
+                for col in [0, 1, 2, 3, 4]: Rectangle {
+                    private property <int> idx: row * 5 + col;
+                    private property <LinkGridCell> cell: root.grid-cells[idx];
+                    height: 46px;
+                    horizontal-stretch: 1;
+                    border-radius: 6px;
+                    border-width: cell.selected || cell.active ? 2px : 1px;
+                    border-color: cell.active ? Theme.success : cell.selected ? Theme.accent : Theme.border;
+                    background: cell.is-hub ? Theme.accent-soft : cell.occupied ? Theme.hover : Theme.surface;
+                    VerticalLayout {
+                        padding: 4px;
+                        alignment: center;
+                        Text {
+                            text: cell.occupied ? cell.label : "+";
+                            font-size: cell.occupied ? 12px : 14px;
+                            font-weight: cell.is-hub || cell.active ? 600 : 400;
+                            color: cell.occupied ? Theme.text : Theme.muted;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+                        if cell.occupied: Text {
+                            text: cell.is-hub ? (@tr("ui.link.this_pc" => "This PC")) : cell.online ? (@tr("ui.link.online" => "Online")) : (@tr("ui.link.offline" => "Offline"));
+                            font-size: 10px;
+                            color: cell.online || cell.is-hub ? Theme.success : Theme.muted;
+                            horizontal-alignment: center;
+                        }
+                    }
+                    TouchArea {
+                        enabled: root.editable && !cell.is-hub;
+                        mouse-cursor: pointer;
+                        clicked => { root.cell-clicked(col, row); }
+                    }
+                }
+            }
+        }
+        if root.has-selected-peer: Divider {}
+        if root.has-selected-peer: VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                FieldLabel { text: @tr("ui.link.peer_editor_title" => "Selected Device"); horizontal-stretch: 1; }
+                ActionButton { text: "↑"; subtle: true; enabled: root.editable; clicked => { root.move-peer(0, -1); } }
+                ActionButton { text: "↓"; subtle: true; enabled: root.editable; clicked => { root.move-peer(0, 1); } }
+                ActionButton { text: "←"; subtle: true; enabled: root.editable; clicked => { root.move-peer(-1, 0); } }
+                ActionButton { text: "→"; subtle: true; enabled: root.editable; clicked => { root.move-peer(1, 0); } }
+                ActionButton { text: @tr("ui.link.remove_peer" => "Remove"); subtle: true; enabled: root.editable; clicked => { root.remove-peer(); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit { height: 34px; horizontal-stretch: 1; text <=> root.peer-device-id; placeholder-text: @tr("ui.link.peer_id_placeholder" => "Device ID (e.g. w11)"); enabled: root.editable; edited => { root.peer-edited(); } }
+                LineEdit { height: 34px; horizontal-stretch: 1; text <=> root.peer-device-name; placeholder-text: @tr("ui.link.peer_name_placeholder" => "Display name (e.g. sean-win)"); enabled: root.editable; edited => { root.peer-edited(); } }
+            }
+            HorizontalLayout {
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text { text: @tr("ui.link.peer_kvm_toggle" => "Enable KVM"); color: Theme.secondary; font-size: 13px; vertical-alignment: center; }
+                    Switch { checked <=> root.peer-kvm-enabled; enabled: root.editable; toggled => { root.peer-edited(); } }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text { text: @tr("ui.link.peer_clipboard_toggle" => "Enable Clipboard"); color: Theme.secondary; font-size: 13px; vertical-alignment: center; }
+                    Switch { checked <=> root.peer-clipboard-enabled; enabled: root.editable; toggled => { root.peer-edited(); } }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                ComboBox {
+                    width: 240px;
+                    model: [@tr("ui.link.mod_identity" => "Keep modifiers"), @tr("ui.link.mod_swap_ctrl_cmd" => "Swap Ctrl ↔ Cmd (macOS)")];
+                    current-index <=> root.peer-modifier-preset;
+                    enabled: root.editable;
+                    selected => { root.peer-edited(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit { height: 34px; horizontal-stretch: 1; text <=> root.peer-edge-monitor; placeholder-text: @tr("ui.link.edge_monitor_placeholder" => "Optional edge monitor (e.g. HDMI-A-2, blank = all)"); enabled: root.editable; edited => { root.peer-edited(); } }
+                LineEdit { height: 34px; width: 170px; text <=> root.peer-switch-hotkey; placeholder-text: @tr("ui.link.peer_hotkey_placeholder" => "Switch hotkey"); enabled: root.editable; edited => { root.peer-edited(); } }
+            }
+        }
+    }
+}

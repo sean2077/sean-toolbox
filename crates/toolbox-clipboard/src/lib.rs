@@ -1,9 +1,7 @@
-//! Cross-machine clipboard bridge for Sean Toolbox.
+//! Cross-machine clipboard bridge for Sean Toolbox (star-hub multi-peer).
 
 pub mod backend;
 pub mod cf_html;
-pub mod crypto;
-pub mod frame;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod image_codec;
 #[cfg(target_os = "linux")]
@@ -24,3 +22,4 @@ pub use model::{BlobMeta, ClipboardContent, DEFAULT_MAX_TRANSFER_BYTES, FileEntr
 pub use protocol::{BlobKind, Message, PROTO_VERSION};
 pub use remote_session::SuspendSettings;
 pub use service::{Handle, Role, Settings, Status, Suppressor, Transfer, default_cache_dir, start};
+pub use toolbox_link_net::{crypto, frame};

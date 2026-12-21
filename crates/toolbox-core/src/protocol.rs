@@ -1,4 +1,5 @@
 use crate::Config;
+use crate::link::{LinkCommand, LinkStatus};
 use crate::memos::{MemoCommand, MemoStatus};
 use crate::skills::{SkillsCommand, SkillsSnapshot};
 use serde::{Deserialize, Serialize};
@@ -13,7 +14,7 @@ pub enum UiPage {
     Settings,
     Diagnostics,
     Skills,
-    Clipboard,
+    Link,
     Screenshot,
     Emoji,
     Memos,
@@ -30,7 +31,7 @@ pub enum HostCommand {
     Skills(SkillsCommand),
     GetMemos,
     Memo(MemoCommand),
-    Clipboard(ClipboardCommand),
+    Link(LinkCommand),
     /// Temporarily route this toolbox's registered shortcuts to its recorder.
     /// A matching poll renews the short lease; no persistent setting changes.
     ShortcutCapture {
@@ -60,46 +61,6 @@ pub enum ShortcutCaptureAction {
     Begin,
     Poll,
     End,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ClipboardCommand {
-    Status,
-    /// Delete received files, except a transfer that is still running.
-    ClearCache,
-    /// Pause reading and writing the clipboard until resumed.
-    Pause,
-    /// Resume after a manual or automatic pause.
-    Resume,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ClipboardStatus {
-    pub enabled: bool,
-    pub role: String,
-    pub connected: bool,
-    pub peer: String,
-    pub last_sent: Option<String>,
-    pub last_received: Option<String>,
-    pub sent_count: u64,
-    pub received_count: u64,
-    /// A file transfer in progress.
-    pub transfer: Option<ClipboardTransfer>,
-    /// Bytes in the receive cache.
-    pub cache_bytes: u64,
-    pub last_error: Option<String>,
-    /// The bridge is paused and neither reads nor writes the clipboard.
-    pub suspended: bool,
-    /// `manual` or the detected remote-control process name.
-    pub suspended_by: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ClipboardTransfer {
-    pub receiving: bool,
-    pub done: u64,
-    pub total: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,7 +103,7 @@ pub struct Response {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shortcut_capture: Option<ShortcutCaptureState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clipboard: Option<ClipboardStatus>,
+    pub link: Option<LinkStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memos: Option<MemoStatus>,
 }

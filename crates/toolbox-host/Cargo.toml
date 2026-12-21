@@ -15,7 +15,9 @@ toolbox-core = { path = "../toolbox-core" }
 toolbox-ipc = { path = "../toolbox-ipc" }
 toolbox-windows = { path = "../toolbox-windows" }
 toolbox-skills = { path = "../toolbox-skills" }
+toolbox-link-net = { path = "../toolbox-link-net" }
 toolbox-clipboard = { path = "../toolbox-clipboard" }
+toolbox-kvm = { path = "../toolbox-kvm" }
 toolbox-memos = { path = "../toolbox-memos" }
 arboard = "3.7.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }

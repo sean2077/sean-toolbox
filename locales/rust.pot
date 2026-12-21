@@ -91,16 +91,16 @@ msgctxt "rust.tray_diagnostics"
 msgid "Diagnostics & about"
 msgstr ""
 
-msgctxt "rust.tray_clipboard"
-msgid "Cross-machine clipboard"
+msgctxt "rust.tray_link"
+msgid "Cross-machine link"
 msgstr ""
 
-msgctxt "rust.tray_clipboard_pause"
-msgid "Pause clipboard sync"
+msgctxt "rust.tray_link_pause"
+msgid "Pause cross-machine link"
 msgstr ""
 
-msgctxt "rust.tray_clipboard_resume"
-msgid "Resume clipboard sync"
+msgctxt "rust.tray_link_resume"
+msgid "Resume cross-machine link"
 msgstr ""
 
 msgctxt "rust.skills_detail"
