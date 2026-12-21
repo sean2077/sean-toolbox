@@ -18,6 +18,19 @@ export { MemoPanelWindow } from "memo-panel.slint";
 export { MemoState, MemoListRow, MemoTagChip, CodeLine, CodeToken } from "memo-types.slint";
 export { SkillsState, SkillListRow, SkillAppRow, SkillRepositoryRow } from "skills.slint";
 export struct ProfileRow { source-index: int, name: string, detail: string, hotkey: string, platform: string, enabled: bool, available: bool, docked: bool }
+export struct OcrModelRow {
+    id: string,
+    name: string,
+    summary: string,
+    status: string,
+    action-label: string,
+    selected: bool,
+    available: bool,
+    downloadable: bool,
+    installed: bool,
+    downloading: bool,
+    percent: int,
+}
 
 component ProfileItem inherits Rectangle {
     in property <ProfileRow> item;
@@ -229,16 +242,30 @@ component ScreenshotSettingsCard inherits Card {
 }
 
 component OcrModelCard inherits Card {
-    in property <bool> installed: false;
-    in property <bool> downloading: false;
-    in property <int> percent: 0;
-    in property <string> status;
+    in property <[OcrModelRow]> models;
+    in property <bool> any-downloading: false;
+    in property <bool> show-system-languages: false;
+    in property <[string]> system-language-labels;
+    in-out property <int> system-language-index: 0;
+    in-out property <bool> doc-ori-enabled: false;
+    in property <string> doc-ori-status;
+    in property <string> doc-ori-action-label;
+    in property <bool> doc-ori-installed: false;
+    in property <bool> doc-ori-downloading: false;
+    in property <int> doc-ori-percent: 0;
+    in-out property <bool> textline-ori-enabled: false;
+    in property <string> textline-ori-status;
+    in property <string> textline-ori-action-label;
+    in property <bool> textline-ori-installed: false;
+    in property <bool> textline-ori-downloading: false;
+    in property <int> textline-ori-percent: 0;
     in-out property <string> mirror;
     in property <string> mirror-error;
     in property <bool> editable: true;
-    callback download();
+    callback select-model(string);
+    callback download-pack(string);
     callback cancel-download();
-    callback delete-model();
+    callback delete-pack(string);
     callback changed();
 
     public function focus-mirror() {
@@ -247,21 +274,201 @@ component OcrModelCard inherits Card {
 
     VerticalLayout {
         spacing: 0px;
-        SettingRow {
-            title: @tr("ui.settings.ocr_model_title" => "Offline OCR model (PP-OCRv6)");
-            description: root.status;
-            HorizontalLayout {
-                spacing: 8px;
-                if !root.downloading && !root.installed: ActionButton { text: @tr("ui.settings.ocr_download" => "Download (~30 MB)"); primary: true; clicked => { root.download(); } }
-                if root.downloading: ActionButton { text: @tr("ui.action.cancel" => "Cancel"); danger: true; clicked => { root.cancel-download(); } }
-                if !root.downloading && root.installed: ActionButton { text: @tr("ui.action.delete" => "Delete"); danger: true; subtle: true; clicked => { root.delete-model(); } }
-            }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 4px;
+            Text { text: @tr("ui.settings.ocr_models_title" => "Offline OCR models"); font-size: 14px; font-weight: 600; color: Theme.text; }
+            Caption { text: @tr("ui.settings.ocr_models_desc" => "Choose the default recognition model. Multiple packs can coexist on disk and be switched in the OCR popup."); }
         }
-        if root.downloading: VerticalLayout {
-            padding-left: 14px; padding-right: 14px; padding-bottom: 12px;
+        Divider {}
+        for row in root.models: VerticalLayout {
+            spacing: 0px;
             Rectangle {
-                height: 6px; border-radius: 3px; background: Theme.hover;
-                Rectangle { x: 0px; y: 0px; height: 6px; border-radius: 3px; width: parent.width * clamp(root.percent, 0, 100) / 100; background: Theme.accent; }
+                background: row.selected ? Theme.accent-soft : row-touch.has-hover && row.available ? Theme.hover : transparent;
+                opacity: row.available ? 1.0 : 0.55;
+                row-touch := TouchArea {
+                    enabled: root.editable && row.available;
+                    mouse-cursor: row.available ? pointer : default;
+                    clicked => { root.select-model(row.id); }
+                }
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        alignment: center;
+                        width: 18px;
+                        Rectangle {
+                            width: 16px;
+                            height: 16px;
+                            border-radius: 8px;
+                            border-width: row.selected ? 2px : 1.5px;
+                            border-color: row.selected ? Theme.accent : Theme.strong-border;
+                            background: transparent;
+                            if row.selected: Rectangle {
+                                x: 4px;
+                                y: 4px;
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: Theme.accent;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        alignment: center;
+                        Text {
+                            text: row.name;
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: row.selected ? Theme.accent : Theme.text;
+                            wrap: word-wrap;
+                        }
+                        Caption { text: row.summary; }
+                        Text {
+                            text: row.status;
+                            font-size: 11px;
+                            color: row.installed ? Theme.success : Theme.muted;
+                            wrap: word-wrap;
+                        }
+                    }
+                    if row.downloadable: VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            if !row.downloading && !row.installed: ActionButton {
+                                text: row.action-label;
+                                primary: row.selected;
+                                enabled: !root.any-downloading;
+                                clicked => { root.download-pack(row.id); }
+                            }
+                            if row.downloading: ActionButton {
+                                text: @tr("ui.action.cancel" => "Cancel");
+                                danger: true;
+                                clicked => { root.cancel-download(); }
+                            }
+                            if !row.downloading && row.installed: ActionButton {
+                                text: @tr("ui.action.delete" => "Delete");
+                                danger: true;
+                                subtle: true;
+                                enabled: !root.any-downloading;
+                                clicked => { root.delete-pack(row.id); }
+                            }
+                        }
+                    }
+                }
+            }
+            if row.downloading: VerticalLayout {
+                padding-left: 44px; padding-right: 14px; padding-bottom: 10px;
+                Rectangle {
+                    height: 5px; border-radius: 2.5px; background: Theme.hover;
+                    Rectangle { x: 0px; y: 0px; height: 5px; border-radius: 2.5px; width: parent.width * clamp(row.percent, 0, 100) / 100; background: Theme.accent; }
+                }
+            }
+            Divider {}
+        }
+        if root.show-system-languages: VerticalLayout {
+            spacing: 0px;
+            SettingRow {
+                title: @tr("ui.settings.ocr_system_lang_title" => "System OCR language");
+                description: @tr("ui.settings.ocr_system_lang_desc" => "Follows Windows user profile languages by default, or pick an installed OCR pack.");
+                control-width: 240px;
+                ComboBox {
+                    height: 34px;
+                    width: 240px;
+                    model: root.system-language-labels;
+                    current-index <=> root.system-language-index;
+                    accessible-label: @tr("ui.settings.ocr_system_lang_title" => "System OCR language");
+                    enabled: root.editable;
+                    selected => { root.changed(); }
+                }
+            }
+            Divider {}
+        }
+        VerticalLayout {
+            spacing: 0px;
+            SettingRow {
+                title: @tr("ui.settings.ocr_doc_ori_title" => "Page orientation correction (0°/90°/180°/270°)");
+                description: root.doc-ori-status;
+                control-width: 220px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    if !root.doc-ori-downloading && !root.doc-ori-installed: ActionButton {
+                        text: root.doc-ori-action-label;
+                        subtle: true;
+                        enabled: !root.any-downloading;
+                        clicked => { root.download-pack("doc-ori"); }
+                    }
+                    if root.doc-ori-downloading: ActionButton {
+                        text: @tr("ui.action.cancel" => "Cancel");
+                        danger: true;
+                        clicked => { root.cancel-download(); }
+                    }
+                    if !root.doc-ori-downloading && root.doc-ori-installed: ActionButton {
+                        text: @tr("ui.action.delete" => "Delete");
+                        danger: true;
+                        subtle: true;
+                        enabled: !root.any-downloading;
+                        clicked => { root.delete-pack("doc-ori"); }
+                    }
+                    Switch {
+                        checked <=> root.doc-ori-enabled;
+                        accessible-label: @tr("ui.settings.ocr_doc_ori_title" => "Page orientation correction (0°/90°/180°/270°)");
+                        enabled: root.editable;
+                        toggled => { root.changed(); }
+                    }
+                }
+            }
+            if root.doc-ori-downloading: VerticalLayout {
+                padding-left: 14px; padding-right: 14px; padding-bottom: 10px;
+                Rectangle {
+                    height: 5px; border-radius: 2.5px; background: Theme.hover;
+                    Rectangle { x: 0px; y: 0px; height: 5px; border-radius: 2.5px; width: parent.width * clamp(root.doc-ori-percent, 0, 100) / 100; background: Theme.accent; }
+                }
+            }
+            Divider {}
+            SettingRow {
+                title: @tr("ui.settings.ocr_textline_ori_title" => "Text-line orientation correction (0°/180°)");
+                description: root.textline-ori-status;
+                control-width: 220px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    if !root.textline-ori-downloading && !root.textline-ori-installed: ActionButton {
+                        text: root.textline-ori-action-label;
+                        subtle: true;
+                        enabled: !root.any-downloading;
+                        clicked => { root.download-pack("textline-ori"); }
+                    }
+                    if root.textline-ori-downloading: ActionButton {
+                        text: @tr("ui.action.cancel" => "Cancel");
+                        danger: true;
+                        clicked => { root.cancel-download(); }
+                    }
+                    if !root.textline-ori-downloading && root.textline-ori-installed: ActionButton {
+                        text: @tr("ui.action.delete" => "Delete");
+                        danger: true;
+                        subtle: true;
+                        enabled: !root.any-downloading;
+                        clicked => { root.delete-pack("textline-ori"); }
+                    }
+                    Switch {
+                        checked <=> root.textline-ori-enabled;
+                        accessible-label: @tr("ui.settings.ocr_textline_ori_title" => "Text-line orientation correction (0°/180°)");
+                        enabled: root.editable;
+                        toggled => { root.changed(); }
+                    }
+                }
+            }
+            if root.textline-ori-downloading: VerticalLayout {
+                padding-left: 14px; padding-right: 14px; padding-bottom: 10px;
+                Rectangle {
+                    height: 5px; border-radius: 2.5px; background: Theme.hover;
+                    Rectangle { x: 0px; y: 0px; height: 5px; border-radius: 2.5px; width: parent.width * clamp(root.textline-ori-percent, 0, 100) / 100; background: Theme.accent; }
+                }
             }
         }
         Divider {}
@@ -472,12 +679,26 @@ export component AppWindow inherits Window {
     in-out property <string> setting-screenshot-hotkey-error;
     in-out property <string> setting-screenshot-save-dir;
     in-out property <int> setting-screenshot-format: 0;
+    in-out property <string> setting-screenshot-ocr-model: "ppocrv6-medium";
+    in-out property <bool> setting-screenshot-ocr-doc-ori: false;
+    in-out property <bool> setting-screenshot-ocr-textline-ori: false;
+    in-out property <int> setting-screenshot-ocr-system-lang-index: 0;
     in-out property <string> setting-screenshot-ocr-mirror;
     in-out property <string> setting-screenshot-ocr-mirror-error;
-    in-out property <bool> ocr-model-installed: false;
-    in-out property <bool> ocr-model-downloading: false;
-    in-out property <int> ocr-model-percent: 0;
-    in-out property <string> ocr-model-status;
+    in-out property <[OcrModelRow]> ocr-models;
+    in-out property <bool> ocr-any-downloading: false;
+    in-out property <bool> ocr-show-system-languages: false;
+    in-out property <[string]> ocr-system-language-labels;
+    in-out property <string> ocr-doc-ori-status;
+    in-out property <string> ocr-doc-ori-action-label;
+    in-out property <bool> ocr-doc-ori-installed: false;
+    in-out property <bool> ocr-doc-ori-downloading: false;
+    in-out property <int> ocr-doc-ori-percent: 0;
+    in-out property <string> ocr-textline-ori-status;
+    in-out property <string> ocr-textline-ori-action-label;
+    in-out property <bool> ocr-textline-ori-installed: false;
+    in-out property <bool> ocr-textline-ori-downloading: false;
+    in-out property <int> ocr-textline-ori-percent: 0;
     in-out property <bool> setting-memos-enabled: true;
     in-out property <string> setting-memos-hotkey;
     in-out property <string> setting-memos-hotkey-error;
@@ -535,9 +756,10 @@ export component AppWindow inherits Window {
     callback set-clipboard-suspended(bool);
     callback take-screenshot;
     callback open-screenshot-save-dir;
-    callback download-ocr-model;
+    callback select-ocr-model(string);
+    callback download-ocr-pack(string);
     callback cancel-ocr-download;
-    callback delete-ocr-model;
+    callback delete-ocr-pack(string);
     callback confirm-action(bool);
     callback open-link(int);
 
@@ -578,7 +800,7 @@ export component AppWindow inherits Window {
     private property <bool> show-skills-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.skills" => "Skills agents daily update deployment symlink copy repositories")) : root.settings-category == 3;
     private property <bool> show-clipboard-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.clipboard" => "Cross-machine clipboard copy paste peer address IP host port listen connect transfer files")) : root.settings-category == 5;
     private property <bool> show-configuration: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search_configuration" => "Configuration import export backup reload JSON INI")) : root.settings-category == 4;
-    private property <bool> show-screenshot-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.screenshot" => "Screenshot capture annotate pin OCR QR code quick save PNG JPEG mirror")) : root.settings-category == 6;
+    private property <bool> show-screenshot-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.screenshot" => "Screenshot capture annotate pin OCR model PP-OCRv6 PP-OCRv5 orientation system WinRT Vision QR code quick save PNG JPEG mirror")) : root.settings-category == 6;
     private property <bool> show-memos-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.memos" => "Memo quick paste snippet GitHub sync repository branch Wayland auto paste shortcut")) : root.settings-category == 7;
     callback reset-settings;
     private property <bool> blocked: root.confirm-visible || root.import-visible || root.dialog-busy;
@@ -1405,16 +1627,30 @@ export component AppWindow inherits Window {
                                                 browse-save-dir => { root.browse-path(3); }
                                             }
                                             settings-ocr-card := OcrModelCard {
-                                                installed: root.ocr-model-installed;
-                                                downloading: root.ocr-model-downloading;
-                                                percent: root.ocr-model-percent;
-                                                status: root.ocr-model-status;
+                                                models: root.ocr-models;
+                                                any-downloading: root.ocr-any-downloading;
+                                                show-system-languages: root.ocr-show-system-languages;
+                                                system-language-labels: root.ocr-system-language-labels;
+                                                system-language-index <=> root.setting-screenshot-ocr-system-lang-index;
+                                                doc-ori-enabled <=> root.setting-screenshot-ocr-doc-ori;
+                                                doc-ori-status: root.ocr-doc-ori-status;
+                                                doc-ori-action-label: root.ocr-doc-ori-action-label;
+                                                doc-ori-installed: root.ocr-doc-ori-installed;
+                                                doc-ori-downloading: root.ocr-doc-ori-downloading;
+                                                doc-ori-percent: root.ocr-doc-ori-percent;
+                                                textline-ori-enabled <=> root.setting-screenshot-ocr-textline-ori;
+                                                textline-ori-status: root.ocr-textline-ori-status;
+                                                textline-ori-action-label: root.ocr-textline-ori-action-label;
+                                                textline-ori-installed: root.ocr-textline-ori-installed;
+                                                textline-ori-downloading: root.ocr-textline-ori-downloading;
+                                                textline-ori-percent: root.ocr-textline-ori-percent;
                                                 mirror <=> root.setting-screenshot-ocr-mirror;
                                                 mirror-error: root.setting-screenshot-ocr-mirror-error;
                                                 editable: root.loaded && !root.saving;
-                                                download => { root.download-ocr-model(); }
+                                                select-model(id) => { root.select-ocr-model(id); }
+                                                download-pack(id) => { root.download-ocr-pack(id); }
                                                 cancel-download => { root.cancel-ocr-download(); }
-                                                delete-model => { root.delete-ocr-model(); }
+                                                delete-pack(id) => { root.delete-ocr-pack(id); }
                                                 changed => { root.settings-changed(); }
                                             }
                                             HorizontalLayout {
@@ -1619,16 +1855,30 @@ export component AppWindow inherits Window {
                                         browse-save-dir => { root.browse-path(3); }
                                     }
                                     screenshot-page-ocr-card := OcrModelCard {
-                                        installed: root.ocr-model-installed;
-                                        downloading: root.ocr-model-downloading;
-                                        percent: root.ocr-model-percent;
-                                        status: root.ocr-model-status;
+                                        models: root.ocr-models;
+                                        any-downloading: root.ocr-any-downloading;
+                                        show-system-languages: root.ocr-show-system-languages;
+                                        system-language-labels: root.ocr-system-language-labels;
+                                        system-language-index <=> root.setting-screenshot-ocr-system-lang-index;
+                                        doc-ori-enabled <=> root.setting-screenshot-ocr-doc-ori;
+                                        doc-ori-status: root.ocr-doc-ori-status;
+                                        doc-ori-action-label: root.ocr-doc-ori-action-label;
+                                        doc-ori-installed: root.ocr-doc-ori-installed;
+                                        doc-ori-downloading: root.ocr-doc-ori-downloading;
+                                        doc-ori-percent: root.ocr-doc-ori-percent;
+                                        textline-ori-enabled <=> root.setting-screenshot-ocr-textline-ori;
+                                        textline-ori-status: root.ocr-textline-ori-status;
+                                        textline-ori-action-label: root.ocr-textline-ori-action-label;
+                                        textline-ori-installed: root.ocr-textline-ori-installed;
+                                        textline-ori-downloading: root.ocr-textline-ori-downloading;
+                                        textline-ori-percent: root.ocr-textline-ori-percent;
                                         mirror <=> root.setting-screenshot-ocr-mirror;
                                         mirror-error: root.setting-screenshot-ocr-mirror-error;
                                         editable: root.loaded && !root.saving;
-                                        download => { root.download-ocr-model(); }
+                                        select-model(id) => { root.select-ocr-model(id); }
+                                        download-pack(id) => { root.download-ocr-pack(id); }
                                         cancel-download => { root.cancel-ocr-download(); }
-                                        delete-model => { root.delete-ocr-model(); }
+                                        delete-pack(id) => { root.delete-ocr-pack(id); }
                                         changed => { root.settings-changed(); }
                                     }
                                     Card {

@@ -765,18 +765,18 @@ impl Controller {
                     self.error(error);
                 }
             }
-            Event::OcrDownloadProgress { percent, file } => {
-                self.receive_ocr_download_progress(percent, file);
-            }
-            Event::OcrDownloadDone(result) => {
-                self.receive_ocr_download_done(result);
-            }
-            Event::OcrResult {
-                request_id,
-                target,
-                result,
+            Event::OcrDownloadProgress {
+                pack,
+                percent,
+                file,
             } => {
-                self.receive_ocr_result(request_id, target, result);
+                self.receive_ocr_download_progress(pack, percent, file);
+            }
+            Event::OcrDownloadDone { packs, result } => {
+                self.receive_ocr_download_done(packs, result);
+            }
+            Event::OcrResult { request_id, result } => {
+                self.receive_ocr_result(request_id, result);
             }
             Event::ScreenshotRequested { request_id, result } => {
                 self.receive_screenshot_request_result(request_id, result);
@@ -938,11 +938,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     });
     ui.on_open_screenshot_save_dir(|| with_controller(Controller::open_screenshot_save_dir));
-    ui.on_download_ocr_model(|| {
-        with_controller(|c| c.start_ocr_model_download(false));
+    ui.on_select_ocr_model(|id| {
+        with_controller(|c| c.select_setting_ocr_model(id.as_str()));
+    });
+    ui.on_download_ocr_pack(|id| {
+        with_controller(|c| c.start_ocr_pack_download_by_id(id.as_str()));
     });
     ui.on_cancel_ocr_download(|| with_controller(Controller::cancel_ocr_model_download));
-    ui.on_delete_ocr_model(|| with_controller(Controller::delete_ocr_model));
+    ui.on_delete_ocr_pack(|id| {
+        with_controller(|c| c.delete_ocr_pack_by_id(id.as_str()));
+    });
     ui.on_confirm_action(|yes| with_controller(|c| c.confirm(yes)));
     ui.on_open_link(|index| with_controller(|c| c.send(Work::Link(index))));
     skills::connect_callbacks(&ui);

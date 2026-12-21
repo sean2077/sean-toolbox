@@ -345,24 +345,41 @@ impl Budget {
     }
 }
 
+fn is_ephemeral_cache(file_name: &str, is_dir: bool) -> bool {
+    if is_dir {
+        file_name.eq_ignore_ascii_case("__pycache__")
+    } else {
+        let lower = file_name.to_ascii_lowercase();
+        lower.ends_with(".pyc") || lower.ends_with(".pyo")
+    }
+}
+
 pub fn fingerprint(path: &Path) -> Result<String, String> {
-    if !metadata(path)?.is_dir() {
+    let meta = metadata(path)?;
+    if !meta.is_dir() {
         return Err(format!("Skill is not a directory: {}", path.display()));
     }
     let mut hash = Sha256::new();
-    hash_tree(path, Path::new(""), &mut hash, &mut Budget::default(), 0)?;
+    hash_tree(
+        path,
+        Path::new(""),
+        &meta,
+        &mut hash,
+        &mut Budget::default(),
+        0,
+    )?;
     Ok(format!("{:x}", hash.finalize()))
 }
 
 fn hash_tree(
     root: &Path,
     relative: &Path,
+    meta: &fs::Metadata,
     hash: &mut Sha256,
     budget: &mut Budget,
     depth: usize,
 ) -> Result<(), String> {
     let path = root.join(relative);
-    let meta = metadata(&path)?;
     let text = relative
         .to_str()
         .ok_or("Non-Unicode skill path")?
@@ -384,10 +401,17 @@ fn hash_tree(
             let file_name = entry.file_name();
             let file_name = file_name.to_str().ok_or("Non-Unicode skill file name")?;
             name(file_name)?;
+            let child_relative = relative.join(file_name);
+            let child_meta = metadata(&root.join(&child_relative))?;
+            // Skip runtime Python bytecode caches after metadata validation so
+            // symlinks/reparse points with those names are still rejected.
+            if is_ephemeral_cache(file_name, child_meta.is_dir()) {
+                continue;
+            }
             if !names.insert(file_name.to_lowercase()) {
                 return Err("Skill contains file names that collide on Windows".into());
             }
-            hash_tree(root, &relative.join(file_name), hash, budget, depth + 1)?;
+            hash_tree(root, &child_relative, &child_meta, hash, budget, depth + 1)?;
         }
     } else {
         hash.update([1]);
@@ -460,6 +484,13 @@ fn copy_inner(
         if text.eq_ignore_ascii_case(".git") {
             continue;
         }
+        let path = entry.path();
+        let meta = metadata(&path)?;
+        // Skip runtime Python bytecode caches after metadata validation so
+        // symlinks/reparse points with those names are still rejected.
+        if is_ephemeral_cache(text, meta.is_dir()) {
+            continue;
+        }
         if !names.insert(text.to_lowercase()) {
             return Err("Skill contains file names that collide on Windows".into());
         }
@@ -471,8 +502,6 @@ fn copy_inner(
         if rel_text.len() > MAX_PATH {
             return Err("Skill path is too long".into());
         }
-        let path = entry.path();
-        let meta = metadata(&path)?;
         budget.add(if meta.is_file() { meta.len() } else { 0 }, depth + 1)?;
         hash.update((rel_text.len() as u64).to_le_bytes());
         hash.update(rel_text.as_bytes());
