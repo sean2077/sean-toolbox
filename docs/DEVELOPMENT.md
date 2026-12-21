@@ -206,6 +206,44 @@ Slint 使用 `{0}`、`{1}` 等参数和原生复数语法。整句话属于同�
 
 方案依据：[Slint 翻译机制](https://docs.slint.dev/latest/docs/slint/guide/development/translations/)与[官方翻译最佳实践](https://docs.slint.dev/latest/docs/slint/guide/development/best-practices/)。构建期 PO 解析复用项目已锁定的 `rspolib 0.1.2`；没有新增翻译运行时。
 
+## 新增功能接入清单
+
+新增一个用户可见的功能模块时，按下列清单逐项落位，避免漏掉主界面入口、Wayland 热键、翻译或空闲释放。
+
+1. **核心模块与依赖**
+   - 在 `crates/toolbox-<name>/` 建立独立纯 Rust crate（不依赖 Slint），补充英文 `README.md` 与核心单元测试，并加入根 `Cargo.toml` 的 `[workspace].members`。
+   - 优先复用 `Cargo.lock` 中已有依赖；若引入新 crate，须为跨平台纯 Rust 且许可兼容，并运行 `python scripts/collect_licenses.py` 确认离线许可汇总无缺失。
+   - 若功能需要常驻后台线程（如同步/监听），放在 `toolbox-host` 的独立 worker 中，禁止宿主链接 Slint 或 SQLite。
+
+2. **配置模型与热键冲突校验（`toolbox-core` & `toolbox-ui`）**
+   - 在 `crates/toolbox-core/src/config.rs` 新增 `<Feature>Config`（使用 `#[serde(default, deny_unknown_fields)]`，确保旧 `config.json` 无痛加载；新功能默认热键一般留空，除非明确需要且不与已有默认热键冲突），同步接入 `Config`、`GroupedConfig`、`LegacyConfig`、`ConfigError` 与 `Config::check()`。
+   - 在 `crates/toolbox-core/src/protocol.rs` 新增 `UiPage` 变体。
+   - 在 `crates/toolbox-ui/src/model.rs` 补充 `<feature>_shortcut_problem`，并在所有既有热键校验函数之间做双向冲突检查；在 `crates/toolbox-ui/src/shortcut.rs`、`settings.rs`、`i18n.rs` 接入热键录制与错误本地化。
+
+3. **宿主路由与跨平台快捷键（`toolbox-host`）**
+   - `hotkeys.rs`：新增 `Binding` 变体并在 `desired()` 中注册（Win32 / macOS / X11）。
+   - `wayland.rs` & `wayland/script.js`：在 KDE Plasma KWin 脚本中注入快捷键常量、`show_<feature>()` 回调，并在 `desired_bindings()` 及对应单测中同步声明。
+   - `runtime.rs`：接入热键触发、托盘菜单项及菜单事件路由。
+   - `main.rs` & `ui_process.rs`：接入 CLI 快捷子命令、`show <page>`、`--help` 文案以及启动 `sean-toolbox-ui --page <page>` 参数。
+
+4. **主界面工作空间入口与独立窗口（`toolbox-ui`）**
+   - **主界面左侧「工作空间（WORKSPACE）」一级入口（硬性要求）**：在 `crates/toolbox-ui/ui/icons/` 添加专属 SVG 图标（`24×24`、`stroke="#17243b"`、`stroke-width="1.7"`，不与已有模块共用图标）；在 `main.slint` 左侧工作空间 `ScrollView` 中添加一级 `NavButton` 与快捷键，更新 `page-title`、`page-description`、`Ctrl+F`、`Ctrl+S` 及 `model.rs` 的 `page_index` / `page_from_index`，并实现对应专属页（顶部快捷触发按钮与热键状态 + 配置卡片 + 简要功能说明 + 保存/放弃栏）。
+   - **设置页同步入口**：在 `main.slint` 的「设置」分类栏与搜索关键词中增加同源配置卡片，并提供跳往独立窗口与专属工作空间页的按钮。
+   - **独立窗口（若适用）**：
+     - 瞬时浮窗（如最近项目、Emoji、备忘快贴）使用 `Sean Toolbox · ` 标题前缀，让 KWin 规则将其排除出任务栏和窗口切换器；长期操作型工具窗口（如开发工具箱）使用 `Sean Toolbox — ` 前缀，保留任务栏与 Alt+Tab。
+     - 在 `main.rs` 和 `lifecycle.rs` 中完整接入窗口创建、Windows 字体回退、macOS `⌘` 提示、`apply_theme`、`apply_native_theme`、`apply_language`、`UnloadGuard`、`compute_unload_delay` 与 `close_manager` 的 `last_surface` 判定，确保最后一个窗口关闭后正常空闲释放。
+
+5. **国际化、视觉预览与文档**
+   - 界面静态文本全部使用 `@tr("ui.<feature>.*")`；Rust 与 Slint 共用的无参数名称放入 `common-messages.slint`（`ui.common.*`）；Rust 专属提示写入 `locales/rust.pot`。
+   - 运行 `python scripts/translations.py update`，补齐 `locales/zh-CN/LC_MESSAGES/toolbox-ui.po` 后运行 `python scripts/translations.py check`。
+   - 在 `crates/toolbox-ui/examples/render_ui.rs` 和 `scripts/render_ui.py` 新增预览场景，生成浅/深色、中英文及 `1120×780` / `800×580` 截图并目检无裁切或错位。
+   - 同步更新 `CONTEXT.md`（术语）、`README.md`（功能列表）、`docs/USAGE.md`（侧栏说明、功能章节、CLI 列表）及本页的模块结构表。
+
+6. **分支与交付门禁**
+   - 始终通过 `python .agents/tools/worktree.py new <name>` 在独立 worktree 开发，绝不直接编辑主工作区。
+   - 合并 `main` 前必须全部通过：`cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace`、`python scripts/translations.py check`、`python scripts/collect_licenses.py`。
+   - 合并后若改动涉及可执行文件，重建 release 二进制并重启本机运行中的 `sean-toolbox`。
+
 ## 修改与维护
 
 - 手写代码位于 `crates/*/src/`、`crates/toolbox-ui/ui/*.slint` 和 `scripts/`；界面生成代码通过构建更新。
