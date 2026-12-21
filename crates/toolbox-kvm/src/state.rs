@@ -375,6 +375,14 @@ impl HubRouter {
         self.return_to_hub_center()
     }
 
+    /// Release local capture near the edge without jumping to center or clearing
+    /// `locked_to_screen` (used when an edge hit is rejected by SwitchGuard,
+    /// screen lock, or an offline neighbor).
+    pub fn reject_local_edge_crossing(&self, edge: Edge, norm_pos_q16: u16) -> Vec<RouterAction> {
+        let (x, y) = norm_q16_to_position(&self.local_displays, edge, None, norm_pos_q16);
+        vec![RouterAction::ReleaseLocalCapture { x, y }]
+    }
+
     fn return_to_hub_center(&mut self) -> Vec<RouterAction> {
         let mut actions = self.leave_current_peer();
         let (x, y) = primary_display_center(&self.local_displays);
@@ -581,5 +589,29 @@ mod tests {
             actions.as_slice(),
             [RouterAction::ReleaseLocalCapture { .. }]
         ));
+    }
+
+    #[test]
+    fn reject_local_edge_crossing_preserves_lock_and_stays_near_edge() {
+        let mut router = sample_router();
+        router.locked_to_screen = true;
+        assert!(
+            router
+                .on_local_edge_crossed(Edge::Bottom, 32768, 0)
+                .is_empty()
+        );
+        let actions = router.reject_local_edge_crossing(Edge::Bottom, 32768);
+        assert!(router.is_locked());
+        assert_eq!(router.active_device(), "u26");
+        match actions.as_slice() {
+            [RouterAction::ReleaseLocalCapture { x, y }] => {
+                assert!(*y > 1000, "expected warp near bottom edge, got y={y}");
+                assert!(
+                    (*x - 1024).abs() <= 4,
+                    "expected x near midpoint, got x={x}"
+                );
+            }
+            other => panic!("unexpected actions: {other:?}"),
+        }
     }
 }

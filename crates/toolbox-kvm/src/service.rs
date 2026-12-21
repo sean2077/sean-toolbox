@@ -16,7 +16,7 @@ use crate::state::{HubRouter, RouterAction};
 use crate::topology::{SwitchGuard, outer_edge_segments};
 use std::{
     collections::{HashMap, VecDeque},
-    io::ErrorKind,
+    io::{BufReader, ErrorKind},
     net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs},
     path::PathBuf,
     sync::{
@@ -29,8 +29,8 @@ use std::{
 };
 use toolbox_core::{LinkKvmConfig, LinkRole, LinkTopologyConfig};
 use toolbox_link_net::{
-    KEY_BYTES, Session, handshake_with_deadline, read_key, read_packet, read_packet_deadline,
-    validate_device_id, write_packet,
+    KEY_BYTES, Session, handshake_with_deadline, read_key, read_packet_buffered,
+    read_packet_deadline, validate_device_id, write_packet_fast,
 };
 
 pub const KVM_HEARTBEAT: Duration = Duration::from_secs(5);
@@ -41,6 +41,12 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BACKOFF: Duration = Duration::from_secs(20);
 const IDLE_POLL: Duration = Duration::from_millis(200);
 const TICK: Duration = Duration::from_millis(500);
+/// Minimum interval between outbound `PointerMotionRel` packets (~250Hz).
+/// Guarantees every 120Hz/165Hz vsync frame gets fresh updates with zero beat
+/// judder while still coalescing 1000–4000Hz gaming mice 4–16×; first motion
+/// after idle and all non-motion events go out immediately (0ms delay).
+const MOTION_PACING: Duration = Duration::from_millis(4);
+const LEAVE_REQUEST_COOLDOWN: Duration = Duration::from_millis(250);
 const MAX_PENDING_HANDSHAKES: usize = 8;
 const MAX_OUTBOUND_QUEUE: usize = 512;
 
@@ -387,12 +393,57 @@ impl KvmOutboundQueue {
         Ok(())
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn pop(&self) -> Option<KvmMessage> {
         let mut inner = self.inner.lock().unwrap();
         while inner.queue.is_empty() && !inner.closed {
             inner = self.ready.wait(inner).unwrap();
         }
         inner.queue.pop_front()
+    }
+
+    /// Pop the next outbound message, coalescing consecutive `PointerMotionRel`
+    /// bursts within `min_interval` unless a non-motion event (button, scroll,
+    /// key, enter/leave) is queued behind it.
+    pub(crate) fn pop_paced(
+        &self,
+        last_motion: &mut Option<Instant>,
+        min_interval: Duration,
+    ) -> Option<KvmMessage> {
+        let mut inner = self.inner.lock().unwrap();
+        loop {
+            if inner.closed {
+                return None;
+            }
+            if inner.queue.is_empty() {
+                inner = self.ready.wait(inner).unwrap();
+                continue;
+            }
+            if inner.queue.len() == 1
+                && matches!(
+                    inner.queue.front(),
+                    Some(KvmMessage::PointerMotionRel { .. })
+                )
+                && let Some(prev) = *last_motion
+            {
+                let elapsed = prev.elapsed();
+                if elapsed < min_interval {
+                    let (guard, timeout) = self
+                        .ready
+                        .wait_timeout(inner, min_interval - elapsed)
+                        .unwrap();
+                    inner = guard;
+                    if !timeout.timed_out() {
+                        continue;
+                    }
+                }
+            }
+            let msg = inner.queue.pop_front()?;
+            if matches!(msg, KvmMessage::PointerMotionRel { .. }) {
+                *last_motion = Some(Instant::now());
+            }
+            return Some(msg);
+        }
     }
 
     pub(crate) fn close(&self) {
@@ -440,7 +491,9 @@ impl KvmConnection {
         let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
         let (w_session, w_cmd, w_queue) = (session.clone(), commands.clone(), outbound.clone());
         thread::spawn(move || {
-            while let Some(msg) = w_queue.pop() {
+            boost_kvm_thread();
+            let mut last_motion = None;
+            while let Some(msg) = w_queue.pop_paced(&mut last_motion, MOTION_PACING) {
                 let encoded = match msg.encode() {
                     Ok(bytes) => bytes,
                     Err(e) => {
@@ -448,7 +501,7 @@ impl KvmConnection {
                         return;
                     }
                 };
-                if let Err(e) = write_packet(&mut writer, &w_session, &encoded) {
+                if let Err(e) = write_packet_fast(&mut writer, &w_session, &encoded) {
                     w_queue.close();
                     let _ = writer.shutdown(Shutdown::Both);
                     let _ = w_cmd.send(Command::Closed(id, e));
@@ -457,11 +510,14 @@ impl KvmConnection {
             }
         });
 
-        let mut reader = stream.try_clone().map_err(|e| e.to_string())?;
+        let reader = stream.try_clone().map_err(|e| e.to_string())?;
         thread::spawn(move || {
+            boost_kvm_thread();
+            let mut reader = BufReader::with_capacity(8192, reader);
+            let mut plain = Vec::with_capacity(256);
             loop {
-                match read_packet(&mut reader, &session)
-                    .and_then(|plain| KvmMessage::decode(&plain))
+                match read_packet_buffered(&mut reader, &session, &mut plain)
+                    .and_then(|()| KvmMessage::decode(&plain))
                 {
                     Ok(msg) => {
                         if commands.send(Command::Packet(id, msg)).is_err() {
@@ -773,13 +829,45 @@ impl HubWorker {
     }
 
     fn run(mut self, inbox: Receiver<Command>) {
+        boost_kvm_thread();
+        let mut pending: Option<Command> = None;
+        let mut last_tick = Instant::now();
         loop {
-            match inbox.recv_timeout(TICK) {
+            let next = if let Some(cmd) = pending.take() {
+                Ok(cmd)
+            } else {
+                inbox.recv_timeout(TICK)
+            };
+            match next {
                 Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(Command::Capture(CaptureEvent::PointerMotionRel {
+                    mut dx_fp16,
+                    mut dy_fp16,
+                })) => {
+                    while let Ok(more) = inbox.try_recv() {
+                        match more {
+                            Command::Capture(CaptureEvent::PointerMotionRel {
+                                dx_fp16: x,
+                                dy_fp16: y,
+                            }) => {
+                                dx_fp16 = dx_fp16.saturating_add(x);
+                                dy_fp16 = dy_fp16.saturating_add(y);
+                            }
+                            other => {
+                                pending = Some(other);
+                                break;
+                            }
+                        }
+                    }
+                    self.capture_event(CaptureEvent::PointerMotionRel { dx_fp16, dy_fp16 });
+                }
                 Ok(cmd) => self.handle(cmd),
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            self.timers();
+            if last_tick.elapsed() >= TICK {
+                last_tick = Instant::now();
+                self.timers();
+            }
         }
         let actions = self.router.force_return_local();
         self.apply_actions(actions);
@@ -859,6 +947,8 @@ impl HubWorker {
                     accepted: true,
                     reason: None,
                     heartbeat_ms: KVM_HEARTBEAT.as_millis() as u32,
+                    hub_device_id: self.settings.device_id.clone(),
+                    hub_device_name: self.settings.device_name.clone(),
                 };
                 if let Err(e) = conn.send(welcome) {
                     conn.close();
@@ -870,6 +960,7 @@ impl HubWorker {
                 }
                 self.device_to_conn.insert(hello.device_id.clone(), conn_id);
                 self.connections.insert(conn_id, conn);
+                self.status.lock().unwrap().last_error = None;
                 self.router
                     .on_peer_connected(hello.device_id, hello.displays);
                 self.refresh_barriers();
@@ -897,8 +988,10 @@ impl HubWorker {
                 let actions =
                     self.router
                         .on_peer_leave_request(&device_id, exit_edge, norm_pos_q16, 0);
-                self.apply_actions(actions);
-                self.refresh_status();
+                if !actions.is_empty() {
+                    self.apply_actions(actions);
+                    self.refresh_status();
+                }
             }
             KvmMessage::Ping { ts_ms } => {
                 if let Some(conn) = self.connections.get(&conn_id) {
@@ -935,6 +1028,12 @@ impl HubWorker {
     }
 
     fn capture_event(&mut self, ev: CaptureEvent) {
+        let hot_pointer = matches!(
+            ev,
+            CaptureEvent::PointerMotionRel { .. }
+                | CaptureEvent::PointerButton { .. }
+                | CaptureEvent::PointerScroll { .. }
+        );
         let actions = match ev {
             CaptureEvent::EdgeCrossed {
                 edge,
@@ -946,13 +1045,14 @@ impl HubWorker {
                         .router
                         .on_local_edge_crossed(edge, norm_pos_q16, lock_state);
                     if acts.is_empty() {
-                        // Neighbor offline or locked -> immediately release portal capture.
-                        self.router.force_return_local()
+                        // Neighbor offline or locked -> immediately release portal capture
+                        // near the edge without resetting screen lock.
+                        self.router.reject_local_edge_crossing(edge, norm_pos_q16)
                     } else {
                         acts
                     }
                 } else {
-                    self.router.force_return_local()
+                    self.router.reject_local_edge_crossing(edge, norm_pos_q16)
                 }
             }
             CaptureEvent::PointerMotionRel { dx_fp16, dy_fp16 } => {
@@ -974,14 +1074,22 @@ impl HubWorker {
                 self.refresh_barriers();
                 Vec::new()
             }
-            CaptureEvent::CaptureCancelled => self.router.force_return_local(),
+            CaptureEvent::CaptureCancelled => {
+                if self.router.active_device() != self.router.topology().hub_id() {
+                    self.router.force_return_local()
+                } else {
+                    Vec::new()
+                }
+            }
             CaptureEvent::BackendError(err) => {
                 self.status.lock().unwrap().last_error = Some(err);
                 self.router.force_return_local()
             }
         };
         self.apply_actions(actions);
-        self.refresh_status();
+        if !hot_pointer {
+            self.refresh_status();
+        }
     }
 
     fn apply_actions(&mut self, actions: Vec<RouterAction>) {
@@ -1039,6 +1147,19 @@ impl HubWorker {
     }
 
     fn timers(&mut self) {
+        let caps = self.backend.capabilities();
+        {
+            let mut s = self.status.lock().unwrap();
+            if s.permission_ok != caps.permission_ok
+                || s.permission_hint != caps.permission_hint
+                || s.backend != caps.backend_name
+            {
+                s.backend = caps.backend_name;
+                s.elevated_service = caps.elevated_service;
+                s.permission_ok = caps.permission_ok;
+                s.permission_hint = caps.permission_hint;
+            }
+        }
         let now = Instant::now();
         let ts_ms = unix_millis();
         for conn in self.connections.values_mut() {
@@ -1050,6 +1171,7 @@ impl HubWorker {
     }
 
     fn refresh_status(&self) {
+        let caps = self.backend.capabilities();
         let mut peers: Vec<KvmPeerRuntime> = self
             .connections
             .values()
@@ -1063,6 +1185,10 @@ impl HubWorker {
             .collect();
         peers.sort_by(|a, b| a.device_id.cmp(&b.device_id));
         let mut s = self.status.lock().unwrap();
+        s.backend = caps.backend_name;
+        s.elevated_service = caps.elevated_service;
+        s.permission_ok = caps.permission_ok;
+        s.permission_hint = caps.permission_hint;
         s.active_device = self.router.active_device().to_owned();
         s.locked_to_screen = self.router.is_locked();
         s.suspended = self.router.is_suspended();
@@ -1071,9 +1197,6 @@ impl HubWorker {
         } else {
             self.remote_suspend.clone()
         };
-        if !peers.is_empty() {
-            s.last_error = None;
-        }
         s.peers = peers;
     }
 }
@@ -1093,6 +1216,7 @@ struct ClientWorker {
     next_conn_id: u64,
     active_controlled: bool,
     current_seq: u32,
+    last_leave_sent: Option<(crate::protocol::Edge, Instant)>,
     manual_suspend: bool,
     remote_suspend: Option<String>,
 }
@@ -1132,19 +1256,61 @@ impl ClientWorker {
             next_conn_id: 0,
             active_controlled: false,
             current_seq: 0,
+            last_leave_sent: None,
             manual_suspend: false,
             remote_suspend: None,
         })
     }
 
     fn run(mut self, inbox: Receiver<Command>) {
+        boost_kvm_thread();
+        let mut pending: Option<Command> = None;
+        let mut last_tick = Instant::now();
         loop {
-            match inbox.recv_timeout(TICK) {
+            let next = if let Some(cmd) = pending.take() {
+                Ok(cmd)
+            } else {
+                inbox.recv_timeout(TICK)
+            };
+            match next {
                 Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(Command::Packet(
+                    conn_id,
+                    KvmMessage::PointerMotionRel {
+                        mut dx_fp16,
+                        mut dy_fp16,
+                    },
+                )) => {
+                    while let Ok(more) = inbox.try_recv() {
+                        match more {
+                            Command::Packet(
+                                cid,
+                                KvmMessage::PointerMotionRel {
+                                    dx_fp16: x,
+                                    dy_fp16: y,
+                                },
+                            ) if cid == conn_id => {
+                                dx_fp16 = dx_fp16.saturating_add(x);
+                                dy_fp16 = dy_fp16.saturating_add(y);
+                            }
+                            other => {
+                                pending = Some(other);
+                                break;
+                            }
+                        }
+                    }
+                    self.handle(Command::Packet(
+                        conn_id,
+                        KvmMessage::PointerMotionRel { dx_fp16, dy_fp16 },
+                    ));
+                }
                 Ok(cmd) => self.handle(cmd),
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            self.timers();
+            if last_tick.elapsed() >= TICK {
+                last_tick = Instant::now();
+                self.timers();
+            }
         }
         let _ = self.backend.release_all();
         if self.active_controlled {
@@ -1276,17 +1442,36 @@ impl ClientWorker {
     fn hub_message(&mut self, msg: KvmMessage) {
         match msg {
             KvmMessage::Welcome {
-                accepted, reason, ..
+                accepted,
+                reason,
+                hub_device_id,
+                hub_device_name,
+                ..
             } => {
                 if !accepted {
                     self.disconnected(reason.unwrap_or_else(|| "rejected by Hub".into()));
                     return;
                 }
+                let id = if hub_device_id.trim().is_empty() {
+                    "hub".to_owned()
+                } else {
+                    hub_device_id
+                };
+                let name = if hub_device_name.trim().is_empty() {
+                    id.clone()
+                } else {
+                    hub_device_name
+                };
+                let caps = self.backend.capabilities();
                 let mut s = self.status.lock().unwrap();
+                s.backend = caps.backend_name;
+                s.elevated_service = caps.elevated_service;
+                s.permission_ok = caps.permission_ok;
+                s.permission_hint = caps.permission_hint;
                 s.last_error = None;
                 s.peers = vec![KvmPeerRuntime {
-                    device_id: "hub".into(),
-                    device_name: "Hub".into(),
+                    device_id: id,
+                    device_name: name,
                     os: "hub".into(),
                     rtt_ms: None,
                     elevated: false,
@@ -1308,6 +1493,7 @@ impl ClientWorker {
                 }
                 self.current_seq = seq;
                 self.active_controlled = true;
+                self.last_leave_sent = None;
                 let _ = self.backend.enter(entry_edge, norm_pos_q16, lock_state);
             }
             KvmMessage::Leave { seq } => {
@@ -1357,9 +1543,16 @@ impl ClientWorker {
                 exit_edge,
                 norm_pos_q16,
             } => {
-                if self.active_controlled
+                let now = Instant::now();
+                let throttled = matches!(
+                    self.last_leave_sent,
+                    Some((edge, at)) if edge == exit_edge && now.duration_since(at) < LEAVE_REQUEST_COOLDOWN
+                );
+                if !throttled
+                    && self.active_controlled
                     && let Some(conn) = &self.connection
                 {
+                    self.last_leave_sent = Some((exit_edge, now));
                     let _ = conn.send(KvmMessage::LeaveRequest {
                         exit_edge,
                         norm_pos_q16,
@@ -1389,6 +1582,11 @@ impl ClientWorker {
             });
         }
     }
+}
+
+fn boost_kvm_thread() {
+    #[cfg(windows)]
+    crate::backend::windows::boost_current_thread_priority();
 }
 
 fn unix_millis() -> u64 {

@@ -8,8 +8,8 @@ pub mod identity;
 
 pub use crypto::{
     CryptoError, KEY_BYTES, MAX_HANDSHAKE_MESSAGE, Session, generate_key, handshake,
-    handshake_with_deadline, read_exact_deadline, read_key, read_packet, read_packet_deadline,
-    write_key, write_key_force, write_packet,
+    handshake_with_deadline, read_exact_deadline, read_key, read_packet, read_packet_buffered,
+    read_packet_deadline, write_key, write_key_force, write_packet, write_packet_fast,
 };
 pub use discovery::{
     DEFAULT_DISCOVERY_PORT, DISCOVERY_PROTO_VERSION, DiscoveredHub, DiscoveryAnnouncer,

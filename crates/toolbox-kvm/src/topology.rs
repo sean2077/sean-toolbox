@@ -268,7 +268,7 @@ pub fn norm_q16_to_position(
         return (100, 100);
     }
     let ratio = f64::from(norm_pos_q16) / 65535.0;
-    let inset = 2i32;
+    let inset = 6i32;
     if entry_edge.is_vertical_edge() {
         let min_y = selected.iter().map(|d| d.y).min().unwrap_or(0);
         let max_y = selected.iter().map(|d| d.bottom()).max().unwrap_or(1);
@@ -484,7 +484,7 @@ mod tests {
         }];
         let (lx, ly) = norm_q16_to_position(&w11_screen, Edge::Top, None, mid);
         assert!((1250..=1310).contains(&lx), "lx={lx}");
-        assert_eq!(ly, 2);
+        assert_eq!(ly, 6);
     }
 
     #[test]

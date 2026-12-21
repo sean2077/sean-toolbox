@@ -330,6 +330,163 @@ impl CaptureBackend for WaylandCaptureBackend {
     }
 }
 
+fn extract_u32(v: &OwnedValue) -> Option<u32> {
+    u32::try_from(v)
+        .ok()
+        .or_else(|| i32::try_from(v).ok().and_then(|n| u32::try_from(n).ok()))
+        .or_else(|| u64::try_from(v).ok().and_then(|n| u32::try_from(n).ok()))
+}
+
+fn extract_cursor_pos(v: &OwnedValue) -> Option<(f64, f64)> {
+    if let Ok(pair) = <(f64, f64)>::try_from(v.clone()) {
+        return Some(pair);
+    }
+    if let Value::Structure(s) = &**v {
+        let fields = s.fields();
+        if fields.len() >= 2 {
+            let x = f64::try_from(&fields[0])
+                .ok()
+                .or_else(|| i32::try_from(&fields[0]).ok().map(f64::from))?;
+            let y = f64::try_from(&fields[1])
+                .ok()
+                .or_else(|| i32::try_from(&fields[1]).ok().map(f64::from))?;
+            return Some((x, y));
+        }
+    }
+    None
+}
+
+fn infer_edge_from_barriers(barriers: &[EdgeSegment], cursor: (f64, f64)) -> Option<Edge> {
+    if barriers.is_empty() {
+        return None;
+    }
+    let first = barriers[0].edge;
+    if barriers.iter().all(|b| b.edge == first) {
+        return Some(first);
+    }
+    let (cx, cy) = cursor;
+    barriers
+        .iter()
+        .min_by(|a, b| {
+            let da = barrier_distance_sq(a, cx, cy);
+            let db = barrier_distance_sq(b, cx, cy);
+            da.total_cmp(&db)
+        })
+        .map(|b| b.edge)
+}
+
+fn barrier_distance_sq(seg: &EdgeSegment, x: f64, y: f64) -> f64 {
+    let min_x = f64::from(seg.x1.min(seg.x2));
+    let max_x = f64::from(seg.x1.max(seg.x2));
+    let min_y = f64::from(seg.y1.min(seg.y2));
+    let max_y = f64::from(seg.y1.max(seg.y2));
+    let dx = if x < min_x {
+        min_x - x
+    } else if x > max_x {
+        x - max_x
+    } else {
+        0.0
+    };
+    let dy = if y < min_y {
+        min_y - y
+    } else if y > max_y {
+        y - max_y
+    } else {
+        0.0
+    };
+    dx * dx + dy * dy
+}
+
+const CAPTURE_TOKEN_FILE: &str = "kvm-wayland-capture.token";
+
+fn close_portal_session(conn: &Connection, session_handle: &OwnedObjectPath) {
+    if let Ok(sess) = Proxy::new(
+        conn,
+        PORTAL_DEST,
+        session_handle.as_str(),
+        "org.freedesktop.portal.Session",
+    ) {
+        let _ = sess.call::<_, _, ()>("Close", &());
+    }
+}
+
+fn open_input_capture_session(
+    conn: &Connection,
+    proxy: &Proxy<'_>,
+) -> Result<OwnedObjectPath, String> {
+    // Prefer InputCapture v2 (`CreateSession2` + `Start` with `persist_mode = 2`
+    // and `restore_token`) so compositors like KDE Plasma 6 persist approval
+    // across restarts; fall back cleanly to v1 `CreateSession`.
+    let session_token = next_token("ic_sess");
+    let mut c2_opts: HashMap<&str, Value<'_>> = HashMap::new();
+    c2_opts.insert("session_handle_token", Value::from(session_token.as_str()));
+    if let Ok(c2_res) =
+        proxy.call::<_, _, HashMap<String, OwnedValue>>("CreateSession2", &(c2_opts,))
+        && let Some(session_handle) = c2_res
+            .get("session_handle")
+            .and_then(|v| OwnedObjectPath::try_from(v.clone()).ok())
+            .or_else(|| {
+                c2_res
+                    .get("session_handle")
+                    .and_then(|v| String::try_from(v.clone()).ok())
+                    .and_then(|s| OwnedObjectPath::try_from(s).ok())
+            })
+    {
+        let saved_token = load_restore_token(CAPTURE_TOKEN_FILE);
+        let start_tok = next_token("ic_start");
+        let start_res = portal_request(conn, &start_tok, || {
+            let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
+            opts.insert("handle_token", Value::from(start_tok.as_str()));
+            opts.insert("capabilities", Value::from(3u32));
+            opts.insert("persist_mode", Value::from(2u32));
+            if let Some(ref t) = saved_token {
+                opts.insert("restore_token", Value::from(t.as_str()));
+            }
+            proxy
+                .call::<_, _, OwnedObjectPath>("Start", &(&session_handle, "", opts))
+                .map_err(|e| format!("InputCapture.Start: {e}"))
+        });
+        match start_res {
+            Ok(res) => {
+                if let Some(new_token) = res
+                    .get("restore_token")
+                    .and_then(|v| String::try_from(v.clone()).ok())
+                {
+                    save_restore_token(CAPTURE_TOKEN_FILE, &new_token);
+                }
+                return Ok(session_handle);
+            }
+            Err(err) => {
+                close_portal_session(conn, &session_handle);
+                return Err(err);
+            }
+        }
+    }
+
+    // Fallback: InputCapture v1 `CreateSession`.
+    let handle_token = next_token("ic_create");
+    let session_token = next_token("ic_sess");
+    let results = portal_request(conn, &handle_token, || {
+        let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
+        opts.insert("handle_token", Value::from(handle_token.as_str()));
+        opts.insert("session_handle_token", Value::from(session_token.as_str()));
+        opts.insert("capabilities", Value::from(3u32));
+        proxy
+            .call::<_, _, OwnedObjectPath>("CreateSession", &("", opts))
+            .map_err(|e| format!("InputCapture.CreateSession: {e}"))
+    })?;
+    results
+        .get("session_handle")
+        .and_then(|v| OwnedObjectPath::try_from(v.clone()).ok())
+        .or_else(|| {
+            results
+                .get("session_handle")
+                .and_then(|v| String::try_from(v.clone()).ok())
+                .and_then(|s| OwnedObjectPath::try_from(s).ok())
+        })
+        .ok_or_else(|| "InputCapture.CreateSession did not return session_handle".to_owned())
+}
+
 fn run_wayland_capture(
     displays_shared: Arc<Mutex<Vec<DisplayRect>>>,
     permission_ok: Arc<AtomicBool>,
@@ -342,28 +499,9 @@ fn run_wayland_capture(
     let proxy = Proxy::new(&conn, PORTAL_DEST, PORTAL_PATH, INPUT_CAPTURE_IFACE)
         .map_err(|e| format!("InputCapture proxy: {e}"))?;
 
-    // 1. CreateSession (capabilities: 1=KEYBOARD | 2=POINTER = 3)
-    let handle_token = next_token("ic_create");
-    let session_token = next_token("ic_sess");
-    let results = portal_request(&conn, &handle_token, || {
-        let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
-        opts.insert("handle_token", Value::from(handle_token.as_str()));
-        opts.insert("session_handle_token", Value::from(session_token.as_str()));
-        opts.insert("capabilities", Value::from(3u32));
-        proxy
-            .call::<_, _, OwnedObjectPath>("CreateSession", &("", opts))
-            .map_err(|e| format!("InputCapture.CreateSession: {e}"))
-    })?;
-    let session_handle: OwnedObjectPath = results
-        .get("session_handle")
-        .and_then(|v| OwnedObjectPath::try_from(v.clone()).ok())
-        .or_else(|| {
-            results
-                .get("session_handle")
-                .and_then(|v| String::try_from(v.clone()).ok())
-                .and_then(|s| OwnedObjectPath::try_from(s).ok())
-        })
-        .ok_or_else(|| "InputCapture.CreateSession did not return session_handle".to_owned())?;
+    // 1. Open InputCapture session (v2 CreateSession2+Start with restore_token,
+    //    or v1 CreateSession fallback).
+    let session_handle = open_input_capture_session(&conn, &proxy)?;
 
     // 2. GetZones
     let fetch_zones =
@@ -398,19 +536,31 @@ fn run_wayland_capture(
     )
     .map_err(|e| format!("EIS receiver handshake: {e}"))?;
 
-    permission_ok.store(true, Ordering::Release);
-    *permission_hint.lock().unwrap() = None;
-
     let eis_stop = stop.clone();
     let eis_events = events.clone();
+    let eis_ready = Arc::new(AtomicBool::new(false));
+    let eis_ready_rx = eis_ready.clone();
+    let eis_perm_ok = permission_ok.clone();
+    let eis_perm_hint = permission_hint.clone();
+    *eis_perm_hint.lock().unwrap() = Some("等待 Wayland EIS 输入设备就绪".into());
     let eis_thread = thread::Builder::new()
         .name("kvm-wayland-eis-rx".into())
         .spawn(move || {
-            eis_receiver_loop(eis_ctx, handshake, eis_events, eis_stop);
+            eis_receiver_loop(
+                eis_ctx,
+                handshake,
+                eis_events,
+                eis_ready_rx,
+                eis_perm_ok,
+                eis_perm_hint,
+                eis_stop,
+            );
         })
         .map_err(|e| format!("spawn EIS receiver thread: {e}"))?;
 
     // 4. Subscribe to InputCapture signals (Activated / Deactivated / Disabled / ZonesChanged)
+    //    on the SAME D-Bus connection (`conn.clone()`) so unicast portal signals
+    //    addressed to our unique bus name are delivered.
     let sig_rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .interface(INPUT_CAPTURE_IFACE)
@@ -418,7 +568,7 @@ fn run_wayland_capture(
         .path(PORTAL_PATH)
         .map_err(|e| e.to_string())?
         .build();
-    let sig_conn = Connection::session().map_err(|e| format!("D-Bus signal conn: {e}"))?;
+    let sig_conn = conn.clone();
     let sig_iter = MessageIterator::for_match_rule(sig_rule, &sig_conn, Some(32))
         .map_err(|e| format!("subscribe InputCapture signals: {e}"))?;
 
@@ -460,17 +610,16 @@ fn run_wayland_capture(
                 }
                 match member.as_str() {
                     "Activated" => {
-                        let activation_id = opts
-                            .get("activation_id")
-                            .and_then(|v| u32::try_from(v).ok())
-                            .unwrap_or(0);
+                        let activation_id =
+                            opts.get("activation_id").and_then(extract_u32).unwrap_or(0);
                         let barrier_id = opts
                             .get("barrier_id")
-                            .and_then(|v| u32::try_from(v).ok())
+                            .or_else(|| opts.get("barrier"))
+                            .and_then(extract_u32)
                             .unwrap_or(0);
                         let cursor = opts
                             .get("cursor_position")
-                            .and_then(|v| <(f64, f64)>::try_from(v.clone()).ok())
+                            .and_then(extract_cursor_pos)
                             .unwrap_or((0.0, 0.0));
                         let _ = sig_tx.send(PortalSignal::Activated {
                             activation_id,
@@ -498,25 +647,36 @@ fn run_wayland_capture(
     let mut current_barriers: Vec<EdgeSegment> = Vec::new();
     let mut barrier_id_to_edge: HashMap<u32, Edge> = HashMap::new();
     let mut active_activation_id: Option<u32> = None;
+    let mut portal_enabled = false;
 
     let arm_barriers = |conn: &Connection,
                         proxy: &Proxy<'_>,
                         zone_set: u32,
                         barriers: &[EdgeSegment],
-                        id_map: &mut HashMap<u32, Edge>|
+                        id_map: &mut HashMap<u32, Edge>,
+                        portal_enabled: &mut bool|
      -> Result<(), String> {
         id_map.clear();
         let mut list: Vec<HashMap<&str, Value<'_>>> = Vec::with_capacity(barriers.len());
         for (idx, seg) in barriers.iter().enumerate() {
             let bid = (idx as u32) + 1;
             id_map.insert(bid, seg.edge);
+            // XDG InputCapture spec: pointer barriers sit on the top (horizontal)
+            // or left (vertical) edge of their pixels and span endpoints INCLUSIVELY
+            // (so [x1, x2] covers x2 - x1 + 1 pixels). Convert half-open EdgeSegment
+            // spans to inclusive endpoints.
+            let (x1, y1, x2, y2) = if seg.edge.is_vertical_edge() {
+                (seg.x1, seg.y1, seg.x2, (seg.y2 - 1).max(seg.y1))
+            } else {
+                (seg.x1, seg.y1, (seg.x2 - 1).max(seg.x1), seg.y2)
+            };
             let mut item: HashMap<&str, Value<'_>> = HashMap::new();
             item.insert("barrier_id", Value::from(bid));
-            item.insert("position", Value::from((seg.x1, seg.y1, seg.x2, seg.y2)));
+            item.insert("position", Value::from((x1, y1, x2, y2)));
             list.push(item);
         }
         let tok = next_token("ic_barriers");
-        let _ = portal_request(conn, &tok, || {
+        let res = portal_request(conn, &tok, || {
             let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
             opts.insert("handle_token", Value::from(tok.as_str()));
             proxy
@@ -526,15 +686,26 @@ fn run_wayland_capture(
                 )
                 .map_err(|e| format!("InputCapture.SetPointerBarriers: {e}"))
         })?;
+        if let Some(failed) = res
+            .get("failed_barriers")
+            .and_then(|v| Vec::<u32>::try_from(v.clone()).ok())
+            && !failed.is_empty()
+        {
+            return Err(format!(
+                "Wayland InputCapture rejected barrier ids: {failed:?}"
+            ));
+        }
         let empty: HashMap<&str, Value<'_>> = HashMap::new();
         if !barriers.is_empty() {
             let _: () = proxy
                 .call("Enable", &(&session_handle, empty))
                 .map_err(|e| format!("InputCapture.Enable: {e}"))?;
-        } else {
+            *portal_enabled = true;
+        } else if *portal_enabled {
             let _: () = proxy
                 .call("Disable", &(&session_handle, empty))
                 .map_err(|e| format!("InputCapture.Disable: {e}"))?;
+            *portal_enabled = false;
         }
         Ok(())
     };
@@ -550,6 +721,7 @@ fn run_wayland_capture(
                         zone_set,
                         &current_barriers,
                         &mut barrier_id_to_edge,
+                        &mut portal_enabled,
                     ) {
                         let _ = events.send(CaptureEvent::BackendError(e));
                     }
@@ -580,7 +752,25 @@ fn run_wayland_capture(
                     cursor,
                 } => {
                     active_activation_id = Some(activation_id);
-                    if let Some(&edge) = barrier_id_to_edge.get(&barrier_id) {
+                    // Safety guardrail: never hold compositor input capture unless
+                    // the EIS receiver has bound at least one input device.
+                    if !eis_ready.load(Ordering::Acquire) {
+                        if let Some(act_id) = active_activation_id.take() {
+                            let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
+                            opts.insert("activation_id", Value::from(act_id));
+                            opts.insert("cursor_position", Value::from(cursor));
+                            let _ = proxy.call::<_, _, ()>("Release", &(&session_handle, opts));
+                        }
+                        let _ = events.send(CaptureEvent::BackendError(
+                            "Wayland EIS 输入设备未就绪，已自动释放捕获以防止本机鼠键锁定".into(),
+                        ));
+                        continue;
+                    }
+                    let edge = barrier_id_to_edge
+                        .get(&barrier_id)
+                        .copied()
+                        .or_else(|| infer_edge_from_barriers(&current_barriers, cursor));
+                    if let Some(edge) = edge {
                         let displays = displays_shared.lock().unwrap().clone();
                         let norm = position_to_norm_q16(
                             &displays,
@@ -599,11 +789,13 @@ fn run_wayland_capture(
                     }
                 }
                 PortalSignal::Deactivated => {
-                    active_activation_id = None;
-                    let _ = events.send(CaptureEvent::CaptureCancelled);
+                    if active_activation_id.take().is_some() {
+                        let _ = events.send(CaptureEvent::CaptureCancelled);
+                    }
                 }
                 PortalSignal::Disabled => {
                     active_activation_id = None;
+                    portal_enabled = false;
                     let _ = events.send(CaptureEvent::CaptureCancelled);
                     if !current_barriers.is_empty() {
                         let _ = arm_barriers(
@@ -612,6 +804,7 @@ fn run_wayland_capture(
                             zone_set,
                             &current_barriers,
                             &mut barrier_id_to_edge,
+                            &mut portal_enabled,
                         );
                     }
                 }
@@ -631,6 +824,7 @@ fn run_wayland_capture(
                                 zone_set,
                                 &current_barriers,
                                 &mut barrier_id_to_edge,
+                                &mut portal_enabled,
                             );
                         }
                     }
@@ -642,9 +836,12 @@ fn run_wayland_capture(
 
     let empty: HashMap<&str, Value<'_>> = HashMap::new();
     let _ = proxy.call::<_, _, ()>("Disable", &(&session_handle, empty));
+    close_portal_session(&conn, &session_handle);
     let _ = eis_thread.join();
+    // Detach `sig_thread`: `sig_iter` exits when `sig_conn` disconnects or the
+    // next signal arrives; do not block shutdown waiting for an idle D-Bus signal.
+    drop(sig_thread);
     drop(sig_conn);
-    let _ = sig_thread.join();
     Ok(())
 }
 
@@ -652,6 +849,9 @@ fn eis_receiver_loop(
     context: ei::Context,
     handshake: reis::handshake::HandshakeResp,
     events: Sender<CaptureEvent>,
+    eis_ready: Arc<AtomicBool>,
+    permission_ok: Arc<AtomicBool>,
+    permission_hint: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
 ) {
     let mut converter = EiEventConverter::new(&context, handshake);
@@ -660,16 +860,25 @@ fn eis_receiver_loop(
     let mut scroll_acc_y = 0.0f64;
 
     while !stop.load(Ordering::Acquire) {
-        if !poll_fd_readable(fd, 50) {
-            continue;
-        }
-        match context.read() {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
-            Err(_) => break,
-        }
+        // IMPORTANT: Always drain already-buffered events BEFORE polling the fd.
+        // `ei_handshake_blocking` reads the initial `ei_connection.seat` burst
+        // into `context`'s buffer alongside `ei_handshake.connection`; polling
+        // first would starve `SeatAdded` forever and leave EIS unbound.
+        let mut drained_any = false;
+        let mut batch_dx = 0.0f64;
+        let mut batch_dy = 0.0f64;
+        let flush_batch_motion = |dx: &mut f64, dy: &mut f64| {
+            if *dx != 0.0 || *dy != 0.0 {
+                let _ = events.send(CaptureEvent::PointerMotionRel {
+                    dx_fp16: f64_to_fp16(*dx),
+                    dy_fp16: f64_to_fp16(*dy),
+                });
+                *dx = 0.0;
+                *dy = 0.0;
+            }
+        };
         while let Some(res) = context.pending_event() {
+            drained_any = true;
             let Ok(ev) = (match res {
                 PendingRequestResult::Request(ev) => Ok(ev),
                 PendingRequestResult::ParseError(_) | PendingRequestResult::InvalidObject(_) => {
@@ -691,13 +900,17 @@ fn eis_receiver_loop(
                         s.seat.bind_capabilities(caps);
                         let _ = context.flush();
                     }
+                    EiEvent::DeviceAdded(_) => {
+                        eis_ready.store(true, Ordering::Release);
+                        permission_ok.store(true, Ordering::Release);
+                        *permission_hint.lock().unwrap() = None;
+                    }
                     EiEvent::PointerMotion(m) => {
-                        let _ = events.send(CaptureEvent::PointerMotionRel {
-                            dx_fp16: f64_to_fp16(f64::from(m.dx)),
-                            dy_fp16: f64_to_fp16(f64::from(m.dy)),
-                        });
+                        batch_dx += f64::from(m.dx);
+                        batch_dy += f64::from(m.dy);
                     }
                     EiEvent::Button(b) => {
+                        flush_batch_motion(&mut batch_dx, &mut batch_dy);
                         if let Some(btn) = evdev_button_to_mouse(b.button) {
                             let _ = events.send(CaptureEvent::PointerButton {
                                 button: btn,
@@ -706,6 +919,7 @@ fn eis_receiver_loop(
                         }
                     }
                     EiEvent::ScrollDiscrete(s) => {
+                        flush_batch_motion(&mut batch_dx, &mut batch_dy);
                         // Wayland/libei positive dy = scroll down; normalize to
                         // protocol convention (positive dy_v120 = scroll up).
                         let _ = events.send(CaptureEvent::PointerScroll {
@@ -714,6 +928,7 @@ fn eis_receiver_loop(
                         });
                     }
                     EiEvent::ScrollDelta(s) => {
+                        flush_batch_motion(&mut batch_dx, &mut batch_dy);
                         scroll_acc_x += f64::from(s.dx) * 8.0;
                         scroll_acc_y += f64::from(-s.dy) * 8.0;
                         let dx = scroll_acc_x.trunc() as i32;
@@ -728,6 +943,7 @@ fn eis_receiver_loop(
                         }
                     }
                     EiEvent::KeyboardKey(k) => {
+                        flush_batch_motion(&mut batch_dx, &mut batch_dy);
                         if let Some((page, usage)) = evdev_to_hid(k.key) {
                             let _ = events.send(CaptureEvent::KeyEvent {
                                 usage_page: page,
@@ -736,9 +952,34 @@ fn eis_receiver_loop(
                             });
                         }
                     }
-                    EiEvent::Disconnected(_) => return,
+                    EiEvent::Disconnected(_) => {
+                        flush_batch_motion(&mut batch_dx, &mut batch_dy);
+                        eis_ready.store(false, Ordering::Release);
+                        permission_ok.store(false, Ordering::Release);
+                        let _ = events.send(CaptureEvent::CaptureCancelled);
+                        return;
+                    }
                     _ => {}
                 }
+            }
+        }
+        flush_batch_motion(&mut batch_dx, &mut batch_dy);
+        if drained_any {
+            continue;
+        }
+        if !poll_fd_readable(fd, 50) {
+            continue;
+        }
+        match context.read() {
+            Ok(0) => {
+                eis_ready.store(false, Ordering::Release);
+                break;
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+            Err(_) => {
+                eis_ready.store(false, Ordering::Release);
+                break;
             }
         }
     }
@@ -1185,22 +1426,16 @@ fn run_wayland_emulate(
 
     let fd = eis_ctx.as_raw_fd();
     while !stop.load(Ordering::Acquire) {
-        if !poll_fd_readable(fd, 50) {
-            continue;
-        }
-        match eis_ctx.read() {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
-            Err(_) => break,
-        }
+        let mut drained_any = false;
         while let Some(res) = eis_ctx.pending_event() {
+            drained_any = true;
             let PendingRequestResult::Request(ev) = res else {
                 continue;
             };
             if converter.handle_event(ev).is_err() {
                 continue;
             }
+            let _ = eis_ctx.flush();
             while let Some(high) = converter.next_event() {
                 match high {
                     EiEvent::SeatAdded(s) => {
@@ -1211,6 +1446,15 @@ fn run_wayland_emulate(
                             | DeviceCapability::Keyboard;
                         s.seat.bind_capabilities(caps);
                         let _ = eis_ctx.flush();
+                    }
+                    EiEvent::DeviceResumed(r) => {
+                        if let Some(slot) = sender_slot.lock().unwrap().as_mut()
+                            && slot.emulating
+                        {
+                            let serial = slot.connection.serial();
+                            r.device.device().start_emulating(serial, slot.seq);
+                            let _ = slot.context.flush();
+                        }
                     }
                     EiEvent::DeviceAdded(d) => {
                         let dev = d.device;
@@ -1248,12 +1492,28 @@ fn run_wayland_emulate(
                             }
                         }
                     }
-                    EiEvent::Disconnected(_) => return Ok(()),
+                    EiEvent::Disconnected(_) => {
+                        close_portal_session(&conn, &session_handle);
+                        return Ok(());
+                    }
                     _ => {}
                 }
             }
         }
+        if drained_any {
+            continue;
+        }
+        if !poll_fd_readable(fd, 50) {
+            continue;
+        }
+        match eis_ctx.read() {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+            Err(_) => break,
+        }
     }
+    close_portal_session(&conn, &session_handle);
     Ok(())
 }
 

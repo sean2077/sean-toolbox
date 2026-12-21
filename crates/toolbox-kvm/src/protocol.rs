@@ -148,6 +148,8 @@ pub enum KvmMessage {
         accepted: bool,
         reason: Option<String>,
         heartbeat_ms: u32,
+        hub_device_id: String,
+        hub_device_name: String,
     },
     DisplaysChanged {
         displays: Vec<DisplayRect>,
@@ -223,6 +225,10 @@ struct WelcomePayload {
     accepted: bool,
     reason: Option<String>,
     heartbeat_ms: u32,
+    #[serde(default)]
+    hub_device_id: String,
+    #[serde(default)]
+    hub_device_name: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -258,12 +264,16 @@ impl KvmMessage {
                 accepted,
                 reason,
                 heartbeat_ms,
+                hub_device_id,
+                hub_device_name,
             } => {
                 out.push(TAG_WELCOME);
                 let json = serde_json::to_vec(&WelcomePayload {
                     accepted: *accepted,
                     reason: reason.clone(),
                     heartbeat_ms: *heartbeat_ms,
+                    hub_device_id: hub_device_id.clone(),
+                    hub_device_name: hub_device_name.clone(),
                 })
                 .map_err(|e| e.to_string())?;
                 out.extend_from_slice(&json);
@@ -374,6 +384,8 @@ impl KvmMessage {
                     accepted: p.accepted,
                     reason: p.reason,
                     heartbeat_ms: p.heartbeat_ms,
+                    hub_device_id: p.hub_device_id,
+                    hub_device_name: p.hub_device_name,
                 })
             }
             TAG_DISPLAYS_CHANGED => {
@@ -520,6 +532,8 @@ mod tests {
                 accepted: true,
                 reason: None,
                 heartbeat_ms: 5000,
+                hub_device_id: "u26".into(),
+                hub_device_name: "sean-ubuntu".into(),
             },
             KvmMessage::DisplaysChanged { displays: vec![] },
             KvmMessage::Enter {

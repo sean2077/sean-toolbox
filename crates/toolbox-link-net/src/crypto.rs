@@ -185,15 +185,36 @@ impl Session {
         Ok(ciphertext)
     }
 
+    /// Encrypt one transport message directly into caller-provided `out` (zero allocation).
+    pub fn seal_into(&mut self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, CryptoError> {
+        let needed = plaintext.len() + 16;
+        if needed > MAX_TRANSPORT_CIPHERTEXT || out.len() < needed {
+            return Err(CryptoError::InvalidKey("transport frame too large"));
+        }
+        Ok(self.transport.write_message(plaintext, out)?)
+    }
+
     /// Decrypt one transport message.
     pub fn open(&mut self, ciphertext: &[u8]) -> Result<Vec<u8>, CryptoError> {
         if ciphertext.len() < 16 || ciphertext.len() > MAX_TRANSPORT_CIPHERTEXT {
             return Err(CryptoError::InvalidKey("invalid ciphertext length"));
         }
-        let mut plaintext = vec![0u8; MAX_TRANSPORT_CIPHERTEXT];
+        let mut plaintext = vec![0u8; ciphertext.len() - 16];
         let len = self.transport.read_message(ciphertext, &mut plaintext)?;
         plaintext.truncate(len);
         Ok(plaintext)
+    }
+
+    /// Decrypt one transport message directly into caller-provided `out` (zero allocation).
+    pub fn open_into(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, CryptoError> {
+        if ciphertext.len() < 16 || ciphertext.len() > MAX_TRANSPORT_CIPHERTEXT {
+            return Err(CryptoError::InvalidKey("invalid ciphertext length"));
+        }
+        let needed = ciphertext.len() - 16;
+        if out.len() < needed {
+            return Err(CryptoError::InvalidKey("plaintext buffer too small"));
+        }
+        Ok(self.transport.read_message(ciphertext, out)?)
     }
 }
 
@@ -236,6 +257,28 @@ pub fn write_packet(
     session: &Mutex<Session>,
     plaintext: &[u8],
 ) -> Result<(), String> {
+    write_packet_fast(stream, session, plaintext)
+}
+
+/// Zero-allocation fast path for small length-prefixed Noise packets (≤ 1000 bytes).
+pub fn write_packet_fast(
+    stream: &mut TcpStream,
+    session: &Mutex<Session>,
+    plaintext: &[u8],
+) -> Result<(), String> {
+    if plaintext.len() + 18 <= 1024 {
+        let mut stack_buf = [0u8; 1024];
+        let cipher_len = session
+            .lock()
+            .unwrap()
+            .seal_into(plaintext, &mut stack_buf[2..])
+            .map_err(|error| error.to_string())?;
+        let len = u16::try_from(cipher_len).map_err(|_| "ciphertext too large")?;
+        stack_buf[..2].copy_from_slice(&len.to_be_bytes());
+        return stream
+            .write_all(&stack_buf[..2 + cipher_len])
+            .map_err(|error| format!("write: {error}"));
+    }
     let cipher = session
         .lock()
         .unwrap()
@@ -250,30 +293,56 @@ pub fn write_packet(
         .map_err(|error| format!("write: {error}"))
 }
 
-/// Read and decrypt one Noise transport packet.
-pub fn read_packet(stream: &mut TcpStream, session: &Mutex<Session>) -> Result<Vec<u8>, String> {
-    fn read(stream: &mut TcpStream, buffer: &mut [u8]) -> Result<(), String> {
-        stream
-            .read_exact(buffer)
-            .map_err(|error| match error.kind() {
-                ErrorKind::WouldBlock | ErrorKind::TimedOut => "peer silent".to_string(),
-                ErrorKind::UnexpectedEof => "peer closed the connection".to_string(),
-                _ => format!("read: {error}"),
-            })
+/// Read and decrypt one Noise transport packet from a buffered reader into `out`,
+/// avoiding per-packet heap allocations on small hot-path messages.
+pub fn read_packet_buffered<R: Read>(
+    reader: &mut R,
+    session: &Mutex<Session>,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    fn map_err(error: std::io::Error) -> String {
+        match error.kind() {
+            ErrorKind::WouldBlock | ErrorKind::TimedOut => "peer silent".to_string(),
+            ErrorKind::UnexpectedEof => "peer closed the connection".to_string(),
+            _ => format!("read: {error}"),
+        }
     }
     let mut length = [0u8; 2];
-    read(stream, &mut length)?;
+    reader.read_exact(&mut length).map_err(map_err)?;
     let length = u16::from_be_bytes(length) as usize;
     if length < 16 {
         return Err("invalid transport frame length".into());
     }
+    let plain_cap = length - 16;
+    if length <= 1024 {
+        let mut cipher = [0u8; 1024];
+        reader.read_exact(&mut cipher[..length]).map_err(map_err)?;
+        out.resize(plain_cap, 0);
+        let n = session
+            .lock()
+            .unwrap()
+            .open_into(&cipher[..length], out)
+            .map_err(|error| error.to_string())?;
+        out.truncate(n);
+        return Ok(());
+    }
     let mut cipher = vec![0u8; length];
-    read(stream, &mut cipher)?;
-    session
+    reader.read_exact(&mut cipher).map_err(map_err)?;
+    out.resize(plain_cap, 0);
+    let n = session
         .lock()
         .unwrap()
-        .open(&cipher)
-        .map_err(|error| error.to_string())
+        .open_into(&cipher, out)
+        .map_err(|error| error.to_string())?;
+    out.truncate(n);
+    Ok(())
+}
+
+/// Read and decrypt one Noise transport packet.
+pub fn read_packet(stream: &mut TcpStream, session: &Mutex<Session>) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    read_packet_buffered(stream, session, &mut out)?;
+    Ok(out)
 }
 
 /// Read and decrypt one Noise transport packet under an overall deadline.

@@ -530,11 +530,19 @@ fn manage_windows_kvm_service(action: LinkServiceAction) -> Result<String, Strin
                     service_exe.display()
                 ));
             }
-            let bin_arg = format!("binPath= \"{}\"", service_exe.display());
+            let bin_path = {
+                let raw = service_exe.to_string_lossy();
+                if raw.contains(' ') {
+                    format!("\"{raw}\"")
+                } else {
+                    raw.into_owned()
+                }
+            };
             let _ = run_sc(&[
                 "create",
                 SERVICE_NAME,
-                &bin_arg,
+                "binPath=",
+                &bin_path,
                 "start=",
                 "auto",
                 "DisplayName=",

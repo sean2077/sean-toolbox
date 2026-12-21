@@ -14,15 +14,13 @@ use crate::topology::{
 };
 use core_foundation::{
     base::TCFType,
+    mach_port::{CFMachPort, CFMachPortInvalidate, CFMachPortRef},
     runloop::{CFRunLoop, kCFRunLoopCommonModes},
     string::CFString,
 };
 use core_graphics::{
     display::{CGDirectDisplayID, CGDisplay, CGPoint},
-    event::{
-        CGEvent, CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions,
-        CGEventTapPlacement, CGEventType, CGMouseButton, EventField,
-    },
+    event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField},
     event_source::{CGEventSource, CGEventSourceStateID},
 };
 use std::{
@@ -36,6 +34,13 @@ use std::{
     thread,
 };
 
+type CGEventTapCallback = unsafe extern "C" fn(
+    proxy: *const c_void,
+    kind: u32,
+    event: *mut c_void,
+    user_info: *mut c_void,
+) -> *mut c_void;
+
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
@@ -48,12 +53,25 @@ unsafe extern "C" {
     fn CGWarpMouseCursorPosition(new_cursor_position: CGPoint) -> i32;
     fn CGDisplayHideCursor(display: CGDirectDisplayID) -> i32;
     fn CGDisplayShowCursor(display: CGDirectDisplayID) -> i32;
-    fn CGEventCreateScrollWheelEvent(
+    fn CGEventTapCreate(
+        tap: u32,
+        place: u32,
+        options: u32,
+        events_of_interest: u64,
+        callback: CGEventTapCallback,
+        user_info: *mut c_void,
+    ) -> CFMachPortRef;
+    fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+    fn CGEventGetLocation(event: *const c_void) -> CGPoint;
+    fn CGEventGetIntegerValueField(event: *const c_void, field: u32) -> i64;
+    fn CGEventGetFlags(event: *const c_void) -> u64;
+    fn CGEventCreateScrollWheelEvent2(
         source: *const c_void,
         units: u32,
         wheel_count: u32,
         wheel1: i32,
         wheel2: i32,
+        wheel3: i32,
     ) -> *mut c_void;
     fn CGEventPost(tap: u32, event: *const c_void);
 }
@@ -71,7 +89,27 @@ unsafe extern "C" {
 
 const K_CG_SCROLL_EVENT_UNIT_PIXEL: u32 = 0;
 const K_CG_HID_EVENT_TAP: u32 = 0;
+const K_CG_SESSION_EVENT_TAP: u32 = 1;
+const K_CG_HEAD_INSERT_EVENT_TAP: u32 = 0;
+const K_CG_EVENT_TAP_OPTION_DEFAULT: u32 = 0;
 const K_IOPM_ASSERTION_LEVEL_ON: u32 = 255;
+
+const K_CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
+const K_CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
+const K_CG_EVENT_RIGHT_MOUSE_DOWN: u32 = 3;
+const K_CG_EVENT_RIGHT_MOUSE_UP: u32 = 4;
+const K_CG_EVENT_MOUSE_MOVED: u32 = 5;
+const K_CG_EVENT_LEFT_MOUSE_DRAGGED: u32 = 6;
+const K_CG_EVENT_RIGHT_MOUSE_DRAGGED: u32 = 7;
+const K_CG_EVENT_KEY_DOWN: u32 = 10;
+const K_CG_EVENT_KEY_UP: u32 = 11;
+const K_CG_EVENT_FLAGS_CHANGED: u32 = 12;
+const K_CG_EVENT_SCROLL_WHEEL: u32 = 22;
+const K_CG_EVENT_OTHER_MOUSE_DOWN: u32 = 25;
+const K_CG_EVENT_OTHER_MOUSE_UP: u32 = 26;
+const K_CG_EVENT_OTHER_MOUSE_DRAGGED: u32 = 27;
+const K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
+const K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
 
 fn check_macos_permissions() -> (bool, Option<String>) {
     let ax = unsafe { AXIsProcessTrusted() };
@@ -227,52 +265,80 @@ impl CaptureBackend for MacosCaptureBackend {
         let handle = thread::Builder::new()
             .name("kvm-macos-capture".into())
             .spawn(move || {
-                let interested = vec![
-                    CGEventType::MouseMoved,
-                    CGEventType::LeftMouseDragged,
-                    CGEventType::RightMouseDragged,
-                    CGEventType::OtherMouseDragged,
-                    CGEventType::LeftMouseDown,
-                    CGEventType::LeftMouseUp,
-                    CGEventType::RightMouseDown,
-                    CGEventType::RightMouseUp,
-                    CGEventType::OtherMouseDown,
-                    CGEventType::OtherMouseUp,
-                    CGEventType::ScrollWheel,
-                    CGEventType::KeyDown,
-                    CGEventType::KeyUp,
-                    CGEventType::FlagsChanged,
-                ];
-                let tap_state = state.clone();
-                let tap_events = events.clone();
-                let tap = CGEventTap::new(
-                    CGEventTapLocation::Session,
-                    CGEventTapPlacement::HeadInsertEventTap,
-                    CGEventTapOptions::Default,
-                    interested,
-                    move |_proxy, kind, event| -> Option<CGEvent> {
-                        handle_mac_tap_event(&tap_state, &tap_events, kind, event)
-                    },
-                );
-                let Ok(tap) = tap else {
+                let mask: u64 = [
+                    K_CG_EVENT_LEFT_MOUSE_DOWN,
+                    K_CG_EVENT_LEFT_MOUSE_UP,
+                    K_CG_EVENT_RIGHT_MOUSE_DOWN,
+                    K_CG_EVENT_RIGHT_MOUSE_UP,
+                    K_CG_EVENT_MOUSE_MOVED,
+                    K_CG_EVENT_LEFT_MOUSE_DRAGGED,
+                    K_CG_EVENT_RIGHT_MOUSE_DRAGGED,
+                    K_CG_EVENT_KEY_DOWN,
+                    K_CG_EVENT_KEY_UP,
+                    K_CG_EVENT_FLAGS_CHANGED,
+                    K_CG_EVENT_SCROLL_WHEEL,
+                    K_CG_EVENT_OTHER_MOUSE_DOWN,
+                    K_CG_EVENT_OTHER_MOUSE_UP,
+                    K_CG_EVENT_OTHER_MOUSE_DRAGGED,
+                ]
+                .into_iter()
+                .fold(0u64, |acc, kind| acc | (1u64 << kind));
+
+                let ctx_ptr = Box::into_raw(Box::new(MacTapContext {
+                    state,
+                    events: events.clone(),
+                    mach_port: std::ptr::null_mut(),
+                }));
+                let tap_ref = unsafe {
+                    CGEventTapCreate(
+                        K_CG_SESSION_EVENT_TAP,
+                        K_CG_HEAD_INSERT_EVENT_TAP,
+                        K_CG_EVENT_TAP_OPTION_DEFAULT,
+                        mask,
+                        mac_tap_callback,
+                        ctx_ptr.cast(),
+                    )
+                };
+                if tap_ref.is_null() {
+                    unsafe {
+                        drop(Box::from_raw(ctx_ptr));
+                    }
                     let _ = events.send(CaptureEvent::BackendError(
                         "无法创建 macOS CGEventTap，请授予辅助功能与输入监控权限".into(),
                     ));
                     return;
-                };
-                let Ok(loop_source) = tap.mach_port.create_runloop_source(0) else {
+                }
+                unsafe {
+                    (*ctx_ptr).mach_port = tap_ref;
+                }
+                let mach_port = unsafe { CFMachPort::wrap_under_create_rule(tap_ref) };
+                let Ok(loop_source) = mach_port.create_runloop_source(0) else {
+                    unsafe {
+                        CFMachPortInvalidate(tap_ref);
+                        drop(mach_port);
+                        drop(Box::from_raw(ctx_ptr));
+                    }
                     return;
                 };
                 let current = CFRunLoop::get_current();
                 unsafe {
                     current.add_source(&loop_source, kCFRunLoopCommonModes);
+                    CGEventTapEnable(tap_ref, true);
                 }
-                tap.enable();
-                *runloop_slot.lock().unwrap() = Some(current);
+                *runloop_slot.lock().unwrap() = Some(current.clone());
                 if !stop.load(Ordering::Acquire) {
                     CFRunLoop::run_current();
                 }
                 *runloop_slot.lock().unwrap() = None;
+                unsafe {
+                    CGEventTapEnable(tap_ref, false);
+                    CFMachPortInvalidate(tap_ref);
+                    current.remove_source(&loop_source, kCFRunLoopCommonModes);
+                }
+                drop(mach_port);
+                unsafe {
+                    drop(Box::from_raw(ctx_ptr));
+                }
             })
             .map_err(|e| format!("spawn macOS capture thread: {e}"))?;
         self.thread = Some(handle);
@@ -331,21 +397,57 @@ impl CaptureBackend for MacosCaptureBackend {
     }
 }
 
+struct MacTapContext {
+    state: Arc<Mutex<MacCaptureState>>,
+    events: Sender<CaptureEvent>,
+    mach_port: CFMachPortRef,
+}
+
+unsafe extern "C" fn mac_tap_callback(
+    _proxy: *const c_void,
+    kind: u32,
+    event: *mut c_void,
+    user_info: *mut c_void,
+) -> *mut c_void {
+    if user_info.is_null() {
+        return event;
+    }
+    let ctx = unsafe { &*user_info.cast::<MacTapContext>() };
+    if kind == K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT || kind == K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT {
+        if !ctx.mach_port.is_null() {
+            unsafe {
+                CGEventTapEnable(ctx.mach_port, true);
+            }
+        }
+        return event;
+    }
+    if event.is_null() {
+        return event;
+    }
+    if handle_mac_tap_event(&ctx.state, &ctx.events, kind, event) {
+        std::ptr::null_mut()
+    } else {
+        event
+    }
+}
+
 fn handle_mac_tap_event(
     state: &Arc<Mutex<MacCaptureState>>,
     events: &Sender<CaptureEvent>,
-    kind: CGEventType,
-    event: &CGEvent,
-) -> Option<CGEvent> {
+    kind: u32,
+    event: *const c_void,
+) -> bool {
     let mut s = state.lock().unwrap();
     if s.captured {
         match kind {
-            CGEventType::MouseMoved
-            | CGEventType::LeftMouseDragged
-            | CGEventType::RightMouseDragged
-            | CGEventType::OtherMouseDragged => {
-                let dx = event.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_X);
-                let dy = event.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y);
+            K_CG_EVENT_MOUSE_MOVED
+            | K_CG_EVENT_LEFT_MOUSE_DRAGGED
+            | K_CG_EVENT_RIGHT_MOUSE_DRAGGED
+            | K_CG_EVENT_OTHER_MOUSE_DRAGGED => {
+                let dx =
+                    unsafe { CGEventGetIntegerValueField(event, EventField::MOUSE_EVENT_DELTA_X) };
+                let dy =
+                    unsafe { CGEventGetIntegerValueField(event, EventField::MOUSE_EVENT_DELTA_Y) };
                 if dx != 0 || dy != 0 {
                     let _ = events.send(CaptureEvent::PointerMotionRel {
                         dx_fp16: f64_to_fp16(dx as f64),
@@ -353,20 +455,22 @@ fn handle_mac_tap_event(
                     });
                 }
             }
-            CGEventType::LeftMouseDown | CGEventType::LeftMouseUp => {
+            K_CG_EVENT_LEFT_MOUSE_DOWN | K_CG_EVENT_LEFT_MOUSE_UP => {
                 let _ = events.send(CaptureEvent::PointerButton {
                     button: MouseButton::Left,
-                    pressed: matches!(kind, CGEventType::LeftMouseDown),
+                    pressed: kind == K_CG_EVENT_LEFT_MOUSE_DOWN,
                 });
             }
-            CGEventType::RightMouseDown | CGEventType::RightMouseUp => {
+            K_CG_EVENT_RIGHT_MOUSE_DOWN | K_CG_EVENT_RIGHT_MOUSE_UP => {
                 let _ = events.send(CaptureEvent::PointerButton {
                     button: MouseButton::Right,
-                    pressed: matches!(kind, CGEventType::RightMouseDown),
+                    pressed: kind == K_CG_EVENT_RIGHT_MOUSE_DOWN,
                 });
             }
-            CGEventType::OtherMouseDown | CGEventType::OtherMouseUp => {
-                let num = event.get_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER);
+            K_CG_EVENT_OTHER_MOUSE_DOWN | K_CG_EVENT_OTHER_MOUSE_UP => {
+                let num = unsafe {
+                    CGEventGetIntegerValueField(event, EventField::MOUSE_EVENT_BUTTON_NUMBER)
+                };
                 let btn = match num {
                     2 => Some(MouseButton::Middle),
                     3 => Some(MouseButton::Back),
@@ -376,13 +480,17 @@ fn handle_mac_tap_event(
                 if let Some(button) = btn {
                     let _ = events.send(CaptureEvent::PointerButton {
                         button,
-                        pressed: matches!(kind, CGEventType::OtherMouseDown),
+                        pressed: kind == K_CG_EVENT_OTHER_MOUSE_DOWN,
                     });
                 }
             }
-            CGEventType::ScrollWheel => {
-                let dy = event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_1);
-                let dx = event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_2);
+            K_CG_EVENT_SCROLL_WHEEL => {
+                let dy = unsafe {
+                    CGEventGetIntegerValueField(event, EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_1)
+                };
+                let dx = unsafe {
+                    CGEventGetIntegerValueField(event, EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_2)
+                };
                 if dx != 0 || dy != 0 {
                     let _ = events.send(CaptureEvent::PointerScroll {
                         dx_v120: (dx as i32) * 120,
@@ -390,19 +498,20 @@ fn handle_mac_tap_event(
                     });
                 }
             }
-            CGEventType::KeyDown | CGEventType::KeyUp => {
-                let keycode =
-                    event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u16;
+            K_CG_EVENT_KEY_DOWN | K_CG_EVENT_KEY_UP => {
+                let keycode = unsafe {
+                    CGEventGetIntegerValueField(event, EventField::KEYBOARD_EVENT_KEYCODE)
+                } as u16;
                 if let Some((page, usage)) = macos_keycode_to_hid(keycode) {
                     let _ = events.send(CaptureEvent::KeyEvent {
                         usage_page: page,
                         usage,
-                        pressed: matches!(kind, CGEventType::KeyDown),
+                        pressed: kind == K_CG_EVENT_KEY_DOWN,
                     });
                 }
             }
-            CGEventType::FlagsChanged => {
-                let flags = event.get_flags();
+            K_CG_EVENT_FLAGS_CHANGED => {
+                let flags = CGEventFlags::from_bits_truncate(unsafe { CGEventGetFlags(event) });
                 let prev = s.last_flags;
                 s.last_flags = flags;
                 for (flag, usage) in [
@@ -424,11 +533,11 @@ fn handle_mac_tap_event(
             }
             _ => {}
         }
-        return None;
+        return true;
     }
 
-    if matches!(kind, CGEventType::MouseMoved) && !s.barriers.is_empty() {
-        let loc = event.location();
+    if kind == K_CG_EVENT_MOUSE_MOVED && !s.barriers.is_empty() {
+        let loc = unsafe { CGEventGetLocation(event) };
         let px = loc.x.round() as i32;
         let py = loc.y.round() as i32;
         let hit = s
@@ -453,11 +562,11 @@ fn handle_mac_tap_event(
                 norm_pos_q16: norm,
                 lock_state: 0,
             });
-            return None;
+            return true;
         }
     }
 
-    Some(event.to_owned())
+    false
 }
 
 // ---------------------------------------------------------------------------
@@ -640,12 +749,13 @@ impl EmulateBackend for MacosEmulateBackend {
         let px_y = (dy_v120 as f64 / 4.0).round() as i32;
         let px_x = (dx_v120 as f64 / 4.0).round() as i32;
         unsafe {
-            let ev = CGEventCreateScrollWheelEvent(
+            let ev = CGEventCreateScrollWheelEvent2(
                 std::ptr::null(),
                 K_CG_SCROLL_EVENT_UNIT_PIXEL,
                 2,
                 px_y,
                 px_x,
+                0,
             );
             if !ev.is_null() {
                 CGEventPost(K_CG_HID_EVENT_TAP, ev.cast());

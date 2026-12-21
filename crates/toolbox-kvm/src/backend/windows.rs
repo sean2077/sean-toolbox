@@ -14,12 +14,12 @@ use crate::topology::{
     EdgeSegment, norm_q16_to_position, position_to_norm_q16, primary_display_center,
 };
 use crate::win_ipc::{
-    ElevatedRequest, ElevatedResponse, WINDOWS_KVM_PIPE_NAME, decode_line, encode_line,
+    ElevatedCmd, ElevatedEvt, WINDOWS_KVM_CMD_PIPE, WINDOWS_KVM_EVT_PIPE, encode_cmd_into, read_evt,
 };
 use std::{
     collections::HashSet,
     fs::{File, OpenOptions},
-    io::{BufRead, BufReader, Write},
+    io::{BufReader, Write},
     mem::size_of,
     ptr::null_mut,
     sync::{
@@ -28,34 +28,100 @@ use std::{
         mpsc::Sender,
     },
     thread,
+    time::{Duration, Instant},
 };
-use windows_sys::Win32::{
-    Foundation::{BOOL, LPARAM, LRESULT, POINT, RECT, WPARAM},
-    Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW},
-    System::{
-        LibraryLoader::GetModuleHandleW,
-        Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState},
-        Threading::GetCurrentThreadId,
-    },
-    UI::{
-        Input::KeyboardAndMouse::{
-            INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-            KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
-            MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
-            MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
-            MOUSEEVENTF_XUP, MOUSEINPUT, SendInput,
+use windows_sys::{
+    Win32::{
+        Foundation::{LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW},
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            Power::{
+                ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+            },
+            Threading::{
+                ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetCurrentThread,
+                GetCurrentThreadId, GetPriorityClass, HIGH_PRIORITY_CLASS, REALTIME_PRIORITY_CLASS,
+                SetPriorityClass, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+            },
         },
-        WindowsAndMessaging::{
-            CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, HHOOK, KBDLLHOOKSTRUCT,
-            LLKHF_EXTENDED, LLKHF_INJECTED, LLMHF_INJECTED, MONITORINFOF_PRIMARY, MSG,
-            MSLLHOOKSTRUCT, PostThreadMessageW, SetCursorPos, SetWindowsHookExW, TranslateMessage,
-            UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-            WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-            WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
-            WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2,
+        UI::{
+            HiDpi::{
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
+                SetProcessDpiAwarenessContext,
+            },
+            Input::KeyboardAndMouse::{
+                INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+                KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
+                MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
+                MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
+                MOUSEEVENTF_XUP, MOUSEINPUT, SendInput,
+            },
+            WindowsAndMessaging::{
+                CallNextHookEx, DispatchMessageW, GetMessageW, HHOOK, KBDLLHOOKSTRUCT,
+                LLKHF_EXTENDED, LLKHF_INJECTED, LLMHF_INJECTED, MONITORINFOF_PRIMARY, MSG,
+                MSLLHOOKSTRUCT, PostThreadMessageW, SetCursorPos, SetProcessDPIAware,
+                SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+                WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+                WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN,
+                WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1,
+                XBUTTON2,
+            },
         },
     },
+    core::BOOL,
 };
+
+pub fn enable_dpi_awareness() {
+    unsafe {
+        if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == 0 {
+            SetProcessDPIAware();
+        }
+    }
+}
+
+/// Elevate the process class to at least `ABOVE_NORMAL_PRIORITY_CLASS`
+/// (preserving `HIGH`/`REALTIME`) and boost the current thread to
+/// `THREAD_PRIORITY_HIGHEST` so foreground window creation/repaint bursts or
+/// Task Scheduler `BelowNormal` defaults never preempt KVM input delivery.
+pub fn boost_current_thread_priority() {
+    static PROCESS_BOOST: std::sync::Once = std::sync::Once::new();
+    PROCESS_BOOST.call_once(|| unsafe {
+        let proc = GetCurrentProcess();
+        let class = GetPriorityClass(proc);
+        if class != HIGH_PRIORITY_CLASS && class != REALTIME_PRIORITY_CLASS {
+            SetPriorityClass(proc, ABOVE_NORMAL_PRIORITY_CLASS);
+        }
+    });
+    unsafe {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    }
+}
+
+fn monitor_scale_pct(monitor: HMONITOR) -> u16 {
+    let mut dpi_x: u32 = 96;
+    let mut dpi_y: u32 = 96;
+    let hr =
+        unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &raw mut dpi_x, &raw mut dpi_y) };
+    if hr == 0 && (48..=480).contains(&dpi_x) {
+        ((dpi_x * 100 + 48) / 96) as u16
+    } else {
+        100
+    }
+}
+
+fn scale_factor_at(displays: &[DisplayRect], x: f64, y: f64) -> f64 {
+    let xi = x.round() as i32;
+    let yi = y.round() as i32;
+    let pct = displays
+        .iter()
+        .find(|d| xi >= d.x && xi < d.right() && yi >= d.y && yi < d.bottom())
+        .or_else(|| displays.iter().find(|d| d.primary))
+        .or_else(|| displays.first())
+        .map(|d| d.scale_pct)
+        .unwrap_or(100);
+    (f64::from(pct) / 100.0).clamp(0.5, 4.0)
+}
 
 pub fn query_windows_displays() -> Vec<DisplayRect> {
     unsafe extern "system" fn enum_proc(
@@ -87,7 +153,7 @@ pub fn query_windows_displays() -> Vec<DisplayRect> {
                 y: rc.top,
                 width,
                 height,
-                scale_pct: 100,
+                scale_pct: monitor_scale_pct(monitor),
                 primary: (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0,
             });
         }
@@ -131,66 +197,122 @@ fn set_win_prevent_sleep(active: bool) {
 // ---------------------------------------------------------------------------
 // Direct Win32 Input Injector (shared by user-mode backend & elevated service)
 
+/// Keep `GetLastInputInfo()` fresh during long mouse-only sessions without
+/// injecting `SendInput(0, 0)` on every motion frame (which races `SetCursorPos`).
+const IDLE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+
+fn motion_scale_at(displays: &[DisplayRect], x: f64, y: f64) -> f64 {
+    // Windows does not linearly multiply physical mouse counts by display DPI;
+    // using `sqrt(scale_pct / 100.0)` gives 1.0× at 100%, ~1.22× at 150%, and
+    // ~1.41× at 200% (e.g. 2880px @ 200% ≈ 2036 logical units, matching a 1440p
+    // @ 125% Hub desktop 1:1 without feeling overly fast).
+    scale_factor_at(displays, x, y).sqrt()
+}
+
 pub struct Win32Injector {
     displays: Vec<DisplayRect>,
+    cached_bounds: (i32, i32, i32, i32),
     cursor_x: f64,
     cursor_y: f64,
     pressed_keys: HashSet<(u8, u16)>,
     pressed_buttons: HashSet<MouseButton>,
+    need_unvanish: bool,
+    last_input_pulse: Instant,
+}
+
+fn compute_bounds(displays: &[DisplayRect]) -> (i32, i32, i32, i32) {
+    let min_x = displays.iter().map(|d| d.x).min().unwrap_or(0);
+    let min_y = displays.iter().map(|d| d.y).min().unwrap_or(0);
+    let max_x = displays.iter().map(|d| d.right()).max().unwrap_or(1) - 1;
+    let max_y = displays.iter().map(|d| d.bottom()).max().unwrap_or(1) - 1;
+    (min_x, min_y, max_x.max(min_x), max_y.max(min_y))
 }
 
 impl Win32Injector {
     pub fn new() -> Self {
+        enable_dpi_awareness();
         let displays = query_windows_displays();
+        let cached_bounds = compute_bounds(&displays);
         let (cx, cy) = primary_display_center(&displays);
         Self {
             displays,
+            cached_bounds,
             cursor_x: f64::from(cx),
             cursor_y: f64::from(cy),
             pressed_keys: HashSet::new(),
             pressed_buttons: HashSet::new(),
+            need_unvanish: false,
+            last_input_pulse: Instant::now(),
         }
     }
 
     pub fn displays(&mut self) -> Vec<DisplayRect> {
         self.displays = query_windows_displays();
+        self.cached_bounds = compute_bounds(&self.displays);
         self.displays.clone()
     }
 
-    fn bounds(&self) -> (i32, i32, i32, i32) {
-        let min_x = self.displays.iter().map(|d| d.x).min().unwrap_or(0);
-        let min_y = self.displays.iter().map(|d| d.y).min().unwrap_or(0);
-        let max_x = self.displays.iter().map(|d| d.right()).max().unwrap_or(1) - 1;
-        let max_y = self.displays.iter().map(|d| d.bottom()).max().unwrap_or(1) - 1;
-        (min_x, min_y, max_x.max(min_x), max_y.max(min_y))
+    fn pulse_mouse_activity(&mut self) -> bool {
+        self.need_unvanish = false;
+        self.last_input_pulse = Instant::now();
+        send_mouse_input(MOUSEINPUT {
+            dx: 0,
+            dy: 0,
+            mouseData: 0,
+            dwFlags: MOUSEEVENTF_MOVE,
+            time: 0,
+            dwExtraInfo: 0,
+        })
     }
 
-    pub fn enter(&mut self, entry_edge: Edge, norm_pos_q16: u16) {
+    /// Position the cursor at exact physical pixels `(ix, iy)`.
+    ///
+    /// Uses `SetCursorPos` alone on the hot path so `win32k` synchronously
+    /// commits the hardware cursor sprite without Windows mouse acceleration
+    /// (`MouseSpeed`), without `MOUSEEVENTF_ABSOLUTE` DWM/MPO glitches, and
+    /// without per-frame `SendInput(0, 0)` races. Only emits a zero-delta
+    /// relative `SendInput(MOUSEEVENTF_MOVE, 0, 0)` when entering, on the first
+    /// motion after keyboard typing (to un-hide `SPI_GETMOUSEVANISH`), or every
+    /// 15s to keep `GetLastInputInfo` active.
+    fn move_cursor_to(&mut self, ix: i32, iy: i32, force_pulse: bool) -> bool {
+        let pos_ok = unsafe { SetCursorPos(ix, iy) != 0 };
+        let need_pulse = force_pulse
+            || self.need_unvanish
+            || self.last_input_pulse.elapsed() >= IDLE_KEEPALIVE_INTERVAL;
+        if need_pulse {
+            let inp_ok = self.pulse_mouse_activity();
+            pos_ok && inp_ok
+        } else {
+            pos_ok
+        }
+    }
+
+    pub fn enter(&mut self, entry_edge: Edge, norm_pos_q16: u16) -> bool {
         self.displays = query_windows_displays();
+        self.cached_bounds = compute_bounds(&self.displays);
         let (x, y) = norm_q16_to_position(&self.displays, entry_edge, None, norm_pos_q16);
         self.cursor_x = f64::from(x);
         self.cursor_y = f64::from(y);
-        unsafe {
-            SetCursorPos(x, y);
-        }
+        self.move_cursor_to(x, y, true)
     }
 
     pub fn leave(&mut self) {
         self.release_all();
     }
 
-    /// Returns `Some((exit_edge, norm_pos_q16))` when the pointer hits an outer edge.
-    pub fn motion_rel(&mut self, dx_fp16: i32, dy_fp16: i32) -> Option<(Edge, u16)> {
-        let mut pt = POINT { x: 0, y: 0 };
-        if unsafe { GetCursorPos(&raw mut pt) } != 0 {
-            self.cursor_x = f64::from(pt.x);
-            self.cursor_y = f64::from(pt.y);
-        }
-        let dx = fp16_to_f64(dx_fp16);
-        let dy = fp16_to_f64(dy_fp16);
+    /// Returns `(leave_edge_hit, cursor_ok)`.
+    ///
+    /// Incoming `(dx_fp16, dy_fp16)` are in logical Hub pixels (already
+    /// accelerated by the Hub OS). We apply a balanced HiDPI scale
+    /// (`sqrt(scale_pct / 100.0)`) and position via `SetCursorPos` to preserve
+    /// exact sub-pixel feel with zero Windows double mouse acceleration.
+    pub fn motion_rel(&mut self, dx_fp16: i32, dy_fp16: i32) -> (Option<(Edge, u16)>, bool) {
+        let scale = motion_scale_at(&self.displays, self.cursor_x, self.cursor_y);
+        let dx = fp16_to_f64(dx_fp16) * scale;
+        let dy = fp16_to_f64(dy_fp16) * scale;
         let nx = self.cursor_x + dx;
         let ny = self.cursor_y + dy;
-        let (min_x, min_y, max_x, max_y) = self.bounds();
+        let (min_x, min_y, max_x, max_y) = self.cached_bounds;
 
         let exit = if nx < f64::from(min_x) {
             Some(Edge::Left)
@@ -206,35 +328,34 @@ impl Win32Injector {
 
         let clamped_x = nx.clamp(f64::from(min_x), f64::from(max_x));
         let clamped_y = ny.clamp(f64::from(min_y), f64::from(max_y));
+        let prev_ix = self.cursor_x.round() as i32;
+        let prev_iy = self.cursor_y.round() as i32;
         self.cursor_x = clamped_x;
         self.cursor_y = clamped_y;
 
-        let step_dx = dx.round() as i32;
-        let step_dy = dy.round() as i32;
-        if step_dx != 0 || step_dy != 0 {
-            send_mouse_input(MOUSEINPUT {
-                dx: step_dx,
-                dy: step_dy,
-                mouseData: 0,
-                dwFlags: MOUSEEVENTF_MOVE,
-                time: 0,
-                dwExtraInfo: 0,
-            });
+        let new_ix = clamped_x.round() as i32;
+        let new_iy = clamped_y.round() as i32;
+        let mut ok = true;
+        if new_ix != prev_ix || new_iy != prev_iy {
+            ok = self.move_cursor_to(new_ix, new_iy, false);
         }
 
-        exit.map(|edge| {
-            let norm = position_to_norm_q16(
-                &self.displays,
-                edge,
-                None,
-                clamped_x.round() as i32,
-                clamped_y.round() as i32,
-            );
+        let leave = exit.map(|edge| {
+            let norm = position_to_norm_q16(&self.displays, edge, None, new_ix, new_iy);
             (edge, norm)
-        })
+        });
+        (leave, ok)
     }
 
-    pub fn button(&mut self, button: MouseButton, pressed: bool) {
+    pub fn replay_cursor(&mut self) -> bool {
+        self.move_cursor_to(
+            self.cursor_x.round() as i32,
+            self.cursor_y.round() as i32,
+            true,
+        )
+    }
+
+    pub fn button(&mut self, button: MouseButton, pressed: bool) -> bool {
         if pressed {
             self.pressed_buttons.insert(button);
         } else {
@@ -259,12 +380,13 @@ impl Win32Injector {
             dwFlags: flags,
             time: 0,
             dwExtraInfo: 0,
-        });
+        })
     }
 
-    pub fn scroll(&self, dx_v120: i32, dy_v120: i32) {
+    pub fn scroll(&self, dx_v120: i32, dy_v120: i32) -> bool {
+        let mut ok = true;
         if dy_v120 != 0 {
-            send_mouse_input(MOUSEINPUT {
+            ok &= send_mouse_input(MOUSEINPUT {
                 dx: 0,
                 dy: 0,
                 mouseData: dy_v120 as u32,
@@ -274,7 +396,7 @@ impl Win32Injector {
             });
         }
         if dx_v120 != 0 {
-            send_mouse_input(MOUSEINPUT {
+            ok &= send_mouse_input(MOUSEINPUT {
                 dx: 0,
                 dy: 0,
                 mouseData: dx_v120 as u32,
@@ -283,11 +405,13 @@ impl Win32Injector {
                 dwExtraInfo: 0,
             });
         }
+        ok
     }
 
-    pub fn key(&mut self, usage_page: u8, usage: u16, pressed: bool) {
+    pub fn key(&mut self, usage_page: u8, usage: u16, pressed: bool) -> bool {
         if pressed {
             self.pressed_keys.insert((usage_page, usage));
+            self.need_unvanish = true;
         } else {
             self.pressed_keys.remove(&(usage_page, usage));
         }
@@ -305,7 +429,7 @@ impl Win32Injector {
                 dwFlags: flags,
                 time: 0,
                 dwExtraInfo: 0,
-            });
+            })
         } else if let Some(vk) = hid_to_win32_consumer_vk(usage_page, usage) {
             let flags = if pressed { 0 } else { KEYEVENTF_KEYUP };
             send_key_input(KEYBDINPUT {
@@ -314,23 +438,25 @@ impl Win32Injector {
                 dwFlags: flags,
                 time: 0,
                 dwExtraInfo: 0,
-            });
+            })
+        } else {
+            true
         }
     }
 
     pub fn release_all(&mut self) {
         let keys: Vec<(u8, u16)> = self.pressed_keys.drain().collect();
         for (page, usage) in keys {
-            self.key(page, usage, false);
+            let _ = self.key(page, usage, false);
         }
         let buttons: Vec<MouseButton> = self.pressed_buttons.drain().collect();
         for btn in buttons {
-            self.button(btn, false);
+            let _ = self.button(btn, false);
         }
     }
 
     pub fn wake_display(&self) {
-        send_mouse_input(MOUSEINPUT {
+        let _ = send_mouse_input(MOUSEINPUT {
             dx: 0,
             dy: 0,
             mouseData: 0,
@@ -351,67 +477,86 @@ impl Default for Win32Injector {
     }
 }
 
-fn send_mouse_input(mi: MOUSEINPUT) {
+fn send_mouse_input(mi: MOUSEINPUT) -> bool {
     let input = INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 { mi },
     };
-    unsafe {
-        SendInput(1, &raw const input, size_of::<INPUT>() as i32);
-    }
+    unsafe { SendInput(1, &raw const input, size_of::<INPUT>() as i32) > 0 }
 }
 
-fn send_key_input(ki: KEYBDINPUT) {
+fn send_key_input(ki: KEYBDINPUT) -> bool {
     let input = INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 { ki },
     };
-    unsafe {
-        SendInput(1, &raw const input, size_of::<INPUT>() as i32);
-    }
+    unsafe { SendInput(1, &raw const input, size_of::<INPUT>() as i32) > 0 }
 }
 
 // ---------------------------------------------------------------------------
-// Optional Elevated Service Pipe Client
+// Full-Duplex Binary Streaming Pipe Client (Zero Round-Trip Wait on Hot Path)
 
 struct ElevatedPipeClient {
-    reader: BufReader<File>,
-    writer: File,
+    cmd_writer: File,
+    _evt_thread: thread::JoinHandle<()>,
 }
 
 impl ElevatedPipeClient {
-    fn connect() -> Result<Self, String> {
-        let file = OpenOptions::new()
-            .read(true)
+    fn connect(events: Arc<Mutex<Option<Sender<EmulateEvent>>>>) -> Result<Self, String> {
+        let mut cmd_writer = OpenOptions::new()
             .write(true)
-            .open(WINDOWS_KVM_PIPE_NAME)
-            .map_err(|e| format!("open elevated KVM pipe: {e}"))?;
-        let writer = file.try_clone().map_err(|e| e.to_string())?;
-        let mut client = Self {
-            reader: BufReader::new(file),
-            writer,
-        };
-        match client.call(&ElevatedRequest::Ping)? {
-            ElevatedResponse::Pong { elevated: true, .. } => Ok(client),
-            _ => Err("elevated KVM service did not confirm elevation".into()),
+            .open(WINDOWS_KVM_CMD_PIPE)
+            .map_err(|e| format!("open elevated KVM cmd pipe: {e}"))?;
+        let evt_file = OpenOptions::new()
+            .read(true)
+            .open(WINDOWS_KVM_EVT_PIPE)
+            .map_err(|e| format!("open elevated KVM evt pipe: {e}"))?;
+        let mut evt_reader = BufReader::with_capacity(512, evt_file);
+
+        let mut buf = [0u8; 16];
+        let n = encode_cmd_into(&ElevatedCmd::Ping, &mut buf);
+        cmd_writer
+            .write_all(&buf[..n])
+            .map_err(|e| format!("write elevated ping: {e}"))?;
+
+        match read_evt(&mut evt_reader).map_err(|e| format!("read elevated pong: {e}"))? {
+            ElevatedEvt::Pong { elevated: true, .. } => {}
+            _ => return Err("elevated KVM service did not confirm elevation".into()),
         }
+
+        let evt_thread = thread::Builder::new()
+            .name("kvm-win32-elevated-evt".into())
+            .spawn(move || {
+                boost_current_thread_priority();
+                while let Ok(evt) = read_evt(&mut evt_reader) {
+                    if let ElevatedEvt::LeaveRequested {
+                        exit_edge,
+                        norm_pos_q16,
+                    } = evt
+                        && let Some(tx) = events.lock().unwrap().as_ref()
+                    {
+                        let _ = tx.send(EmulateEvent::LeaveRequested {
+                            exit_edge,
+                            norm_pos_q16,
+                        });
+                    }
+                }
+            })
+            .map_err(|e| format!("spawn elevated event thread: {e}"))?;
+
+        Ok(Self {
+            cmd_writer,
+            _evt_thread: evt_thread,
+        })
     }
 
-    fn call(&mut self, req: &ElevatedRequest) -> Result<ElevatedResponse, String> {
-        let line = encode_line(req)?;
-        self.writer
-            .write_all(&line)
-            .and_then(|()| self.writer.flush())
-            .map_err(|e| format!("write elevated pipe: {e}"))?;
-        let mut resp = Vec::new();
-        let n = self
-            .reader
-            .read_until(b'\n', &mut resp)
-            .map_err(|e| format!("read elevated pipe: {e}"))?;
-        if n == 0 {
-            return Err("elevated KVM service closed pipe".into());
-        }
-        decode_line(&resp)
+    /// Fire-and-forget binary write (1..=9 bytes, zero heap alloc, zero round-trip wait).
+    fn send(&mut self, cmd: &ElevatedCmd) -> Result<(), String> {
+        let mut buf = [0u8; 16];
+        let n = encode_cmd_into(cmd, &mut buf);
+        self.cmd_writer
+            .write_all(&buf[..n])
+            .map_err(|e| format!("write elevated pipe: {e}"))
     }
 }
 
@@ -422,13 +567,14 @@ pub struct WindowsEmulateBackend {
     prefer_elevated: bool,
     pipe: Option<ElevatedPipeClient>,
     local: Win32Injector,
-    events: Option<Sender<EmulateEvent>>,
+    events: Arc<Mutex<Option<Sender<EmulateEvent>>>>,
 }
 
 impl WindowsEmulateBackend {
     pub fn new(prefer_elevated: bool) -> Result<Self, String> {
+        let events = Arc::new(Mutex::new(None));
         let pipe = if prefer_elevated {
-            ElevatedPipeClient::connect().ok()
+            ElevatedPipeClient::connect(events.clone()).ok()
         } else {
             None
         };
@@ -436,20 +582,18 @@ impl WindowsEmulateBackend {
             prefer_elevated,
             pipe,
             local: Win32Injector::new(),
-            events: None,
+            events,
         })
     }
 
-    fn send_elevated(&mut self, req: ElevatedRequest) -> Option<ElevatedResponse> {
+    fn send_elevated(&mut self, cmd: ElevatedCmd) -> bool {
         if let Some(pipe) = self.pipe.as_mut() {
-            match pipe.call(&req) {
-                Ok(resp) => return Some(resp),
-                Err(_) => {
-                    self.pipe = None;
-                }
+            if pipe.send(&cmd).is_ok() {
+                return true;
             }
+            self.pipe = None;
         }
-        None
+        false
     }
 }
 
@@ -477,27 +621,24 @@ impl EmulateBackend for WindowsEmulateBackend {
     }
 
     fn start(&mut self, events: Sender<EmulateEvent>) -> Result<(), String> {
-        self.events = Some(events);
+        *self.events.lock().unwrap() = Some(events);
         Ok(())
     }
 
     fn enter(&mut self, entry_edge: Edge, norm_pos_q16: u16, lock_state: u8) -> Result<(), String> {
-        if self
-            .send_elevated(ElevatedRequest::Enter {
-                entry_edge,
-                norm_pos_q16,
-                lock_state,
-            })
-            .is_some()
-        {
+        if self.send_elevated(ElevatedCmd::Enter {
+            entry_edge,
+            norm_pos_q16,
+            lock_state,
+        }) {
             return Ok(());
         }
-        self.local.enter(entry_edge, norm_pos_q16);
+        let _ = self.local.enter(entry_edge, norm_pos_q16);
         Ok(())
     }
 
     fn leave(&mut self) -> Result<(), String> {
-        if self.send_elevated(ElevatedRequest::Leave).is_some() {
+        if self.send_elevated(ElevatedCmd::Leave) {
             return Ok(());
         }
         self.local.leave();
@@ -505,24 +646,12 @@ impl EmulateBackend for WindowsEmulateBackend {
     }
 
     fn motion_rel(&mut self, dx_fp16: i32, dy_fp16: i32) -> Result<(), String> {
-        if let Some(ElevatedResponse::Ok {
-            leave_edge: Some(exit_edge),
-            norm_pos_q16: Some(norm_pos_q16),
-        }) = self.send_elevated(ElevatedRequest::MotionRel { dx_fp16, dy_fp16 })
-        {
-            if let Some(tx) = &self.events {
-                let _ = tx.send(EmulateEvent::LeaveRequested {
-                    exit_edge,
-                    norm_pos_q16,
-                });
-            }
+        if self.send_elevated(ElevatedCmd::MotionRel { dx_fp16, dy_fp16 }) {
             return Ok(());
         }
-        if self.pipe.is_some() {
-            return Ok(());
-        }
-        if let Some((exit_edge, norm_pos_q16)) = self.local.motion_rel(dx_fp16, dy_fp16)
-            && let Some(tx) = &self.events
+        let (leave, _) = self.local.motion_rel(dx_fp16, dy_fp16);
+        if let Some((exit_edge, norm_pos_q16)) = leave
+            && let Some(tx) = self.events.lock().unwrap().as_ref()
         {
             let _ = tx.send(EmulateEvent::LeaveRequested {
                 exit_edge,
@@ -533,47 +662,38 @@ impl EmulateBackend for WindowsEmulateBackend {
     }
 
     fn button(&mut self, button: MouseButton, pressed: bool) -> Result<(), String> {
-        if self
-            .send_elevated(ElevatedRequest::Button {
-                button: button as u8,
-                pressed,
-            })
-            .is_some()
-        {
+        if self.send_elevated(ElevatedCmd::Button {
+            button: button as u8,
+            pressed,
+        }) {
             return Ok(());
         }
-        self.local.button(button, pressed);
+        let _ = self.local.button(button, pressed);
         Ok(())
     }
 
     fn scroll(&mut self, dx_v120: i32, dy_v120: i32) -> Result<(), String> {
-        if self
-            .send_elevated(ElevatedRequest::Scroll { dx_v120, dy_v120 })
-            .is_some()
-        {
+        if self.send_elevated(ElevatedCmd::Scroll { dx_v120, dy_v120 }) {
             return Ok(());
         }
-        self.local.scroll(dx_v120, dy_v120);
+        let _ = self.local.scroll(dx_v120, dy_v120);
         Ok(())
     }
 
     fn key(&mut self, usage_page: u8, usage: u16, pressed: bool) -> Result<(), String> {
-        if self
-            .send_elevated(ElevatedRequest::Key {
-                usage_page,
-                usage,
-                pressed,
-            })
-            .is_some()
-        {
+        if self.send_elevated(ElevatedCmd::Key {
+            usage_page,
+            usage,
+            pressed,
+        }) {
             return Ok(());
         }
-        self.local.key(usage_page, usage, pressed);
+        let _ = self.local.key(usage_page, usage, pressed);
         Ok(())
     }
 
     fn release_all(&mut self) -> Result<(), String> {
-        if self.send_elevated(ElevatedRequest::ReleaseAll).is_some() {
+        if self.send_elevated(ElevatedCmd::ReleaseAll) {
             return Ok(());
         }
         self.local.release_all();
@@ -581,16 +701,13 @@ impl EmulateBackend for WindowsEmulateBackend {
     }
 
     fn wake_display(&mut self) {
-        if self.send_elevated(ElevatedRequest::WakeDisplay).is_none() {
+        if !self.send_elevated(ElevatedCmd::WakeDisplay) {
             self.local.wake_display();
         }
     }
 
     fn set_prevent_sleep(&mut self, active: bool) {
-        if self
-            .send_elevated(ElevatedRequest::SetPreventSleep { active })
-            .is_none()
-        {
+        if !self.send_elevated(ElevatedCmd::SetPreventSleep { active }) {
             self.local.set_prevent_sleep(active);
         }
     }
@@ -599,6 +716,7 @@ impl EmulateBackend for WindowsEmulateBackend {
         let _ = self.release_all();
         self.set_prevent_sleep(false);
         self.pipe = None;
+        *self.events.lock().unwrap() = None;
     }
 }
 
@@ -645,9 +763,13 @@ unsafe extern "system" fn ll_mouse_proc(code: i32, wparam: WPARAM, lparam: LPARA
                         let dx = info.pt.x - center.0;
                         let dy = info.pt.y - center.1;
                         if dx != 0 || dy != 0 {
+                            let scale = {
+                                let displays = state.displays.lock().unwrap();
+                                motion_scale_at(&displays, f64::from(center.0), f64::from(center.1))
+                            };
                             let _ = tx.send(CaptureEvent::PointerMotionRel {
-                                dx_fp16: f64_to_fp16(f64::from(dx)),
-                                dy_fp16: f64_to_fp16(f64::from(dy)),
+                                dx_fp16: f64_to_fp16(f64::from(dx) / scale),
+                                dy_fp16: f64_to_fp16(f64::from(dy) / scale),
                             });
                             unsafe {
                                 SetCursorPos(center.0, center.1);
@@ -834,6 +956,7 @@ impl CaptureBackend for WindowsCaptureBackend {
         let handle = thread::Builder::new()
             .name("kvm-win32-hooks".into())
             .spawn(move || unsafe {
+                boost_current_thread_priority();
                 *tid_slot.lock().unwrap() = Some(GetCurrentThreadId());
                 let hmod = GetModuleHandleW(null_mut());
                 let mouse_hook: HHOOK =

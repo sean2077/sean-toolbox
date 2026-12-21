@@ -241,7 +241,10 @@ export component LinkTopologyCard inherits Card {
                     private property <int> idx: row * 5 + col;
                     private property <LinkGridCell> cell: root.grid-cells[idx];
                     height: 46px;
+                    min-width: 0px;
+                    preferred-width: 0px;
                     horizontal-stretch: 1;
+                    clip: true;
                     border-radius: 6px;
                     border-width: cell.selected || cell.active ? 2px : 1px;
                     border-color: cell.active ? Theme.success : cell.selected ? Theme.accent : Theme.border;
@@ -262,6 +265,7 @@ export component LinkTopologyCard inherits Card {
                             font-size: 10px;
                             color: cell.online || cell.is-hub ? Theme.success : Theme.muted;
                             horizontal-alignment: center;
+                            overflow: elide;
                         }
                     }
                     TouchArea {
