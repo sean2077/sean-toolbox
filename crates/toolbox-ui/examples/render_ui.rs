@@ -895,9 +895,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 manager.set_page(2);
                 manager.set_settings_category(1);
             }
-            "settings-emoji" => {
-                manager.set_page(2);
-                manager.set_settings_category(7);
+            "settings-emoji" | "emoji-page" => {
+                if scene == "emoji-page" {
+                    manager.set_page(7);
+                } else {
+                    manager.set_page(2);
+                    manager.set_settings_category(7);
+                }
                 manager.set_emoji_semantic_status(
                     if locale == Locale::ZhCn {
                         "尚未下载（约 128.9 MB），下载一次即可离线按情绪或自然语言搜索。"

@@ -535,7 +535,9 @@ impl Controller {
                 }
                 ui.invoke_focus_settings_problem(if ss_hotkey { 6 } else { 7 });
             } else if emoji_hotkey || emoji_mirror || emoji_idle {
-                if ui.get_page() != page_index(UiPage::Settings) {
+                if ui.get_page() != page_index(UiPage::Settings)
+                    && ui.get_page() != page_index(UiPage::Emoji)
+                {
                     ui.set_page(page_index(UiPage::Settings));
                 }
                 ui.invoke_focus_settings_problem(if emoji_hotkey {

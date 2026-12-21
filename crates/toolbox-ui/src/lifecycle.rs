@@ -210,6 +210,8 @@ impl Controller {
         } else if changed && target == page_index(UiPage::Skills) {
             self.render_skills();
             self.refresh_skills();
+        } else if changed && target == page_index(UiPage::Emoji) {
+            self.sync_emoji_settings_extras();
         } else if changed && target == page_index(UiPage::MemosManager) {
             self.refresh_memos();
         }

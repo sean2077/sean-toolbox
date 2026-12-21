@@ -1057,8 +1057,8 @@ export component AppWindow inherits Window {
     private property <bool> show-memos-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.memos" => "Memo quick paste snippet GitHub sync repository branch Wayland auto paste shortcut")) : root.settings-category == 8;
     callback reset-settings;
     private property <bool> blocked: root.confirm-visible || root.import-visible || root.dialog-busy;
-    private property <string> page-title: root.page == 0 ? (SharedMessages.recent-projects) : root.page == 1 ? (@tr("ui.navigation.windows" => "Window switcher")) : root.page == 2 ? (SharedMessages.settings) : root.page == 4 ? (SharedMessages.skills) : root.page == 5 ? (@tr("ui.navigation.clipboard" => "Cross-machine clipboard")) : root.page == 6 ? (SharedMessages.screenshot) : root.page == 7 ? (SharedMessages.memos) : (@tr("ui.navigation.status" => "Status & about"));
-    private property <string> page-description: root.page == 0 ? (@tr("ui.page.projects_description" => "Pick up where you left off in VS Code.")) : root.page == 1 ? (@tr("ui.page.windows_description" => "Your everyday apps, one shortcut away.")) : root.page == 2 ? (@tr("ui.page.settings_description" => "Make the toolbox work your way.")) : root.page == 4 ? (@tr("ui.page.skills_description" => "Manage skills across your agents and keep them up to date.")) : root.page == 5 ? (@tr("ui.page.clipboard_description" => "Copy on one PC, paste on the other. Choose whether payloads travel immediately or only when you paste.")) : root.page == 6 ? (@tr("ui.page.screenshot_description" => "Live-desktop capture, vector annotations, offline OCR & QR, and always-on-top pins.")) : root.page == 7 ? (@tr("ui.page.memos_description" => "Save frequently used text, code snippets, and images for instant search and one-key paste.")) : (@tr("ui.page.status_description" => "Check what is available on this device."));
+    private property <string> page-title: root.page == 0 ? (SharedMessages.recent-projects) : root.page == 1 ? (@tr("ui.navigation.windows" => "Window switcher")) : root.page == 2 ? (SharedMessages.settings) : root.page == 4 ? (SharedMessages.skills) : root.page == 5 ? (@tr("ui.navigation.clipboard" => "Cross-machine clipboard")) : root.page == 6 ? (SharedMessages.screenshot) : root.page == 7 ? (SharedMessages.emoji) : root.page == 8 ? (SharedMessages.memos) : (@tr("ui.navigation.status" => "Status & about"));
+    private property <string> page-description: root.page == 0 ? (@tr("ui.page.projects_description" => "Pick up where you left off in VS Code.")) : root.page == 1 ? (@tr("ui.page.windows_description" => "Your everyday apps, one shortcut away.")) : root.page == 2 ? (@tr("ui.page.settings_description" => "Make the toolbox work your way.")) : root.page == 4 ? (@tr("ui.page.skills_description" => "Manage skills across your agents and keep them up to date.")) : root.page == 5 ? (@tr("ui.page.clipboard_description" => "Copy on one PC, paste on the other. Choose whether payloads travel immediately or only when you paste.")) : root.page == 6 ? (@tr("ui.page.screenshot_description" => "Live-desktop capture, vector annotations, offline OCR & QR, and always-on-top pins.")) : root.page == 7 ? (@tr("ui.page.emoji_description" => "Smart offline emoji search with pinyin, :shortcode:, colloquial aliases, and optional local semantic search.")) : root.page == 8 ? (@tr("ui.page.memos_description" => "Save frequently used text, code snippets, and images for instant search and one-key paste.")) : (@tr("ui.page.status_description" => "Check what is available on this device."));
 
     public function focus-page() {
         if root.confirm-visible { confirm-cancel.focus(); }
@@ -1068,7 +1068,7 @@ export component AppWindow inherits Window {
         else if root.page == 1 { profile-search.focus(); }
         else if root.page == 2 { settings-search.focus(); }
         else if root.page == 4 { skills-page.focus-search(); }
-        else if root.page == 7 { memos-page.focus-search(); }
+        else if root.page == 8 { memos-page.focus-search(); }
         else { keys.focus(); }
     }
     public function focus-profile-editor() { profile-name.focus(); }
@@ -1076,6 +1076,12 @@ export component AppWindow inherits Window {
     public function focus-shortcut-recorder() { keys.focus(); }
     public function focus-settings-problem(field: int) {
         if field == 8 || field == 9 || field == 10 {
+            if root.page == 7 {
+                if field == 8 { emoji-page-card.focus-shortcut(); }
+                else if field == 9 { emoji-page-semantic-card.focus-mirror(); }
+                else { emoji-page-card.focus-idle(); }
+                return;
+            }
             root.settings-query = "";
             root.settings-category = 7;
             root.settings-focus-request = field;
@@ -1185,7 +1191,8 @@ export component AppWindow inherits Window {
                     else if root.page == 4 { skills-page.focus-search(); }
                     else if root.page == 5 { clipboard-page-card.focus-field(0); }
                     else if root.page == 6 { screenshot-page-card.focus-shortcut(); }
-                    else if root.page == 7 { memos-page.focus-search(); }
+                    else if root.page == 7 { emoji-page-card.focus-shortcut(); }
+                    else if root.page == 8 { memos-page.focus-search(); }
                     return accept;
                 }
                 if event.text == "k" || event.text == "K" { root.navigate(0); search.focus(); return accept; }
@@ -1193,7 +1200,7 @@ export component AppWindow inherits Window {
                 if event.text == "s" || event.text == "S" {
                     if root.loaded && !root.saving {
                         if root.page == 1 && root.editing && root.profile-dirty { root.save-profile(); }
-                        else if (root.page == 2 || root.page == 5 || root.page == 6) && root.settings-dirty { root.save-settings(); }
+                        else if (root.page == 2 || root.page == 5 || root.page == 6 || root.page == 7) && root.settings-dirty { root.save-settings(); }
                     }
                     return accept;
                 }
@@ -1205,6 +1212,7 @@ export component AppWindow inherits Window {
                 if event.text == "6" { root.navigate(5); return accept; }
                 if event.text == "7" { root.navigate(6); return accept; }
                 if event.text == "8" { root.navigate(7); return accept; }
+                if event.text == "9" { root.navigate(8); return accept; }
             }
             if root.page == 0 && (search.has-focus || project-keys.has-focus) && !root.blocked {
                 if event.text == Key.DownArrow { root.move-project(1); return accept; }
@@ -1244,7 +1252,8 @@ export component AppWindow inherits Window {
                     NavButton { text: SharedMessages.skills; shortcut: "5"; compact: root.compact-navigation; icon: @image-url("icons/code.svg"); selected: root.page == 4; clicked => { root.navigate(4); } }
                     NavButton { text: @tr("ui.navigation.clipboard" => "Cross-machine clipboard"); shortcut: "6"; compact: root.compact-navigation; icon: @image-url("icons/clipboard.svg"); selected: root.page == 5; clicked => { root.navigate(5); } }
                     NavButton { text: SharedMessages.screenshot; shortcut: "7"; compact: root.compact-navigation; icon: @image-url("icons/screenshot.svg"); selected: root.page == 6; clicked => { root.navigate(6); } }
-                    NavButton { text: SharedMessages.memos; shortcut: "8"; compact: root.compact-navigation; icon: @image-url("icons/memo.svg"); selected: root.page == 7; clicked => { root.navigate(7); } }
+                    NavButton { text: SharedMessages.emoji; shortcut: "8"; compact: root.compact-navigation; icon: @image-url("icons/emoji.svg"); selected: root.page == 7; clicked => { root.navigate(7); } }
+                    NavButton { text: SharedMessages.memos; shortcut: "9"; compact: root.compact-navigation; icon: @image-url("icons/memo.svg"); selected: root.page == 8; clicked => { root.navigate(8); } }
                     Rectangle { vertical-stretch: 1; }
                     SectionLabel { visible: !root.compact-navigation; text: @tr("ui.main.preferences" => "PREFERENCES"); height: 22px; }
                     NavButton { text: SharedMessages.settings; shortcut: "3"; compact: root.compact-navigation; icon: @image-url("icons/settings.svg"); selected: root.page == 2; dirty: root.settings-dirty; clicked => { root.navigate(2); } }
@@ -1974,6 +1983,7 @@ export component AppWindow inherits Window {
                                             }
                                             HorizontalLayout {
                                                 spacing: 8px;
+                                                ActionButton { text: @tr("ui.settings.open_emoji_page" => "Open Emoji page"); subtle: true; enabled: !root.saving; clicked => { root.navigate(7); } }
                                                 ActionButton { text: @tr("ui.settings.open_emoji_picker" => "Open Emoji picker"); primary: true; enabled: root.loaded && !root.saving; clicked => { root.open-emoji-picker(); } }
                                                 Rectangle { horizontal-stretch: 1; }
                                             }
@@ -1999,7 +2009,7 @@ export component AppWindow inherits Window {
                                             }
                                             HorizontalLayout {
                                                 spacing: 8px;
-                                                ActionButton { text: @tr("ui.settings.open_memos_page" => "Open memo manager"); subtle: true; enabled: !root.saving; clicked => { root.navigate(7); } }
+                                                ActionButton { text: @tr("ui.settings.open_memos_page" => "Open memo manager"); subtle: true; enabled: !root.saving; clicked => { root.navigate(8); } }
                                                 Rectangle { horizontal-stretch: 1; }
                                             }
                                         }
@@ -2239,10 +2249,101 @@ export component AppWindow inherits Window {
                             }
                         }
                         memos-page := MemosPage {
-                            visible: root.page == 7;
+                            visible: root.page == 8;
                             open-memo-settings => {
                                 root.navigate(2);
                                 root.show-settings-category(8);
+                            }
+                        }
+                        VerticalLayout {
+                            visible: root.page == 7;
+                            spacing: 14px;
+                            HorizontalLayout {
+                                height: 34px; spacing: 10px;
+                                SectionLabel { text: @tr("ui.emoji.quick_actions" => "QUICK PICKER"); }
+                                Caption {
+                                    text: root.setting-emoji-enabled
+                                        ? (root.setting-emoji-hotkey == "" ? SharedMessages.enabled : root.setting-emoji-hotkey)
+                                        : SharedMessages.disabled;
+                                    color: root.setting-emoji-enabled ? Theme.secondary : Theme.muted;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                ActionButton { text: @tr("ui.settings.open_emoji_picker" => "Open Emoji picker"); primary: true; with-icon: true; icon: @image-url("icons/emoji.svg"); enabled: root.loaded && !root.saving; clicked => { root.open-emoji-picker(); } }
+                            }
+                            ScrollView {
+                                vertical-stretch: 1;
+                                horizontal-scrollbar-policy: always-off;
+                                VerticalLayout {
+                                    padding-right: 8px; spacing: 12px;
+                                    emoji-page-card := EmojiSettingsCard {
+                                        emoji-enabled <=> root.setting-emoji-enabled;
+                                        hotkey <=> root.setting-emoji-hotkey;
+                                        hotkey-error: root.setting-emoji-hotkey-error;
+                                        recording: root.shortcut-recording == 4;
+                                        starting: root.shortcut-pending == 4;
+                                        output-mode <=> root.setting-emoji-output-mode;
+                                        skin-tone <=> root.setting-emoji-skin-tone;
+                                        idle-minutes <=> root.setting-emoji-idle-minutes;
+                                        idle-minutes-error: root.setting-emoji-idle-minutes-error;
+                                        editable: root.loaded && !root.saving;
+                                        changed => { root.settings-changed(); }
+                                        record-shortcut => { root.start-shortcut(root.shortcut-recording == 4 || root.shortcut-pending == 4 ? 0 : 4); }
+                                    }
+                                    emoji-page-semantic-card := EmojiSemanticModelCard {
+                                        installed: root.emoji-semantic-installed;
+                                        downloading: root.emoji-semantic-downloading;
+                                        percent: root.emoji-semantic-percent;
+                                        status: root.emoji-semantic-status;
+                                        mirror <=> root.setting-emoji-semantic-mirror;
+                                        mirror-error: root.setting-emoji-semantic-mirror-error;
+                                        editable: root.loaded && !root.saving;
+                                        download => { root.download-emoji-semantic-model(); }
+                                        cancel-download => { root.cancel-emoji-semantic-download(); }
+                                        delete-model => { root.delete-emoji-semantic-model(); }
+                                        changed => { root.settings-changed(); }
+                                    }
+                                    emoji-page-personal-card := EmojiPersonalDataCard {
+                                        target-input <=> root.emoji-alias-target;
+                                        aliases-input <=> root.emoji-alias-input;
+                                        alias-error: root.emoji-alias-error;
+                                        custom-aliases: root.emoji-custom-aliases;
+                                        history-summary: root.emoji-history-summary;
+                                        add-alias(target, aliases) => { root.add-emoji-custom-alias(target, aliases); }
+                                        remove-alias(id) => { root.remove-emoji-custom-alias(id); }
+                                        clear-history => { root.clear-emoji-history(); }
+                                    }
+                                    Card {
+                                        VerticalLayout {
+                                            spacing: 0px;
+                                            VerticalLayout {
+                                                padding-left: 14px; padding-right: 14px; padding-top: 12px; padding-bottom: 8px;
+                                                SectionLabel { text: @tr("ui.screenshot.shortcuts_section" => "SHORTCUTS & WORKFLOW"); }
+                                            }
+                                            Divider {}
+                                            SettingRow {
+                                                title: @tr("ui.emoji.guide_search_title" => "Two-tier offline smart search");
+                                                description: @tr("ui.emoji.guide_search_desc" => "Instant Chinese, English, full/initial pinyin, :shortcode:, Gitmoji and colloquial aliases; optional local multilingual semantic model blends mood queries via RRF.");
+                                            }
+                                            Divider {}
+                                            SettingRow {
+                                                title: @tr("ui.emoji.guide_nav_title" => "Grid navigation & quick pick");
+                                                description: @tr("ui.emoji.guide_nav_desc" => "Press ↓ or Tab to move across the 9-column grid with arrow keys · Ctrl+1–9 picks the top 9 matches immediately · Alt+←/→ switches categories.");
+                                            }
+                                            Divider {}
+                                            SettingRow {
+                                                title: @tr("ui.emoji.guide_output_title" => "Insert, copy, multi-pick & context");
+                                                description: @tr("ui.emoji.guide_output_desc" => "Enter inserts/copies · Shift+Enter copies only · Alt+Enter keeps the picker open for multiple picks · Right-click to favorite, copy :shortcode:/U+XXXX, or pick skin tones.");
+                                            }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        height: 40px; spacing: 10px;
+                                        VerticalLayout { width: 6px; alignment: center; Rectangle { height: 6px; border-radius: 3px; background: root.settings-dirty ? Theme.warning : Theme.success; } }
+                                        Caption { text: root.settings-dirty ? (@tr("ui.main.you_have_unsaved_changes" => "You have unsaved changes")) : (@tr("ui.main.all_changes_saved" => "All changes saved")); horizontal-stretch: 1; }
+                                        ActionButton { text: @tr("ui.action.discard" => "Discard"); subtle: true; enabled: root.settings-dirty && !root.saving; clicked => { root.reset-settings(); } }
+                                        ActionButton { text: root.saving ? (@tr("ui.status.saving" => "Saving…")) : (@tr("ui.main.save_settings" => "Save settings")); enabled: root.loaded && root.settings-dirty && !root.saving; primary: true; clicked => { root.save-settings(); } }
+                                    }
+                                }
                             }
                         }
                         VerticalLayout {

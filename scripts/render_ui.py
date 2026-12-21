@@ -22,6 +22,7 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 SCENES = (
     "projects", "apps", "apps-advanced", "quake", "settings", "settings-projects", "settings-emoji",
+    "emoji-page",
     "status", "skills", "skills-discover", "skills-local", "skills-repositories",
     "launcher", "launcher-details", "emoji",
     "skills-details", "skills-problem", "skills-linked", "skills-import", "skills-selected", "skills-activity",
