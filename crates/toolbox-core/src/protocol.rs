@@ -15,6 +15,7 @@ pub enum UiPage {
     Skills,
     Clipboard,
     Screenshot,
+    Emoji,
     Memos,
     MemosManager,
 }

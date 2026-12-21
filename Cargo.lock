@@ -5825,6 +5825,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "toolbox-emoji"
+version = "0.5.0"
+dependencies = [
+ "arboard",
+ "flate2",
+ "fontdb",
+ "image",
+ "serde",
+ "serde_json",
+ "swash",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toolbox-core",
+ "tract-onnx",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "toolbox-host"
 version = "0.5.0"
 dependencies = [
@@ -5950,6 +5968,7 @@ dependencies = [
  "slint-build",
  "tempfile",
  "toolbox-core",
+ "toolbox-emoji",
  "toolbox-i18n",
  "toolbox-ipc",
  "toolbox-memos",

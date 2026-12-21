@@ -9,6 +9,7 @@ use toolbox_core::{Config, HotkeySpec, Platform};
 pub enum Binding {
     Launcher,
     Screenshot,
+    Emoji,
     Memos,
     Profile(String),
 }
@@ -222,6 +223,10 @@ fn desired(config: &Config) -> Result<Bindings, String> {
         let screenshot = native_key(&config.screenshot.hotkey)?;
         keys.insert(screenshot.id(), (screenshot, Binding::Screenshot));
     }
+    if config.emoji.enabled && !config.emoji.hotkey.is_empty() {
+        let emoji = native_key(&config.emoji.hotkey)?;
+        keys.insert(emoji.id(), (emoji, Binding::Emoji));
+    }
     if config.memos.enabled && !config.memos.hotkey.is_empty() {
         let memos = native_key(&config.memos.hotkey)?;
         keys.insert(memos.id(), (memos, Binding::Memos));
@@ -340,6 +345,7 @@ mod tests {
 
         config.projects.enabled = false;
         config.screenshot.enabled = false;
+        config.emoji.enabled = false;
         keys.commit(keys.prepare(&config).unwrap());
         assert!(!held.borrow().contains(&launcher_id));
         assert!(keys.available());

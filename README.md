@@ -28,6 +28,7 @@ Sean Toolbox 使用 Rust + Slint，支持 Windows、macOS 和 Linux，优先面�
 - **Skills 管理**：从 GitHub 仓库发现、安装和更新 Skills，导入本机目录，按符号链接（默认）或复制方式启用到 Claude Code、Codex、Gemini CLI、OpenCode、Grok Build 和通用 `.agents` 目录；可开启每日自动更新，保留本地修改并报告冲突。仓库操作需要 Git，详细行为见[使用指南](docs/USAGE.md#skills-管理)。
 - **跨机剪贴板**：Windows 与 Linux Wayland 两台设备间同步文字、HTML 和图片，文件在粘贴时传输。默认关闭，需配置配对密钥和连接地址，详见[使用指南](docs/USAGE.md#跨机剪贴板)。
 - **截图、离线识别与贴图**：多屏冻结抓屏与窗口/内容块智能吸附、像素放大镜与取色、矢量标注（矩形/椭圆/箭头/画笔/荧光笔/文字/马赛克/高斯模糊/序号，支持选中移动与撤销重做）、本地二维码解析与多模型离线 OCR（PP-OCRv6/v5 按需下载共存、可选方向纠偏、Windows/macOS 系统原生 OCR 及弹窗临时切模型重跑）、多窗口贴图置顶与快速保存；截完复制可直接经跨机剪贴板同步到另一台设备，详见[使用指南](docs/USAGE.md#截图离线识别与贴图)。
+- **Emoji 智能搜索**：独立无边框彩色网格浮窗（默认快捷键 `Ctrl+Alt+E`），支持 Unicode 全量 Emoji 与精选符号/颜文字、中英文/拼音（全拼与简拼）/口语别名/`:shortcode:`/Gitmoji 词法搜索，以及按需下载的纯 Rust 离线多语言语义搜索（`multilingual-e5-small` + RRF 混合重排）；支持系统原生彩色字体渲染、默认肤色、高频收藏与自定义别名，详见[使用指南](docs/USAGE.md#emoji-智能搜索)。
 - **备忘快贴**：单个全局快捷键唤出浮动快贴面板，收藏高频文本、语法高亮代码片段与图片；支持剪贴板新内容直录提示、中文拼音/首字母检索、多标签与置顶/Frecency 排序、敏感打码与跨机剪贴板隐私避让、动态模板变量（`{{date}}` / `{{time}}` / `{{datetime}}` / `{{clipboard}}`）、跨平台一键自动粘贴（含 Wayland `RemoteDesktop` Portal 持久授权与优雅降级）、软删除回收站、ZIP/JSON 备份以及 GitHub 私有仓库程序化无冲突同步，详见[使用指南](docs/USAGE.md#备忘快贴)。
 - **界面与配置**：中文或英文界面，跟随系统、浅色和深色主题；支持配置导入、导出和开机启动。
 

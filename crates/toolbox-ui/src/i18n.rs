@@ -41,6 +41,7 @@ impl From<ConfigError> for UiText {
             ConfigError::IdleTimeout => messages::invalid_idle_timeout(),
             ConfigError::LauncherShortcut(_)
             | ConfigError::ScreenshotShortcut(_)
+            | ConfigError::EmojiShortcut(_)
             | ConfigError::MemosShortcut(_) => messages::shortcut_supported_keys(),
             ConfigError::ProfileShortcut(id, _) => messages::config_error_profile_shortcut(id),
             ConfigError::QuakeDimensions(id) => messages::config_error_quake_dimensions(id),
@@ -55,6 +56,10 @@ impl From<ConfigError> for UiText {
             ConfigError::InvalidScreenshotSaveDir => messages::config_error_screenshot_save_dir(),
             ConfigError::InvalidOcrMirror => messages::config_error_ocr_mirror(),
             ConfigError::InvalidOcrSystemLanguage => messages::config_error_ocr_system_language(),
+            ConfigError::InvalidEmojiSemanticMirror => {
+                messages::config_error_emoji_semantic_mirror()
+            }
+            ConfigError::InvalidEmojiIdleMinutes => messages::config_error_emoji_idle_minutes(),
             ConfigError::InvalidMemosDataDir
             | ConfigError::InvalidMemosSyncRepo
             | ConfigError::InvalidMemosSyncBranch

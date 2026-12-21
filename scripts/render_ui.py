@@ -21,8 +21,9 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENES = (
-    "projects", "apps", "apps-advanced", "quake", "settings", "settings-projects", "status", "skills",
-    "skills-discover", "skills-local", "skills-repositories", "launcher", "launcher-details",
+    "projects", "apps", "apps-advanced", "quake", "settings", "settings-projects", "settings-emoji",
+    "status", "skills", "skills-discover", "skills-local", "skills-repositories",
+    "launcher", "launcher-details", "emoji",
     "skills-details", "skills-problem", "skills-linked", "skills-import", "skills-selected", "skills-activity",
     "import", "confirm",
 )
@@ -105,6 +106,8 @@ def main() -> None:
         for scene, language, theme, (width, height), scale in combinations:
             if scene.startswith("launcher"):
                 width, height = min(width, 760), min(height, 432)
+            elif scene == "emoji":
+                width, height = min(width, 580), min(height, 484)
             key = (scene, language, theme, width, height, scale)
             if key in seen:
                 continue

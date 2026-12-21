@@ -24,6 +24,7 @@ const KWIN_COMPONENT: &str = "kwin";
 const ACTION_PREFIX: &str = "Sean Toolbox: ";
 const LAUNCHER_ACTION: &str = "Sean Toolbox: launcher";
 const SCREENSHOT_ACTION: &str = "Sean Toolbox: screenshot";
+const EMOJI_ACTION: &str = "Sean Toolbox: emoji";
 const MEMOS_ACTION: &str = "Sean Toolbox: memos";
 const PROFILE_ACTION_PREFIX: &str = "Sean Toolbox: profile:";
 const LAUNCHER_RULE_GROUP: &str = "sean-toolbox-launcher-panel";
@@ -509,6 +510,11 @@ pub fn render(config: &Config) -> String {
     } else {
         None
     };
+    let emoji_key = if config.emoji.enabled && !config.emoji.hotkey.is_empty() {
+        Some(qt_shortcut_string(&config.emoji.hotkey))
+    } else {
+        None
+    };
     let memos_key = if config.memos.enabled && !config.memos.hotkey.is_empty() {
         Some(qt_shortcut_string(&config.memos.hotkey))
     } else {
@@ -516,10 +522,11 @@ pub fn render(config: &Config) -> String {
     };
     let launcher = serde_json::to_string(&launcher_key).unwrap_or_else(|_| "null".into());
     let screenshot = serde_json::to_string(&screenshot_key).unwrap_or_else(|_| "null".into());
+    let emoji = serde_json::to_string(&emoji_key).unwrap_or_else(|_| "null".into());
     let memos = serde_json::to_string(&memos_key).unwrap_or_else(|_| "null".into());
     let profiles = serde_json::to_string(&profiles).unwrap_or_else(|_| "[]".into());
     format!(
-        "const PROFILES = {profiles};\nconst LAUNCHER = {launcher};\nconst SCREENSHOT = {screenshot};\nconst MEMOS = {memos};\n{SCRIPT}"
+        "const PROFILES = {profiles};\nconst LAUNCHER = {launcher};\nconst SCREENSHOT = {screenshot};\nconst EMOJI = {emoji};\nconst MEMOS = {memos};\n{SCRIPT}"
     )
 }
 
@@ -560,6 +567,23 @@ pub fn desired_bindings(config: &Config) -> Vec<ShortcutBinding> {
         bindings.push(ShortcutBinding {
             action: SCREENSHOT_ACTION.into(),
             friendly: "Sean Toolbox: screenshot".into(),
+            keys: Vec::new(),
+            optional: true,
+        });
+    }
+    if config.emoji.enabled && !config.emoji.hotkey.is_empty() {
+        if let Some(keys) = qt_keys(&config.emoji.hotkey) {
+            bindings.push(ShortcutBinding {
+                action: EMOJI_ACTION.into(),
+                friendly: "Sean Toolbox: emoji".into(),
+                keys,
+                optional: false,
+            });
+        }
+    } else {
+        bindings.push(ShortcutBinding {
+            action: EMOJI_ACTION.into(),
+            friendly: "Sean Toolbox: emoji".into(),
             keys: Vec::new(),
             optional: true,
         });
@@ -1113,7 +1137,13 @@ mod tests {
     fn desired_bindings_mirror_the_generated_script_and_projects_enabled() {
         let mut config = Config::default();
         let bindings = desired_bindings(&config);
-        assert_eq!(bindings.len(), 6);
+        assert_eq!(bindings.len(), 7);
+        let emoji = bindings
+            .iter()
+            .find(|binding| binding.action == EMOJI_ACTION)
+            .unwrap();
+        assert_eq!(emoji.keys, qt_keys(&config.emoji.hotkey).unwrap());
+        assert!(!emoji.optional);
         let memos = bindings
             .iter()
             .find(|binding| binding.action == MEMOS_ACTION)
@@ -1233,7 +1263,9 @@ mod tests {
 
         let (updates, warnings) = plan_shortcut_updates(&bindings, &infos);
         assert!(
-            warnings.iter().all(|w| w.contains(SCREENSHOT_ACTION)),
+            warnings
+                .iter()
+                .all(|w| w.contains(SCREENSHOT_ACTION) || w.contains(EMOJI_ACTION)),
             "unexpected warnings: {warnings:?}"
         );
         assert_eq!(updates.len(), 3);
@@ -1322,6 +1354,12 @@ mod tests {
                 "Sean Toolbox: screenshot",
                 KWIN_COMPONENT,
                 qt_keys(&config.screenshot.hotkey).unwrap(),
+            ),
+            info(
+                EMOJI_ACTION,
+                "Sean Toolbox: emoji",
+                KWIN_COMPONENT,
+                qt_keys(&config.emoji.hotkey).unwrap(),
             ),
             // Unrelated KWin action must never be touched.
             info(

@@ -151,6 +151,7 @@ impl UiProcess {
                     UiPage::Skills => "skills",
                     UiPage::Clipboard => "clipboard",
                     UiPage::Screenshot => "screenshot",
+                    UiPage::Emoji => "emoji",
                     UiPage::Memos => "memos",
                     UiPage::MemosManager => "memos-manager",
                 };

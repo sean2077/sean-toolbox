@@ -70,7 +70,7 @@ fn start(args: &[String]) -> Result<(), String> {
     let command = match args.first().map(String::as_str) {
         Some("--help" | "-h" | "help") => {
             println!(
-                "Sean Toolbox — 个人工具箱\n\nsean-toolbox                              打开主界面（窗口切换页）\nsean-toolbox show [projects|windows|settings|diagnostics|skills|clipboard|memos|memos-manager]\n                                         默认打开主界面（窗口切换页）\nsean-toolbox --background                 常驻托盘，不打开界面\nsean-toolbox toggle <profile-id>           切换应用窗口\nsean-toolbox launch <profile-id>           仅启动应用，不切换窗口\nsean-toolbox status                       输出 JSON 诊断\nsean-toolbox config                       输出当前配置与版本\nsean-toolbox config-path                  输出配置路径\nsean-toolbox skills [list|status|update|discover]\nsean-toolbox skills daily on|off           每日自动更新 Skills\nsean-toolbox skills deploy symlink|copy     设置默认部署方式\nsean-toolbox clipboard status|clear-cache|pause|resume|keygen\n                                         管理跨机剪贴板同步\nsean-toolbox memo [status|sync|add [text] [--title T] [--tag TAG]... [--code LANG] [--file PATH] [--image PATH] [--sensitive] [--local] [--pin] [--template]]\n                                         管理备忘快贴与同步\nsean-toolbox quit                         退出宿主与界面\nsean-toolbox --version\n\n首次默认热键：Ctrl+Alt+Space；VS Code F4、Chrome F5。WezTerm 默认不绑键，由 quake 下拉或托盘切换。\n配置可在界面修改。两份可执行文件必须保留在同一目录。"
+                "Sean Toolbox — 个人工具箱\n\nsean-toolbox                              打开主界面（窗口切换页）\nsean-toolbox show [projects|windows|settings|diagnostics|skills|clipboard|screenshot|emoji|memos|memos-manager]\n                                         默认打开主界面（窗口切换页）\nsean-toolbox screenshot                   启动交互式截图\nsean-toolbox emoji                        打开 Emoji 智能搜索浮窗\nsean-toolbox memo [status|sync|add [text] [--title T] [--tag TAG]... [--code LANG] [--file PATH] [--image PATH] [--sensitive] [--local] [--pin] [--template]]\n                                         管理备忘快贴与同步\nsean-toolbox --background                 常驻托盘，不打开界面\nsean-toolbox toggle <profile-id>           切换应用窗口\nsean-toolbox launch <profile-id>           仅启动应用，不切换窗口\nsean-toolbox status                       输出 JSON 诊断\nsean-toolbox config                       输出当前配置与版本\nsean-toolbox config-path                  输出配置路径\nsean-toolbox skills [list|status|update|discover]\nsean-toolbox skills daily on|off           每日自动更新 Skills\nsean-toolbox skills deploy symlink|copy     设置默认部署方式\nsean-toolbox clipboard status|clear-cache|pause|resume|keygen\n                                         管理跨机剪贴板同步\nsean-toolbox quit                         退出宿主与界面\nsean-toolbox --version\n\n首次默认热键：Ctrl+Alt+Space（最近项目）、Ctrl+Alt+A（截图）、Ctrl+Alt+E（Emoji）；VS Code F4、Chrome F5。WezTerm 默认不绑键，由 quake 下拉或托盘切换。\n配置可在界面修改。两份可执行文件必须保留在同一目录。"
             );
             return Ok(());
         }
@@ -88,6 +88,7 @@ fn start(args: &[String]) -> Result<(), String> {
             args.get(1).map(String::as_str).unwrap_or("windows"),
         )?),
         Some("screenshot") if args.len() == 1 => HostCommand::Show(UiPage::Screenshot),
+        Some("emoji") if args.len() == 1 => HostCommand::Show(UiPage::Emoji),
         Some("memo") => parse_memo_command(&args[1..])?,
         Some("toggle") if args.len() == 2 => HostCommand::Toggle {
             id: args[1].clone(),
@@ -193,6 +194,7 @@ fn parse_page(page: &str) -> Result<UiPage, String> {
         "skills" => Ok(UiPage::Skills),
         "clipboard" => Ok(UiPage::Clipboard),
         "screenshot" => Ok(UiPage::Screenshot),
+        "emoji" => Ok(UiPage::Emoji),
         "memos" => Ok(UiPage::Memos),
         "memos-manager" => Ok(UiPage::MemosManager),
         _ => Err(format!("Unknown page: {page}")),

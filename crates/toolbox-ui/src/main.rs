@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod clipboard;
+mod emoji;
 mod i18n;
 mod launcher;
 mod lifecycle;
@@ -125,6 +126,7 @@ pub(crate) struct State {
     pub memos: memos::MemosUiState,
     pub screenshot: screenshot::ScreenshotUiState,
     pub pins: pin::PinsUiState,
+    pub emoji: emoji::EmojiUiState,
 }
 
 impl State {
@@ -168,6 +170,7 @@ impl State {
             memos: memos::MemosUiState::default(),
             screenshot: screenshot::ScreenshotUiState::default(),
             pins: pin::PinsUiState::default(),
+            emoji: emoji::EmojiUiState::default(),
         }
     }
 }
@@ -175,6 +178,7 @@ impl State {
 pub(crate) struct Controller {
     ui: slint::Weak<AppWindow>,
     launcher: slint::Weak<LauncherWindow>,
+    emoji_win: slint::Weak<EmojiWindow>,
     memo_panel: slint::Weak<MemoPanelWindow>,
     pub(crate) state: RefCell<State>,
     work: mpsc::Sender<Work>,
@@ -183,6 +187,8 @@ pub(crate) struct Controller {
     pub(crate) skills_timer: Timer,
     pub(crate) clipboard_timer: Timer,
     pub(crate) shortcut_timer: Timer,
+    pub(crate) emoji_debounce_timer: Timer,
+    pub(crate) emoji_semantic_idle_timer: Timer,
     pub(crate) profiles_model: Rc<VecModel<ProfileRow>>,
     pub(crate) skills_rows_model: Rc<VecModel<SkillListRow>>,
     pub(crate) skills_apps_model: Rc<VecModel<SkillAppRow>>,
@@ -192,9 +198,11 @@ pub(crate) struct Controller {
 }
 
 impl Controller {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         ui: &AppWindow,
         launcher: &LauncherWindow,
+        emoji_win: &EmojiWindow,
         memo_panel: &MemoPanelWindow,
         work: mpsc::Sender<Work>,
         query_generation: Arc<AtomicU64>,
@@ -214,6 +222,7 @@ impl Controller {
         Self {
             ui: ui.as_weak(),
             launcher: launcher.as_weak(),
+            emoji_win: emoji_win.as_weak(),
             memo_panel: memo_panel.as_weak(),
             state: RefCell::new(State::new(revision, visible)),
             work,
@@ -222,6 +231,8 @@ impl Controller {
             skills_timer: Timer::default(),
             clipboard_timer: Timer::default(),
             shortcut_timer: Timer::default(),
+            emoji_debounce_timer: Timer::default(),
+            emoji_semantic_idle_timer: Timer::default(),
             profiles_model,
             skills_rows_model,
             skills_apps_model,
@@ -241,6 +252,12 @@ impl Controller {
         self.launcher
             .upgrade()
             .expect("Launcher exists while controller is installed")
+    }
+
+    pub(crate) fn emoji_window(&self) -> EmojiWindow {
+        self.emoji_win
+            .upgrade()
+            .expect("Emoji window exists while controller is installed")
     }
 
     pub(crate) fn memo_panel(&self) -> MemoPanelWindow {
@@ -331,6 +348,7 @@ impl Controller {
         self.sync_project_message();
         self.sync_clipboard_status();
         self.sync_ocr_model_ui();
+        self.sync_emoji_language();
         self.sync_diagnostics();
         self.render_skills();
         self.sync_launcher();
@@ -344,6 +362,9 @@ impl Controller {
         };
         self.ui().global::<Palette>().set_color_scheme(scheme);
         self.launcher().global::<Palette>().set_color_scheme(scheme);
+        self.emoji_window()
+            .global::<Palette>()
+            .set_color_scheme(scheme);
         self.memo_panel()
             .global::<Palette>()
             .set_color_scheme(scheme);
@@ -359,6 +380,7 @@ impl Controller {
         for window in [
             self.ui().window(),
             self.launcher().window(),
+            self.emoji_window().window(),
             self.memo_panel().window(),
         ] {
             window.with_winit_window(|window| window.set_theme(native));
@@ -778,6 +800,25 @@ impl Controller {
             Event::OcrResult { request_id, result } => {
                 self.receive_ocr_result(request_id, result);
             }
+            Event::EmojiSemanticReady(ready) => {
+                self.handle_emoji_semantic_ready(ready);
+            }
+            Event::EmojiSemanticResults { generation, result } => {
+                self.handle_emoji_semantic_results(generation, result);
+            }
+            Event::EmojiSemanticDownloadProgress { percent, file } => {
+                self.handle_emoji_semantic_download_progress(percent, file);
+            }
+            Event::EmojiSemanticDownloadDone(result) => {
+                self.handle_emoji_semantic_download_done(result);
+            }
+            Event::EmojiEmitted {
+                text,
+                keep_open,
+                result,
+            } => {
+                self.handle_emoji_emitted(text, keep_open, result);
+            }
             Event::ScreenshotRequested { request_id, result } => {
                 self.receive_screenshot_request_result(request_id, result);
             }
@@ -825,11 +866,12 @@ fn arguments() -> Result<(UiPage, String), String> {
                     Some("skills") => UiPage::Skills,
                     Some("clipboard") => UiPage::Clipboard,
                     Some("screenshot") => UiPage::Screenshot,
+                    Some("emoji") => UiPage::Emoji,
                     Some("memos") => UiPage::Memos,
                     Some("memos-manager") => UiPage::MemosManager,
                     _ => {
                         return Err(
-                            "--page expects projects/windows/settings/diagnostics/skills/clipboard/screenshot/memos/memos-manager"
+                            "--page expects projects/windows/settings/diagnostics/skills/clipboard/screenshot/emoji/memos/memos-manager"
                                 .into(),
                         );
                     }
@@ -864,12 +906,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     slint::set_xdg_app_id("sean-toolbox")?;
     let ui = AppWindow::new()?;
     let launcher = LauncherWindow::new()?;
+    let emoji_win = EmojiWindow::new()?;
     let memo_panel = MemoPanelWindow::new()?;
     #[cfg(windows)]
     {
         // The software renderer's default font fallback can omit CJK glyphs.
         ui.set_platform_font_family("Microsoft YaHei UI".into());
         launcher.set_platform_font_family("Microsoft YaHei UI".into());
+        emoji_win.set_platform_font_family("Microsoft YaHei UI".into());
         memo_panel.set_platform_font_family("Microsoft YaHei UI".into());
     }
     // `git describe` of the build, or `v<package version>` without tags.
@@ -877,6 +921,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if cfg!(target_os = "macos") {
         ui.global::<Theme>().set_command_key("⌘".into());
         launcher.global::<Theme>().set_command_key("⌘".into());
+        emoji_win.global::<Theme>().set_command_key("⌘".into());
         memo_panel.global::<Theme>().set_command_key("⌘".into());
     }
     let (send, receive) = mpsc::channel();
@@ -884,6 +929,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let controller = Rc::new(Controller::new(
         &ui,
         &launcher,
+        &emoji_win,
         &memo_panel,
         send,
         query_generation.clone(),
@@ -948,6 +994,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_delete_ocr_pack(|id| {
         with_controller(|c| c.delete_ocr_pack_by_id(id.as_str()));
     });
+    ui.on_open_emoji_picker(|| {
+        with_controller(|c| {
+            if let Err(err) = c.show_emoji() {
+                c.error(err);
+            }
+        });
+    });
+    ui.on_download_emoji_semantic_model(|| {
+        with_controller(Controller::start_emoji_semantic_download)
+    });
+    ui.on_cancel_emoji_semantic_download(|| {
+        with_controller(Controller::cancel_emoji_semantic_download)
+    });
+    ui.on_delete_emoji_semantic_model(|| with_controller(Controller::delete_emoji_semantic_model));
+    ui.on_add_emoji_custom_alias(|target, aliases| {
+        with_controller(|c| c.add_emoji_custom_alias(target.into(), aliases.into()))
+    });
+    ui.on_remove_emoji_custom_alias(|id| {
+        with_controller(|c| c.remove_emoji_custom_alias(id.into()))
+    });
+    ui.on_clear_emoji_history(|| with_controller(Controller::clear_emoji_history));
     ui.on_confirm_action(|yes| with_controller(|c| c.confirm(yes)));
     ui.on_open_link(|index| with_controller(|c| c.send(Work::Link(index))));
     skills::connect_callbacks(&ui);
@@ -1000,6 +1067,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             winit::event::WindowEvent::ScaleFactorChanged { .. } => {
                 with_controller(Controller::queue_launcher_placement);
+            }
+            _ => {}
+        }
+        EventResult::Propagate
+    });
+    emoji_win.on_query_changed(|query| with_controller(|c| c.emoji_query_changed(query.into())));
+    emoji_win.on_select_tab(|tab| with_controller(|c| c.emoji_select_tab(tab)));
+    emoji_win.on_select_index(|idx| with_controller(|c| c.emoji_select_index(idx)));
+    emoji_win.on_move_selection(|dx, dy| with_controller(|c| c.emoji_move_selection(dx, dy)));
+    emoji_win.on_pick_emoji(|idx, force_copy, keep_open| {
+        with_controller(|c| c.emoji_pick(idx, force_copy, keep_open, None))
+    });
+    emoji_win.on_open_context(|idx| with_controller(|c| c.emoji_open_context(idx)));
+    emoji_win.on_toggle_favorite(|idx| with_controller(|c| c.emoji_toggle_favorite(idx)));
+    emoji_win.on_copy_shortcode(|idx| with_controller(|c| c.emoji_copy_shortcode(idx)));
+    emoji_win.on_copy_codepoints(|idx| with_controller(|c| c.emoji_copy_codepoints(idx)));
+    emoji_win.on_pick_with_skin_tone(|idx, tone| {
+        with_controller(|c| {
+            let keep = c.state.borrow().emoji.continuous_mode;
+            c.emoji_pick(
+                idx,
+                false,
+                keep,
+                Some(toolbox_emoji::SkinTone::from_index(tone.max(0) as usize)),
+            )
+        })
+    });
+    emoji_win.on_toggle_continuous(|| with_controller(Controller::emoji_toggle_continuous));
+    emoji_win.on_open_settings(|| with_controller(Controller::open_emoji_settings));
+    emoji_win.on_dismiss(|| with_controller(Controller::close_emoji));
+    emoji_win.window().on_close_requested(|| {
+        with_controller(Controller::close_emoji);
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+    emoji_win.window().on_winit_window_event(|_window, event| {
+        match event {
+            winit::event::WindowEvent::Focused(focused) => {
+                #[cfg(target_os = "macos")]
+                let focused = _window
+                    .with_winit_window(|window| window.has_focus())
+                    .unwrap_or(*focused);
+                #[cfg(not(target_os = "macos"))]
+                let focused = *focused;
+                if focused {
+                    with_controller(|c| c.emoji_focus_changed(true));
+                } else {
+                    with_controller(Controller::queue_emoji_focus_loss);
+                }
+            }
+            winit::event::WindowEvent::Resized(_) => {
+                with_controller(|controller| {
+                    if controller.state.borrow().emoji.placement_pending {
+                        controller.queue_emoji_placement();
+                    }
+                });
+            }
+            winit::event::WindowEvent::ScaleFactorChanged { .. } => {
+                with_controller(Controller::queue_emoji_placement);
             }
             _ => {}
         }
@@ -1063,11 +1188,13 @@ mod tests {
             slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
             let ui = AppWindow::new().unwrap();
             let launcher = LauncherWindow::new().unwrap();
+            let emoji_win = EmojiWindow::new().unwrap();
             let memo_panel = MemoPanelWindow::new().unwrap();
             let (send, receive) = mpsc::channel();
             let controller = Controller::new(
                 &ui,
                 &launcher,
+                &emoji_win,
                 &memo_panel,
                 send,
                 Arc::new(AtomicU64::new(0)),

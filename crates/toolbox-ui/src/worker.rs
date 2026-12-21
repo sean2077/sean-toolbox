@@ -125,6 +125,26 @@ pub enum Work {
         cancel: Arc<AtomicBool>,
     },
     UnloadOcrEngine(Option<toolbox_screenshot::OcrPackId>),
+    /// Pre-warm the offline emoji semantic engine in the background.
+    WarmEmojiSemantic,
+    /// Run offline semantic search for an emoji query on the dedicated worker lane.
+    EmojiSemanticSearch {
+        generation: u64,
+        query: String,
+    },
+    /// Unload the offline emoji semantic engine to reclaim RAM after idle timeout.
+    UnloadEmojiSemantic,
+    /// Download and index the offline emoji semantic model pack.
+    DownloadEmojiSemanticModel {
+        mirror: Option<String>,
+        cancel: Arc<AtomicBool>,
+    },
+    /// Copy (and optionally auto-paste) a picked emoji off the UI thread.
+    EmitEmoji {
+        text: String,
+        auto_paste: bool,
+        keep_open: bool,
+    },
     /// Ask the host to trigger a screenshot (refreshes the KWin window snapshot on Wayland).
     RequestScreenshot(u64),
 }
@@ -183,6 +203,21 @@ pub enum Event {
         request_id: u64,
         result: Result<toolbox_screenshot::OcrOutput, String>,
     },
+    EmojiSemanticReady(bool),
+    EmojiSemanticResults {
+        generation: u64,
+        result: Result<Vec<(usize, f32)>, String>,
+    },
+    EmojiSemanticDownloadProgress {
+        percent: i32,
+        file: String,
+    },
+    EmojiSemanticDownloadDone(Result<toolbox_emoji::SemanticModelInfo, String>),
+    EmojiEmitted {
+        text: String,
+        keep_open: bool,
+        result: Result<toolbox_emoji::OutputOutcome, String>,
+    },
     ScreenshotRequested {
         request_id: u64,
         result: Result<Response, String>,
@@ -227,6 +262,12 @@ enum OcrWork {
     Unload(Option<toolbox_screenshot::OcrPackId>),
 }
 
+enum EmojiWork {
+    Warm,
+    Search { generation: u64, query: String },
+    Unload,
+}
+
 fn successful(response: Response) -> Result<Response, String> {
     if response.ok {
         Ok(response)
@@ -254,6 +295,11 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
     let _ = thread::Builder::new()
         .name("toolbox-ui-ocr".into())
         .spawn(move || run_ocr(ocr_rx));
+
+    let (emoji_tx, emoji_rx) = mpsc::channel::<EmojiWork>();
+    let _ = thread::Builder::new()
+        .name("toolbox-ui-emoji".into())
+        .spawn(move || run_emoji(emoji_rx));
 
     while let Ok(work) = receiver.recv() {
         let event = match work {
@@ -309,6 +355,60 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
             }
             Work::UnloadOcrEngine(pack) => {
                 let _ = ocr_tx.send(OcrWork::Unload(pack));
+                continue;
+            }
+            Work::WarmEmojiSemantic => {
+                let _ = emoji_tx.send(EmojiWork::Warm);
+                continue;
+            }
+            Work::EmojiSemanticSearch { generation, query } => {
+                let _ = emoji_tx.send(EmojiWork::Search { generation, query });
+                continue;
+            }
+            Work::UnloadEmojiSemantic => {
+                let _ = emoji_tx.send(EmojiWork::Unload);
+                continue;
+            }
+            Work::DownloadEmojiSemanticModel { mirror, cancel } => {
+                let _ = thread::Builder::new()
+                    .name("toolbox-ui-emoji-download".into())
+                    .spawn(move || {
+                        let root = toolbox_emoji::default_models_root();
+                        let mut last_pct = -1i32;
+                        let result = toolbox_emoji::download_and_index(
+                            &root,
+                            mirror.as_deref(),
+                            &cancel,
+                            |progress| {
+                                let pct = i32::from(progress.percent);
+                                if pct != last_pct {
+                                    last_pct = pct;
+                                    crate::post(Event::EmojiSemanticDownloadProgress {
+                                        percent: pct,
+                                        file: progress.current_file,
+                                    });
+                                }
+                            },
+                        );
+                        crate::post(Event::EmojiSemanticDownloadDone(result));
+                    });
+                continue;
+            }
+            Work::EmitEmoji {
+                text,
+                auto_paste,
+                keep_open,
+            } => {
+                let _ = thread::Builder::new()
+                    .name("toolbox-ui-emoji-emit".into())
+                    .spawn(move || {
+                        let result = toolbox_emoji::emit_emoji(&text, auto_paste);
+                        crate::post(Event::EmojiEmitted {
+                            text,
+                            keep_open,
+                            result,
+                        });
+                    });
                 continue;
             }
             Work::DownloadOcrPacks {
@@ -528,6 +628,49 @@ fn run_ocr(receiver: Receiver<OcrWork>) {
             }
             OcrWork::Unload(Some(pack)) => runner.unload_if_pack(pack),
             OcrWork::Unload(None) => runner.unload(),
+        }
+    }
+}
+
+fn run_emoji(receiver: Receiver<EmojiWork>) {
+    let mut engine: Option<toolbox_emoji::SemanticEngine> = None;
+    let models_root = toolbox_emoji::default_models_root();
+    while let Ok(work) = receiver.recv() {
+        match work {
+            EmojiWork::Warm => {
+                if engine.is_none() {
+                    let catalog = toolbox_emoji::Catalog::global();
+                    if let Ok(loaded) = toolbox_emoji::SemanticEngine::load(&models_root, catalog) {
+                        engine = Some(loaded);
+                        crate::post(Event::EmojiSemanticReady(true));
+                    }
+                } else {
+                    crate::post(Event::EmojiSemanticReady(true));
+                }
+            }
+            EmojiWork::Search { generation, query } => {
+                if engine.is_none() {
+                    let catalog = toolbox_emoji::Catalog::global();
+                    match toolbox_emoji::SemanticEngine::load(&models_root, catalog) {
+                        Ok(loaded) => engine = Some(loaded),
+                        Err(err) => {
+                            crate::post(Event::EmojiSemanticResults {
+                                generation,
+                                result: Err(err),
+                            });
+                            continue;
+                        }
+                    }
+                }
+                let result = match engine.as_ref() {
+                    Some(eng) => eng.search(&query, 40),
+                    None => Err("Offline semantic model is not loaded".into()),
+                };
+                crate::post(Event::EmojiSemanticResults { generation, result });
+            }
+            EmojiWork::Unload => {
+                engine = None;
+            }
         }
     }
 }
