@@ -30,7 +30,15 @@ export struct CodeToken {
 }
 
 export struct CodeLine {
+    index: int,
+    empty: bool,
     tokens: [CodeToken],
+}
+
+export struct MemoPreviewLine {
+    index: int,
+    text: string,
+    empty: bool,
 }
 
 export global MemoState {
@@ -49,12 +57,22 @@ export global MemoState {
     in-out property <int> total-count: 0;
     in-out property <int> trash-count: 0;
 
+    // Transient copy feedback & layout preferences.
+    in-out property <string> copied-row-id: "";
+    in-out property <string> copied-row-label: "";
+    in-out property <int> copied-line-index: -1;
+    in-out property <length> panel-list-width: 400px;
+    in-out property <bool> panel-expanded: false;
+
     // Selected item preview details.
     in-out property <string> selected-id: "";
     in-out property <string> preview-title: "";
     in-out property <int> preview-kind: 0;
     in-out property <string> preview-language: "";
     in-out property <string> preview-text: "";
+    in-out property <bool> preview-multiline: false;
+    in-out property <bool> preview-select-mode: false;
+    in-out property <[MemoPreviewLine]> preview-text-lines;
     in-out property <[CodeLine]> preview-code-lines;
     in-out property <image> preview-image;
     in-out property <bool> preview-has-image: false;
@@ -113,9 +131,13 @@ export global MemoState {
     callback set-view-trash(bool);
     callback set-sort-mode(int);
     callback select-index(int);
+    callback click-row(int);
     callback move-selection(int);
-    callback paste-selected(int); // 0=auto, 1=shift, 2=copy-only
+    callback paste-selected(int); // 0=auto, 1=shift, 2=copy, 3=append, 4=single-line, 5=markdown, 6=raw, 7=image-path
     callback paste-by-index(int, int);
+    callback copy-preview-line(int);
+    callback set-preview-select-mode(bool);
+    callback set-panel-list-width(length);
     callback toggle-reveal;
     callback toggle-pin-selected;
     callback delete-selected;

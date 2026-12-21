@@ -195,6 +195,7 @@ pub(crate) struct Controller {
     pub(crate) memo_rows_model: Rc<VecModel<MemoListRow>>,
     pub(crate) memo_tags_model: Rc<VecModel<MemoTagChip>>,
     pub(crate) memo_code_model: Rc<VecModel<CodeLine>>,
+    pub(crate) memo_text_lines_model: Rc<VecModel<MemoPreviewLine>>,
 }
 
 impl Controller {
@@ -215,6 +216,7 @@ impl Controller {
         let memo_rows_model = Rc::new(VecModel::<MemoListRow>::default());
         let memo_tags_model = Rc::new(VecModel::<MemoTagChip>::default());
         let memo_code_model = Rc::new(VecModel::<CodeLine>::default());
+        let memo_text_lines_model = Rc::new(VecModel::<MemoPreviewLine>::default());
         ui.set_profiles(profiles_model.clone().into());
         let skills = ui.global::<SkillsState>();
         skills.set_rows(skills_rows_model.clone().into());
@@ -239,6 +241,7 @@ impl Controller {
             memo_rows_model,
             memo_tags_model,
             memo_code_model,
+            memo_text_lines_model,
         }
     }
 

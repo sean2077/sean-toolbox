@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Sean Toolbox\n"
 "Report-Msgid-Bugs-To: https://github.com/sean2077/sean-toolbox/issues\n"
-"POT-Creation-Date: 2026-12-21 04:11+0000\n"
+"POT-Creation-Date: 2026-12-21 05:14+0000\n"
 "PO-Revision-Date: 2026-11-07 19:07+0800\n"
 "Last-Translator: Sean Toolbox contributors\n"
 "Language-Team: Simplified Chinese\n"
@@ -1807,245 +1807,310 @@ msgctxt "ui.dialog.file_chooser_hint"
 msgid "Continue in the file chooser"
 msgstr "请在文件选择窗口中继续"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:109
+#: crates/toolbox-ui/ui/memo-panel.slint:157
 msgctxt "ui.memo.untitled_image"
 msgid "Image memo"
 msgstr "图片备忘"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:124
+#: crates/toolbox-ui/ui/memo-panel.slint:167
+msgctxt "ui.memo.copied_badge"
+msgid "✓ Copied"
+msgstr "✓ 已复制"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:177
 msgctxt "ui.memo.kind_image"
 msgid "Image"
 msgstr "图片"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:201
-msgctxt "ui.memo.new_title"
-msgid "New memo"
-msgstr "新建备忘"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:201
-msgctxt "ui.memo.edit_title"
-msgid "Edit memo"
-msgstr "编辑备忘"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:209
-msgctxt "ui.memo.fill_clipboard"
-msgid "From clipboard"
-msgstr "填入剪贴板"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:217
-msgctxt "ui.memo.kind_text"
-msgid "Text"
-msgstr "文本"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:222
-msgctxt "ui.memo.kind_code"
-msgid "Code"
-msgstr "代码"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:242
-msgctxt "ui.memo.title_placeholder"
-msgid "Note / title (optional for text, recommended for images)"
-msgstr "备注 / 标题（文本可选，图片建议填写便于检索）"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:267
-msgctxt "ui.memo.image_empty"
-msgid "Paste an image from clipboard or choose a PNG/JPEG file"
-msgstr "从剪贴板粘贴图片，或选择本地 PNG/JPEG 文件"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:276
-msgctxt "ui.memo.pick_image"
-msgid "Choose image…"
-msgstr "选择图片…"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:280
-msgctxt "ui.memo.paste_image"
-msgid "Use clipboard image"
-msgstr "使用剪贴板图片"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:290
-msgctxt "ui.memo.tags_placeholder"
-msgid "Tags (comma or space separated, e.g. work, address)"
-msgstr "标签（逗号或空格分隔，例如：工作, 地址）"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:295
-msgctxt "ui.memo.flag_pin"
-msgid "Pin"
-msgstr "置顶"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:296
-msgctxt "ui.memo.flag_sensitive"
-msgid "Sensitive"
-msgstr "敏感（打码）"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:297
-msgctxt "ui.memo.flag_local_only"
-msgid "Local only"
-msgstr "仅本机"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:299
-msgctxt "ui.memo.flag_template"
-msgid "Template {{...}}"
-msgstr "模板变量 {{...}}"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:312
-msgctxt "ui.memo.template_hint"
-msgid "Supports {{date}}, {{time}}, {{datetime}}, {{clipboard}}"
-msgstr "支持 {{date}}、{{time}}、{{datetime}}、{{clipboard}}"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:317
-msgctxt "ui.memo.cancel"
-msgid "Cancel"
-msgstr "取消"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:321
-msgctxt "ui.memo.save"
-msgid "Save"
-msgstr "保存"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:343
-msgctxt "ui.memo.empty_trash"
-msgid "Trash is empty"
-msgstr "回收站为空"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:344
-msgctxt "ui.memo.empty_preview"
-msgid "Select a memo to preview, or press Ctrl+N to create one"
-msgstr "选择一条备忘查看预览，或按 Ctrl+N 新建"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:358
-msgctxt "ui.memo.untitled"
-msgid "Untitled memo"
-msgstr "未命名备忘"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:370
+#: crates/toolbox-ui/ui/memo-panel.slint:187
 msgctxt "ui.memo.action_paste"
 msgid "Paste"
 msgstr "快贴"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:375
+#: crates/toolbox-ui/ui/memo-panel.slint:193
+msgctxt "ui.memo.row_append"
+msgid "+Clip"
+msgstr "+追加"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:264
+msgctxt "ui.memo.line_copy"
+msgid "Copy"
+msgstr "复制"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:326
+msgctxt "ui.memo.new_title"
+msgid "New memo"
+msgstr "新建备忘"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:326
+msgctxt "ui.memo.edit_title"
+msgid "Edit memo"
+msgstr "编辑备忘"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:334
+msgctxt "ui.memo.fill_clipboard"
+msgid "From clipboard"
+msgstr "填入剪贴板"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:342
+msgctxt "ui.memo.kind_text"
+msgid "Text"
+msgstr "文本"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:347
+msgctxt "ui.memo.kind_code"
+msgid "Code"
+msgstr "代码"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:367
+msgctxt "ui.memo.title_placeholder"
+msgid "Note / title (optional for text, recommended for images)"
+msgstr "备注 / 标题（文本可选，图片建议填写便于检索）"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:392
+msgctxt "ui.memo.image_empty"
+msgid "Paste an image from clipboard or choose a PNG/JPEG file"
+msgstr "从剪贴板粘贴图片，或选择本地 PNG/JPEG 文件"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:401
+msgctxt "ui.memo.pick_image"
+msgid "Choose image…"
+msgstr "选择图片…"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:405
+msgctxt "ui.memo.paste_image"
+msgid "Use clipboard image"
+msgstr "使用剪贴板图片"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:415
+msgctxt "ui.memo.tags_placeholder"
+msgid "Tags (comma or space separated, e.g. work, address)"
+msgstr "标签（逗号或空格分隔，例如：工作, 地址）"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:420
+msgctxt "ui.memo.flag_pin"
+msgid "Pin"
+msgstr "置顶"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:421
+msgctxt "ui.memo.flag_sensitive"
+msgid "Sensitive"
+msgstr "敏感（打码）"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:422
+msgctxt "ui.memo.flag_local_only"
+msgid "Local only"
+msgstr "仅本机"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:424
+msgctxt "ui.memo.flag_template"
+msgid "Template {{...}}"
+msgstr "模板变量 {{...}}"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:437
+msgctxt "ui.memo.template_hint"
+msgid "Supports {{date}}, {{time}}, {{datetime}}, {{clipboard}}"
+msgstr "支持 {{date}}、{{time}}、{{datetime}}、{{clipboard}}"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:442
+msgctxt "ui.memo.cancel"
+msgid "Cancel"
+msgstr "取消"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:446
+msgctxt "ui.memo.save"
+msgid "Save"
+msgstr "保存"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:468
+msgctxt "ui.memo.empty_trash"
+msgid "Trash is empty"
+msgstr "回收站为空"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:469
+msgctxt "ui.memo.empty_preview"
+msgid "Select a memo to preview, or press Ctrl+N to create one"
+msgstr "选择一条备忘查看预览，或按 Ctrl+N 新建"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:483
+msgctxt "ui.memo.untitled"
+msgid "Untitled memo"
+msgstr "未命名备忘"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:495
 msgctxt "ui.memo.action_copy"
 msgid "Copy"
 msgstr "复制"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:379
+#: crates/toolbox-ui/ui/memo-panel.slint:504
+msgctxt "ui.memo.action_terminal_paste"
+msgid "Terminal"
+msgstr "终端粘贴"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:508
 msgctxt "ui.memo.action_unpin"
 msgid "Unpin"
 msgstr "取消置顶"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:379
+#: crates/toolbox-ui/ui/memo-panel.slint:508
 msgctxt "ui.memo.action_pin"
 msgid "Pin"
 msgstr "置顶"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:383
+#: crates/toolbox-ui/ui/memo-panel.slint:512
 msgctxt "ui.memo.action_edit"
 msgid "Edit"
 msgstr "编辑"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:387
+#: crates/toolbox-ui/ui/memo-panel.slint:516
 msgctxt "ui.memo.action_delete"
 msgid "Delete"
 msgstr "删除"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:395
+#: crates/toolbox-ui/ui/memo-panel.slint:524
 msgctxt "ui.memo.action_restore"
 msgid "Restore"
 msgstr "恢复"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:400
+#: crates/toolbox-ui/ui/memo-panel.slint:529
 msgctxt "ui.memo.action_purge"
 msgid "Delete permanently"
 msgstr "彻底删除"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:416
+#: crates/toolbox-ui/ui/memo-panel.slint:545
 msgctxt "ui.memo.badge_pinned"
 msgid "Pinned"
 msgstr "已置顶"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:417
+#: crates/toolbox-ui/ui/memo-panel.slint:546
 msgctxt "ui.memo.badge_sensitive"
 msgid "Sensitive"
 msgstr "敏感"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:418
+#: crates/toolbox-ui/ui/memo-panel.slint:547
 msgctxt "ui.memo.badge_local"
 msgid "Local only"
 msgstr "仅本机"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:419
+#: crates/toolbox-ui/ui/memo-panel.slint:548
 msgctxt "ui.memo.badge_template"
 msgid "Template"
 msgstr "模板"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:447
+#: crates/toolbox-ui/ui/memo-panel.slint:564
+msgctxt "ui.memo.copy_append"
+msgid "+ Append copy"
+msgstr "+ 追加复制"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:568
+msgctxt "ui.memo.copy_single_line"
+msgid "Single line"
+msgstr "单行复制"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:572
+msgctxt "ui.memo.copy_markdown"
+msgid "Code block"
+msgstr "代码块复制"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:576
+msgctxt "ui.memo.copy_raw"
+msgid "Raw template"
+msgstr "复制原文"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:580
+msgctxt "ui.memo.copy_image_path"
+msgid "Copy file path"
+msgstr "复制图片路径"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:586
+msgctxt "ui.memo.mode_click_line"
+msgid "Line click"
+msgstr "按行点击"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:587
+msgctxt "ui.memo.mode_free_select"
+msgid "Select text"
+msgstr "自由选中"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:609
 msgctxt "ui.memo.sensitive_masked"
 msgid "Sensitive content is hidden. Pasting still outputs the plain content and skips cross-machine clipboard sync."
 msgstr "敏感内容默认打码隐藏。直接快贴仍会输出明文，且自动跳过跨机剪贴板同步。"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:453
+#: crates/toolbox-ui/ui/memo-panel.slint:615
 msgctxt "ui.memo.reveal"
 msgid "Reveal content"
 msgstr "显示明文"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:498
+#: crates/toolbox-ui/ui/memo-panel.slint:664
 msgctxt "ui.memo.hide_sensitive"
 msgid "Hide"
 msgstr "隐藏"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:528
+#: crates/toolbox-ui/ui/memo-panel.slint:693
 msgctxt "ui.memo.search_placeholder"
 msgid "Search title, content, #tag, or pinyin…"
 msgstr "搜索标题、内容、#标签 或拼音首字母…"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:543
+#: crates/toolbox-ui/ui/memo-panel.slint:708
 msgctxt "ui.memo.new_btn"
 msgid "+ New"
 msgstr "+ 新建"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:548
-msgctxt "ui.memo.open_manager"
-msgid "Manage"
-msgstr "管理"
-
-#: crates/toolbox-ui/ui/memo-panel.slint:572
+#: crates/toolbox-ui/ui/memo-panel.slint:733
 msgctxt "ui.memo.quick_save_clip"
 msgid "Quick save (Ctrl+D)"
 msgstr "直接记录 (Ctrl+D)"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:577
+#: crates/toolbox-ui/ui/memo-panel.slint:738
 msgctxt "ui.memo.edit_save_clip"
 msgid "Edit & save"
 msgstr "编辑后保存"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:625
+#: crates/toolbox-ui/ui/memo-panel.slint:786
 msgctxt "ui.memo.empty_trash_list"
 msgid "No deleted memos"
 msgstr "暂无已删除备忘"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:626
+#: crates/toolbox-ui/ui/memo-panel.slint:787
 msgctxt "ui.memo.empty_list"
 msgid "No matching memos"
 msgstr "没有匹配的备忘"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:676
+#: crates/toolbox-ui/ui/memo-panel.slint:877
 msgctxt "ui.memo.undo"
 msgid "Undo"
 msgstr "撤销"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:696
+#: crates/toolbox-ui/ui/memo-panel.slint:897
 msgctxt "ui.memo.panel_hints"
-msgid "Enter Paste · Shift+Enter Terminal · Ctrl+C Copy · Alt+1–9 Quick paste · Ctrl+N New · Esc Close"
-msgstr "Enter 快贴 · Shift+Enter 终端快贴 · Ctrl+C 仅复制 · Alt+1–9 直选 · Ctrl+N 新建 · Esc 关闭"
+msgid "Click Copy · Double-click/Enter Paste · Shift+Enter Terminal · Ctrl+Shift+C Copy · Alt+1–9 Quick paste · Esc Close"
+msgstr "单击即复制 · 双击/Enter 快贴 · Shift+Enter 终端粘贴 · Ctrl+Shift+C 复制 · Alt+1–9 速贴 · Esc 关闭"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:706
+#: crates/toolbox-ui/ui/memo-panel.slint:907
 msgctxt "ui.memo.syncing"
 msgid "Syncing…"
 msgstr "同步中…"
 
-#: crates/toolbox-ui/ui/memo-panel.slint:717
+#: crates/toolbox-ui/ui/memo-panel.slint:918
 msgctxt "ui.memo.panel_title"
 msgid "Sean Toolbox · Memo Quick-Paste"
 msgstr "Sean Toolbox · 备忘快贴"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:1073
+msgctxt "ui.memo.window_restore"
+msgid "Restore size"
+msgstr "还原大小"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:1074
+msgctxt "ui.memo.window_expand"
+msgid "Larger"
+msgstr "放大窗口"
+
+#: crates/toolbox-ui/ui/memo-panel.slint:1078
+msgctxt "ui.memo.open_manager"
+msgid "Manage"
+msgstr "管理"
 
 #: crates/toolbox-ui/ui/memos-page.slint:44
 msgctxt "ui.memo.back_to_active"
@@ -3821,6 +3886,10 @@ msgstr "未找到对应的 Emoji 或 :shortcode:。"
 msgctxt "rust.emoji_history_cleared"
 msgid "Emoji usage history cleared."
 msgstr "已清空 Emoji 使用历史。"
+
+#~ msgctxt "ui.memo.panel_hints"
+#~ msgid "Enter Paste · Shift+Enter Terminal · Ctrl+C Copy · Alt+1–9 Quick paste · Ctrl+N New · Esc Close"
+#~ msgstr "Enter 快贴 · Shift+Enter 终端快贴 · Ctrl+C 仅复制 · Alt+1–9 直选 · Ctrl+N 新建 · Esc 关闭"
 
 #~ msgctxt "ui.settings.search.screenshot"
 #~ msgid "Screenshot capture annotate pin OCR QR code quick save PNG JPEG mirror"

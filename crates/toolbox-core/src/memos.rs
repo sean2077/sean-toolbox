@@ -68,6 +68,16 @@ pub enum MemoPasteMode {
     AutoPaste,
     ShiftPaste,
     CopyOnly,
+    /// Append this memo's text to the current clipboard separated by a newline.
+    CopyAppend,
+    /// Flatten multi-line text/code into a single space-joined line and copy.
+    CopySingleLine,
+    /// Wrap text/code in a fenced Markdown code block and copy.
+    CopyMarkdown,
+    /// Copy raw text without expanding `{{...}}` template variables.
+    CopyRaw,
+    /// Copy the on-disk PNG path of an image memo.
+    CopyImagePath,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,6 +188,7 @@ pub enum MemoCommand {
     EmptyTrash,
     TogglePin { id: String },
     Paste { id: String, mode: MemoPasteMode },
+    CopySnippet { id: String, text: String },
     AuthorizeAutoPaste,
     SyncNow,
     Import { path: String },

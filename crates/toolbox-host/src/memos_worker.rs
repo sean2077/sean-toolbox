@@ -21,7 +21,7 @@ use toolbox_core::{
 };
 use toolbox_memos::{
     CreateOutcome, MemoStore, SyncState, expand_now, export_json, export_zip, import_file,
-    load_sync_state, save_sync_state, sync_repository, unix_now,
+    load_sync_state, resolve_image_path, save_sync_state, sync_repository, unix_now,
 };
 
 const PUSH_DEBOUNCE: Duration = Duration::from_secs(5);
@@ -415,25 +415,53 @@ impl WorkerState {
                 Ok(snap)
             }
             MemoCommand::Paste { id, mode } => {
-                let (item, image_bytes) = {
+                let (item, image_bytes, image_path) = {
                     let store = self.store.as_mut().ok_or("Memo store unavailable")?;
                     let item = store
                         .get(&id)
                         .filter(|i| i.is_live())
                         .cloned()
                         .ok_or_else(|| format!("Memo not found: {id}"))?;
-                    let img = if item.kind == MemoKind::Image {
-                        Some(store.load_item_image_bytes(&item)?)
+                    let (img, img_path) = if item.kind == MemoKind::Image {
+                        let resolved = item
+                            .image_hash
+                            .as_deref()
+                            .and_then(|h| resolve_image_path(store.root(), h, item.local_only));
+                        let bytes = if mode == MemoPasteMode::CopyImagePath {
+                            None
+                        } else {
+                            Some(store.load_item_image_bytes(&item)?)
+                        };
+                        (bytes, resolved)
                     } else {
-                        None
+                        (None, None)
                     };
-                    (item, img)
+                    (item, img, img_path)
                 };
 
                 let suppress = item.sensitive || item.local_only;
-                match item.kind {
-                    MemoKind::Text | MemoKind::Code => {
-                        let payload = if item.expand_template {
+                let mut copied_label = "Copied to clipboard";
+                match (item.kind, mode) {
+                    (MemoKind::Image, MemoPasteMode::CopyImagePath) => {
+                        let path_str = image_path
+                            .ok_or("Memo image file not found")?
+                            .to_string_lossy()
+                            .into_owned();
+                        if suppress {
+                            self.suppressor.suppress_text(&path_str);
+                        }
+                        write_clipboard_text(&path_str)?;
+                        copied_label = "Copied image path";
+                    }
+                    (MemoKind::Image, _) => {
+                        let bytes = image_bytes.ok_or("Missing memo image bytes")?;
+                        if suppress {
+                            self.suppressor.suppress_image_png(&bytes);
+                        }
+                        write_clipboard_png(&bytes)?;
+                    }
+                    (MemoKind::Text | MemoKind::Code, _) => {
+                        let base = if item.expand_template && mode != MemoPasteMode::CopyRaw {
                             let clip = if item.content.contains("clipboard") {
                                 read_clipboard_text()
                             } else {
@@ -443,17 +471,29 @@ impl WorkerState {
                         } else {
                             item.content.clone()
                         };
+                        let payload = match mode {
+                            MemoPasteMode::CopyAppend => {
+                                copied_label = "Appended to clipboard";
+                                append_clipboard_text(read_clipboard_text().as_deref(), &base)
+                            }
+                            MemoPasteMode::CopySingleLine => {
+                                copied_label = "Copied as single line";
+                                flatten_single_line(&base)
+                            }
+                            MemoPasteMode::CopyMarkdown => {
+                                copied_label = "Copied as Markdown code block";
+                                format_markdown_fence(&base, item.language.as_deref())
+                            }
+                            MemoPasteMode::CopyRaw => {
+                                copied_label = "Copied raw template";
+                                base
+                            }
+                            _ => base,
+                        };
                         if suppress {
                             self.suppressor.suppress_text(&payload);
                         }
                         write_clipboard_text(&payload)?;
-                    }
-                    MemoKind::Image => {
-                        let bytes = image_bytes.ok_or("Missing memo image bytes")?;
-                        if suppress {
-                            self.suppressor.suppress_image_png(&bytes);
-                        }
-                        write_clipboard_png(&bytes)?;
                     }
                 }
 
@@ -462,7 +502,6 @@ impl WorkerState {
                 }
 
                 let message = match mode {
-                    MemoPasteMode::CopyOnly => "Copied to clipboard".to_owned(),
                     MemoPasteMode::AutoPaste | MemoPasteMode::ShiftPaste => {
                         thread::sleep(PASTE_FOCUS_DELAY);
                         let shift = mode == MemoPasteMode::ShiftPaste;
@@ -471,9 +510,29 @@ impl WorkerState {
                             Err(err) => format!("Copied to clipboard (auto-paste fallback: {err})"),
                         }
                     }
+                    _ => copied_label.to_owned(),
                 };
 
                 let snap = self.snapshot(message, Some(id), None, None);
+                publish(shared, snap.clone());
+                Ok(snap)
+            }
+            MemoCommand::CopySnippet { id, text } => {
+                let suppress = self
+                    .store
+                    .as_ref()
+                    .and_then(|s| s.get(&id))
+                    .is_some_and(|i| i.sensitive || i.local_only);
+                if suppress {
+                    self.suppressor.suppress_text(&text);
+                }
+                write_clipboard_text(&text)?;
+                if let Some(store) = self.store.as_mut()
+                    && store.get(&id).is_some_and(toolbox_core::MemoItem::is_live)
+                {
+                    let _ = store.record_use(&id, now);
+                }
+                let snap = self.snapshot("Copied line to clipboard", Some(id), None, None);
                 publish(shared, snap.clone());
                 Ok(snap)
             }
@@ -596,5 +655,83 @@ fn run_worker(
                 }
             }
         }
+    }
+}
+
+fn append_clipboard_text(existing: Option<&str>, addition: &str) -> String {
+    match existing {
+        Some(prev) if !prev.is_empty() => {
+            if prev.ends_with('\n') {
+                format!("{prev}{addition}")
+            } else {
+                format!("{prev}\n{addition}")
+            }
+        }
+        _ => addition.to_owned(),
+    }
+}
+
+fn flatten_single_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn format_markdown_fence(text: &str, language: Option<&str>) -> String {
+    let mut longest_run = 0usize;
+    let mut current_run = 0usize;
+    for ch in text.chars() {
+        if ch == '`' {
+            current_run += 1;
+            longest_run = longest_run.max(current_run);
+        } else {
+            current_run = 0;
+        }
+    }
+    let fence = "`".repeat((longest_run + 1).max(3));
+    let lang = language
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("plain"))
+        .unwrap_or("");
+    let body = text.trim_end_matches(['\r', '\n']);
+    format!("{fence}{lang}\n{body}\n{fence}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{append_clipboard_text, flatten_single_line, format_markdown_fence};
+
+    #[test]
+    fn append_clipboard_joins_cleanly() {
+        assert_eq!(append_clipboard_text(None, "hello"), "hello");
+        assert_eq!(append_clipboard_text(Some(""), "hello"), "hello");
+        assert_eq!(append_clipboard_text(Some("a"), "b"), "a\nb");
+        assert_eq!(append_clipboard_text(Some("a\n"), "b"), "a\nb");
+    }
+
+    #[test]
+    fn flatten_single_line_drops_empty_lines() {
+        assert_eq!(
+            flatten_single_line("  docker run \\\n\n  --rm ubuntu  \n"),
+            "docker run \\ --rm ubuntu"
+        );
+    }
+
+    #[test]
+    fn format_markdown_fence_handles_language_and_backticks() {
+        assert_eq!(
+            format_markdown_fence("echo hi\n", Some("bash")),
+            "```bash\necho hi\n```"
+        );
+        assert_eq!(
+            format_markdown_fence("hello", Some("plain")),
+            "```\nhello\n```"
+        );
+        assert_eq!(
+            format_markdown_fence("use ```code``` here", None),
+            "````\nuse ```code``` here\n````"
+        );
     }
 }

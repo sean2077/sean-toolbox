@@ -3,7 +3,7 @@
 //! thumbnail caching, inline editor, and GitHub sync status.
 
 use crate::{
-    CodeLine, CodeToken, Controller, MemoListRow, MemoState, MemoTagChip,
+    CodeLine, CodeToken, Controller, MemoListRow, MemoPreviewLine, MemoState, MemoTagChip,
     launcher::{DisplayArea, centered_position},
     with_controller,
     worker::Work,
@@ -17,7 +17,7 @@ use std::{
     fs,
     io::Cursor,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use toolbox_core::{
     MemoCommand, MemoDraft, MemoItem, MemoKind, MemoPasteMode, MemoSortMode, MemoStatus, Response,
@@ -177,6 +177,102 @@ fn read_wayland_clipboard_candidate() -> Option<ClipboardCandidate> {
     None
 }
 
+const DEFAULT_PANEL_WIDTH: f64 = 1120.0;
+const DEFAULT_PANEL_HEIGHT: f64 = 700.0;
+const DEFAULT_LIST_WIDTH: f32 = 400.0;
+const MIN_PANEL_WIDTH: f64 = 720.0;
+const MIN_PANEL_HEIGHT: f64 = 460.0;
+const MIN_LIST_WIDTH: f32 = 260.0;
+const MAX_LIST_WIDTH: f32 = 640.0;
+const MAX_PREVIEW_TEXT_LINES: usize = 400;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PanelGeometry {
+    pub width: f64,
+    pub height: f64,
+    pub list_width: f32,
+}
+
+impl Default for PanelGeometry {
+    fn default() -> Self {
+        Self {
+            width: DEFAULT_PANEL_WIDTH,
+            height: DEFAULT_PANEL_HEIGHT,
+            list_width: DEFAULT_LIST_WIDTH,
+        }
+    }
+}
+
+impl PanelGeometry {
+    fn sanitized(self) -> Self {
+        Self {
+            width: if self.width.is_finite() {
+                self.width.clamp(MIN_PANEL_WIDTH, 3840.0)
+            } else {
+                DEFAULT_PANEL_WIDTH
+            },
+            height: if self.height.is_finite() {
+                self.height.clamp(MIN_PANEL_HEIGHT, 2160.0)
+            } else {
+                DEFAULT_PANEL_HEIGHT
+            },
+            list_width: if self.list_width.is_finite() {
+                self.list_width.clamp(MIN_LIST_WIDTH, MAX_LIST_WIDTH)
+            } else {
+                DEFAULT_LIST_WIDTH
+            },
+        }
+    }
+}
+
+fn geometry_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("local").join("panel_geometry.json")
+}
+
+fn load_panel_geometry(data_dir: &Path) -> PanelGeometry {
+    let Ok(bytes) = fs::read(geometry_path(data_dir)) else {
+        return PanelGeometry::default();
+    };
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return PanelGeometry::default();
+    };
+    PanelGeometry {
+        width: val
+            .get("width")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(DEFAULT_PANEL_WIDTH),
+        height: val
+            .get("height")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(DEFAULT_PANEL_HEIGHT),
+        list_width: val
+            .get("list_width")
+            .and_then(serde_json::Value::as_f64)
+            .map_or(DEFAULT_LIST_WIDTH, |v| v as f32),
+    }
+    .sanitized()
+}
+
+fn save_panel_geometry(data_dir: &Path, geom: PanelGeometry) {
+    if data_dir.as_os_str().is_empty() {
+        return;
+    }
+    let g = geom.sanitized();
+    let path = geometry_path(data_dir);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let val = serde_json::json!({
+        "width": g.width,
+        "height": g.height,
+        "list_width": g.list_width,
+    });
+    if let Ok(mut bytes) = serde_json::to_vec_pretty(&val) {
+        bytes.push(b'\n');
+        let _ = fs::write(path, bytes);
+    }
+}
+
 pub(crate) struct MemosUiState {
     pub panel_visible: bool,
     pub panel_had_focus: bool,
@@ -184,6 +280,11 @@ pub(crate) struct MemosUiState {
     pub panel_placement_pending: bool,
     pub panel_placement_attempts: u8,
     pub panel_display: Option<DisplayArea>,
+    pub panel_geometry: PanelGeometry,
+    pub panel_geometry_loaded: bool,
+    pub panel_expanded: bool,
+    pub panel_restore_size: Option<(f64, f64)>,
+    pub panel_interacting_until: Option<Instant>,
     pub status: MemoStatus,
     pub catalog: MemoCatalog,
     pub loaded_generation: u64,
@@ -195,6 +296,7 @@ pub(crate) struct MemosUiState {
     pub sort_mode: MemoSortMode,
     pub selected_index: i32,
     pub revealed_id: Option<String>,
+    pub preview_select_mode: bool,
     pub editing: bool,
     pub thumbnail_cache: HashMap<String, Image>,
     pub preview_image_cache: HashMap<String, Image>,
@@ -202,6 +304,8 @@ pub(crate) struct MemosUiState {
     pub dismissed_clipboard_hash: Option<String>,
     pub temp_files_to_clean: Vec<PathBuf>,
     pub undo_gen: u64,
+    pub copy_flash_gen: u64,
+    pub line_flash_gen: u64,
     pub fill_editor_on_clip: bool,
 }
 
@@ -214,6 +318,11 @@ impl Default for MemosUiState {
             panel_placement_pending: false,
             panel_placement_attempts: 0,
             panel_display: None,
+            panel_geometry: PanelGeometry::default(),
+            panel_geometry_loaded: false,
+            panel_expanded: false,
+            panel_restore_size: None,
+            panel_interacting_until: None,
             status: MemoStatus::default(),
             catalog: MemoCatalog::default(),
             loaded_generation: 0,
@@ -225,6 +334,7 @@ impl Default for MemosUiState {
             sort_mode: MemoSortMode::Frecency,
             selected_index: -1,
             revealed_id: None,
+            preview_select_mode: false,
             editing: false,
             thumbnail_cache: HashMap::new(),
             preview_image_cache: HashMap::new(),
@@ -232,6 +342,8 @@ impl Default for MemosUiState {
             dismissed_clipboard_hash: None,
             temp_files_to_clean: Vec::new(),
             undo_gen: 0,
+            copy_flash_gen: 0,
+            line_flash_gen: 0,
             fill_editor_on_clip: false,
         }
     }
@@ -343,8 +455,10 @@ impl Controller {
             m.set_rows(self.memo_rows_model.clone().into());
             m.set_tags(self.memo_tags_model.clone().into());
             m.set_preview_code_lines(self.memo_code_model.clone().into());
+            m.set_preview_text_lines(self.memo_text_lines_model.clone().into());
             m.set_language_options(lang_model.clone());
             m.set_is_wayland(is_wayland);
+            m.set_panel_list_width(DEFAULT_LIST_WIDTH);
         });
 
         let wire = |m: &MemoState<'_>| {
@@ -354,9 +468,15 @@ impl Controller {
             m.on_set_view_trash(|v| with_controller(|c| c.memo_set_view_trash(v)));
             m.on_set_sort_mode(|s| with_controller(|c| c.memo_set_sort_mode(s)));
             m.on_select_index(|idx| with_controller(|c| c.memo_select_index(idx)));
+            m.on_click_row(|idx| with_controller(|c| c.memo_click_row(idx)));
             m.on_move_selection(|delta| with_controller(|c| c.memo_move_selection(delta)));
             m.on_paste_selected(|mode| with_controller(|c| c.memo_paste_selected(mode)));
             m.on_paste_by_index(|idx, mode| with_controller(|c| c.memo_paste_by_index(idx, mode)));
+            m.on_copy_preview_line(|line| with_controller(|c| c.memo_copy_preview_line(line)));
+            m.on_set_preview_select_mode(|sel| {
+                with_controller(|c| c.memo_set_preview_select_mode(sel))
+            });
+            m.on_set_panel_list_width(|w| with_controller(|c| c.memo_set_panel_list_width(w)));
             m.on_toggle_reveal(|| with_controller(Controller::memo_toggle_reveal));
             m.on_toggle_pin_selected(|| with_controller(Controller::memo_toggle_pin_selected));
             m.on_delete_selected(|| with_controller(Controller::memo_delete_selected));
@@ -391,6 +511,12 @@ impl Controller {
         let panel = self.memo_panel();
         wire(&panel.global::<MemoState>());
 
+        panel.on_start_drag_window(|| with_controller(Controller::memo_start_drag_window));
+        panel.on_start_resize_window(|dir| {
+            with_controller(|c| c.memo_start_resize_window(dir));
+        });
+        panel.on_toggle_expand_window(|| with_controller(Controller::memo_toggle_expand_window));
+
         panel.window().on_close_requested(|| {
             with_controller(Controller::dismiss_memo_panel);
             slint::CloseRequestResponse::KeepWindowShown
@@ -400,8 +526,11 @@ impl Controller {
                 winit::event::WindowEvent::Focused(focused) => {
                     with_controller(|c| c.memo_panel_focus_changed(*focused));
                 }
-                winit::event::WindowEvent::Resized(_)
-                | winit::event::WindowEvent::ScaleFactorChanged { .. } => {
+                winit::event::WindowEvent::Resized(size) => {
+                    let size = *size;
+                    with_controller(|c| c.memo_panel_resized(size));
+                }
+                winit::event::WindowEvent::ScaleFactorChanged { .. } => {
                     with_controller(Controller::place_memo_panel_if_ready);
                 }
                 _ => {}
@@ -437,11 +566,34 @@ impl Controller {
             m.set_status_error(false);
         });
         self.apply_native_theme();
+        let geom = self.ensure_panel_geometry_loaded();
+        self.for_each_memo_state(|m| {
+            m.set_panel_list_width(geom.list_width);
+            m.set_panel_expanded(self.state.borrow().memos.panel_expanded);
+        });
         if let Err(err) = panel.show() {
             self.state.borrow_mut().memos.panel_visible = false;
             self.schedule_unload();
             return Err(err.to_string());
         }
+        panel.window().with_winit_window(|win| {
+            win.set_resizable(true);
+            let scale = win.scale_factor().max(1.0);
+            let (max_w, max_h) = win
+                .current_monitor()
+                .or_else(|| win.primary_monitor())
+                .map(|m| {
+                    let s = m.size();
+                    (
+                        ((f64::from(s.width) / scale) * 0.92).max(MIN_PANEL_WIDTH),
+                        ((f64::from(s.height) / scale) * 0.90).max(MIN_PANEL_HEIGHT),
+                    )
+                })
+                .unwrap_or((1920.0, 1080.0));
+            let target_w = geom.width.clamp(MIN_PANEL_WIDTH, max_w);
+            let target_h = geom.height.clamp(MIN_PANEL_HEIGHT, max_h);
+            let _ = win.request_inner_size(winit::dpi::LogicalSize::new(target_w, target_h));
+        });
         self.place_memo_panel_if_ready();
         panel
             .window()
@@ -465,16 +617,22 @@ impl Controller {
     }
 
     pub(crate) fn hide_memo_panel(&self) {
-        let was_visible = {
+        let (was_visible, data_dir, geom) = {
             let mut state = self.state.borrow_mut();
             let prev = state.memos.panel_visible;
             state.memos.panel_visible = false;
             state.memos.panel_had_focus = false;
             state.memos.panel_placement_pending = false;
+            state.memos.panel_interacting_until = None;
             state.memos.editing = false;
-            prev
+            (
+                prev,
+                PathBuf::from(&state.memos.status.data_dir),
+                state.memos.panel_geometry,
+            )
         };
         if was_visible {
+            save_panel_geometry(&data_dir, geom);
             self.for_each_memo_state(|m| m.set_editing(false));
             let _ = self.memo_panel().hide();
         }
@@ -499,6 +657,13 @@ impl Controller {
             if !state.memos.panel_had_focus {
                 return;
             }
+            if state
+                .memos
+                .panel_interacting_until
+                .is_some_and(|until| Instant::now() < until)
+            {
+                return;
+            }
             (
                 state.memos.panel_visible,
                 state.memos.editing,
@@ -516,6 +681,10 @@ impl Controller {
                     || st.memos.panel_session != session
                     || st.memos.editing
                     || st.dialog_open
+                    || st
+                        .memos
+                        .panel_interacting_until
+                        .is_some_and(|until| Instant::now() < until)
                 {
                     return;
                 }
@@ -531,6 +700,147 @@ impl Controller {
                 }
             });
         });
+    }
+
+    fn ensure_panel_geometry_loaded(&self) -> PanelGeometry {
+        let mut st = self.state.borrow_mut();
+        if !st.memos.panel_geometry_loaded && !st.memos.status.data_dir.is_empty() {
+            st.memos.panel_geometry = load_panel_geometry(Path::new(&st.memos.status.data_dir));
+            st.memos.panel_geometry_loaded = true;
+        }
+        st.memos.panel_geometry
+    }
+
+    fn memo_start_drag_window(&self) {
+        self.state.borrow_mut().memos.panel_interacting_until =
+            Some(Instant::now() + Duration::from_millis(800));
+        self.memo_panel().window().with_winit_window(|win| {
+            let _ = win.drag_window();
+        });
+    }
+
+    fn memo_start_resize_window(&self, dir: i32) {
+        use winit::window::ResizeDirection;
+        let resize_dir = match dir {
+            0 => ResizeDirection::North,
+            1 => ResizeDirection::South,
+            2 => ResizeDirection::East,
+            3 => ResizeDirection::West,
+            4 => ResizeDirection::NorthWest,
+            5 => ResizeDirection::NorthEast,
+            6 => ResizeDirection::SouthWest,
+            _ => ResizeDirection::SouthEast,
+        };
+        {
+            let mut st = self.state.borrow_mut();
+            st.memos.panel_interacting_until = Some(Instant::now() + Duration::from_millis(800));
+            st.memos.panel_expanded = false;
+            st.memos.panel_restore_size = None;
+        }
+        self.for_each_memo_state(|m| m.set_panel_expanded(false));
+        self.memo_panel().window().with_winit_window(|win| {
+            win.set_resizable(true);
+            let _ = win.drag_resize_window(resize_dir);
+        });
+    }
+
+    fn memo_toggle_expand_window(&self) {
+        let panel = self.memo_panel();
+        let (currently_expanded, current_geom, restore_size) = {
+            let st = self.state.borrow();
+            (
+                st.memos.panel_expanded,
+                st.memos.panel_geometry,
+                st.memos.panel_restore_size,
+            )
+        };
+
+        let next_size = panel.window().with_winit_window(|win| {
+            win.set_resizable(true);
+            let scale = win.scale_factor().max(1.0);
+            let monitor = win.current_monitor().or_else(|| win.primary_monitor());
+            let (mon_w, mon_h) = monitor
+                .as_ref()
+                .map(|m| {
+                    let s = m.size();
+                    (f64::from(s.width) / scale, f64::from(s.height) / scale)
+                })
+                .unwrap_or((1600.0, 1000.0));
+
+            let (w, h, expanded, next_restore) = if currently_expanded {
+                let (rw, rh) = restore_size.unwrap_or((DEFAULT_PANEL_WIDTH, DEFAULT_PANEL_HEIGHT));
+                (
+                    rw.clamp(MIN_PANEL_WIDTH, (mon_w * 0.92).max(MIN_PANEL_WIDTH)),
+                    rh.clamp(MIN_PANEL_HEIGHT, (mon_h * 0.90).max(MIN_PANEL_HEIGHT)),
+                    false,
+                    None,
+                )
+            } else {
+                let target_w = (mon_w * 0.86).clamp(MIN_PANEL_WIDTH, 1800.0);
+                let target_h = (mon_h * 0.84).clamp(MIN_PANEL_HEIGHT, 1200.0);
+                (
+                    target_w,
+                    target_h,
+                    true,
+                    Some((current_geom.width, current_geom.height)),
+                )
+            };
+            let _ = win.request_inner_size(winit::dpi::LogicalSize::new(w, h));
+            (w, h, expanded, next_restore)
+        });
+
+        if let Some((w, h, expanded, next_restore)) = next_size {
+            let (data_dir, geom) = {
+                let mut st = self.state.borrow_mut();
+                st.memos.panel_expanded = expanded;
+                st.memos.panel_restore_size = next_restore;
+                st.memos.panel_geometry.width = w;
+                st.memos.panel_geometry.height = h;
+                st.memos.panel_placement_pending = true;
+                st.memos.panel_placement_attempts = 0;
+                (
+                    PathBuf::from(&st.memos.status.data_dir),
+                    st.memos.panel_geometry,
+                )
+            };
+            self.for_each_memo_state(|m| m.set_panel_expanded(expanded));
+            save_panel_geometry(&data_dir, geom);
+            self.place_memo_panel_if_ready();
+        }
+    }
+
+    fn memo_panel_resized(&self, size: winit::dpi::PhysicalSize<u32>) {
+        self.place_memo_panel_if_ready();
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        let scale = self
+            .memo_panel()
+            .window()
+            .with_winit_window(|w| w.scale_factor())
+            .unwrap_or(1.0)
+            .max(1.0);
+        let logical_w = f64::from(size.width) / scale;
+        let logical_h = f64::from(size.height) / scale;
+        let mut st = self.state.borrow_mut();
+        if st.memos.panel_visible && logical_w >= MIN_PANEL_WIDTH && logical_h >= MIN_PANEL_HEIGHT {
+            st.memos.panel_geometry.width = logical_w;
+            st.memos.panel_geometry.height = logical_h;
+        }
+    }
+
+    fn memo_set_panel_list_width(&self, width: f32) {
+        let clamped = width.clamp(MIN_LIST_WIDTH, MAX_LIST_WIDTH);
+        let (data_dir, geom) = {
+            let mut st = self.state.borrow_mut();
+            st.memos.panel_geometry.list_width = clamped;
+            (
+                PathBuf::from(&st.memos.status.data_dir),
+                st.memos.panel_geometry,
+            )
+        };
+        self.for_each_memo_state(|m| m.set_panel_list_width(clamped));
+        save_panel_geometry(&data_dir, geom);
     }
 
     fn place_memo_panel_if_ready(&self) {
@@ -623,7 +933,18 @@ impl Controller {
         }
 
         let sync_text = format_sync_status(&status, locale);
-        let msg = if silent || status.message == "ok" || status.message == "Ready" {
+        let msg = if silent
+            || matches!(
+                status.message.as_str(),
+                "ok" | "Ready"
+                    | "Copied to clipboard"
+                    | "Appended to clipboard"
+                    | "Copied as single line"
+                    | "Copied as Markdown code block"
+                    | "Copied raw template"
+                    | "Copied image path"
+                    | "Copied line to clipboard"
+            ) {
             String::new()
         } else {
             status.message.clone()
@@ -634,11 +955,17 @@ impl Controller {
         {
             let mut st = self.state.borrow_mut();
             st.memos.status = status.clone();
+            if !st.memos.panel_geometry_loaded && !status.data_dir.is_empty() {
+                st.memos.panel_geometry = load_panel_geometry(Path::new(&status.data_dir));
+                st.memos.panel_geometry_loaded = true;
+            }
         }
+        let list_width = self.state.borrow().memos.panel_geometry.list_width;
 
         self.for_each_memo_state(|m| {
             m.set_loaded(true);
             m.set_enabled(status.enabled);
+            m.set_panel_list_width(list_width);
             m.set_total_count(status.item_count as i32);
             m.set_trash_count(status.trash_count as i32);
             m.set_sync_configured(status.sync_configured);
@@ -912,12 +1239,15 @@ impl Controller {
 
         let Some(item) = selected_item else {
             self.memo_code_model.set_vec(Vec::new());
+            self.memo_text_lines_model.set_vec(Vec::new());
             self.for_each_memo_state(|m| {
                 m.set_selected_id("".into());
                 m.set_preview_title("".into());
                 m.set_preview_text("".into());
+                m.set_preview_multiline(false);
                 m.set_preview_has_image(false);
                 m.set_preview_usage("".into());
+                m.set_copied_line_index(-1);
             });
             return;
         };
@@ -964,11 +1294,18 @@ impl Controller {
             (revealed, usage_text, img_opt)
         };
 
+        let raw_lines: Vec<&str> = item.content.lines().collect();
+        let is_multiline = item.kind != MemoKind::Image && raw_lines.len() > 1;
+
         if item.kind == MemoKind::Code {
             let highlighted = highlight_code(&item.content, item.language.as_deref(), 200);
             let lines: Vec<CodeLine> = highlighted
                 .into_iter()
-                .map(|line| {
+                .enumerate()
+                .map(|(line_idx, line)| {
+                    let is_empty = raw_lines
+                        .get(line_idx)
+                        .map_or(line.spans.is_empty(), |s| s.trim().is_empty());
                     let tokens: Vec<CodeToken> = line
                         .spans
                         .into_iter()
@@ -978,13 +1315,30 @@ impl Controller {
                         })
                         .collect();
                     CodeLine {
+                        index: line_idx as i32,
+                        empty: is_empty,
                         tokens: ModelRc::new(VecModel::from(tokens)),
                     }
                 })
                 .collect();
             self.memo_code_model.set_vec(lines);
+            self.memo_text_lines_model.set_vec(Vec::new());
+        } else if item.kind == MemoKind::Text && is_multiline {
+            self.memo_code_model.set_vec(Vec::new());
+            let text_lines: Vec<MemoPreviewLine> = raw_lines
+                .iter()
+                .take(MAX_PREVIEW_TEXT_LINES)
+                .enumerate()
+                .map(|(idx, line)| MemoPreviewLine {
+                    index: idx as i32,
+                    text: (*line).into(),
+                    empty: line.trim().is_empty(),
+                })
+                .collect();
+            self.memo_text_lines_model.set_vec(text_lines);
         } else {
             self.memo_code_model.set_vec(Vec::new());
+            self.memo_text_lines_model.set_vec(Vec::new());
         }
 
         let tags_display = item
@@ -1008,6 +1362,8 @@ impl Controller {
             });
             m.set_preview_language(item.language.clone().unwrap_or_default().into());
             m.set_preview_text(item.content.clone().into());
+            m.set_preview_multiline(is_multiline);
+            m.set_copied_line_index(-1);
             m.set_preview_has_image(img_opt.is_some());
             if let Some(img) = &img_opt {
                 m.set_preview_image(img.clone());
@@ -1092,6 +1448,102 @@ impl Controller {
         self.memo_select_index(next);
     }
 
+    fn memo_click_row(&self, idx: i32) {
+        self.memo_select_index(idx);
+        let is_live = {
+            let st = self.state.borrow();
+            st.memos
+                .filtered_ids
+                .get(idx.max(0) as usize)
+                .and_then(|id| st.memos.catalog.items.iter().find(|i| &i.id == id))
+                .is_some_and(MemoItem::is_live)
+        };
+        if is_live {
+            self.memo_paste_by_index(idx, 2);
+        }
+    }
+
+    fn memo_set_preview_select_mode(&self, select_mode: bool) {
+        self.state.borrow_mut().memos.preview_select_mode = select_mode;
+        self.for_each_memo_state(|m| m.set_preview_select_mode(select_mode));
+    }
+
+    fn flash_row_copied(&self, id: String, label: String, status: String) {
+        let flash_gen = {
+            let mut st = self.state.borrow_mut();
+            st.memos.copy_flash_gen = st.memos.copy_flash_gen.wrapping_add(1);
+            st.memos.copy_flash_gen
+        };
+        self.for_each_memo_state(|m| {
+            m.set_copied_row_id(id.clone().into());
+            m.set_copied_row_label(label.clone().into());
+            m.set_status_message(status.clone().into());
+            m.set_status_error(false);
+        });
+        Timer::single_shot(Duration::from_millis(1600), move || {
+            with_controller(|c| {
+                if c.state.borrow().memos.copy_flash_gen == flash_gen {
+                    c.for_each_memo_state(|m| {
+                        m.set_copied_row_id("".into());
+                        m.set_copied_row_label("".into());
+                    });
+                }
+            });
+        });
+    }
+
+    fn memo_copy_preview_line(&self, line_idx: i32) {
+        if line_idx < 0 {
+            return;
+        }
+        let target = {
+            let st = self.state.borrow();
+            let sel = st.memos.selected_index;
+            if sel < 0 {
+                None
+            } else {
+                st.memos
+                    .filtered_ids
+                    .get(sel as usize)
+                    .and_then(|id| st.memos.catalog.items.iter().find(|i| &i.id == id))
+                    .filter(|i| i.is_live() && i.kind != MemoKind::Image)
+                    .and_then(|item| {
+                        item.content
+                            .lines()
+                            .nth(line_idx as usize)
+                            .filter(|line| !line.trim().is_empty())
+                            .map(|line| (item.id.clone(), line.to_owned()))
+                    })
+            }
+        };
+        let Some((id, text)) = target else {
+            return;
+        };
+        let flash_gen = {
+            let mut st = self.state.borrow_mut();
+            st.memos.line_flash_gen = st.memos.line_flash_gen.wrapping_add(1);
+            st.memos.line_flash_gen
+        };
+        let status = if matches!(self.locale(), Locale::ZhCn) {
+            format!("已复制第 {} 行", line_idx + 1)
+        } else {
+            format!("Copied line {}", line_idx + 1)
+        };
+        self.for_each_memo_state(|m| {
+            m.set_copied_line_index(line_idx);
+            m.set_status_message(status.clone().into());
+            m.set_status_error(false);
+        });
+        Timer::single_shot(Duration::from_millis(1500), move || {
+            with_controller(|c| {
+                if c.state.borrow().memos.line_flash_gen == flash_gen {
+                    c.for_each_memo_state(|m| m.set_copied_line_index(-1));
+                }
+            });
+        });
+        self.send(Work::Memo(MemoCommand::CopySnippet { id, text }));
+    }
+
     fn memo_paste_selected(&self, mode: i32) {
         let idx = self.state.borrow().memos.selected_index;
         self.memo_paste_by_index(idx, mode);
@@ -1119,15 +1571,71 @@ impl Controller {
             id
         };
         let paste_mode = match mode {
+            0 => MemoPasteMode::AutoPaste,
             1 => MemoPasteMode::ShiftPaste,
-            2 => MemoPasteMode::CopyOnly,
-            _ => MemoPasteMode::AutoPaste,
+            3 => MemoPasteMode::CopyAppend,
+            4 => MemoPasteMode::CopySingleLine,
+            5 => MemoPasteMode::CopyMarkdown,
+            6 => MemoPasteMode::CopyRaw,
+            7 => MemoPasteMode::CopyImagePath,
+            _ => MemoPasteMode::CopyOnly,
         };
-        // Hide the floating panel FIRST so the previous window regains focus before
-        // the host injects Ctrl+V / Cmd+V.
-        if self.state.borrow().memos.panel_visible {
+        let should_hide = matches!(
+            paste_mode,
+            MemoPasteMode::AutoPaste | MemoPasteMode::ShiftPaste
+        );
+        // Hide the floating panel FIRST only when injecting Ctrl+V / Cmd+V into the
+        // previous window; copy-only actions keep the panel open with clear feedback.
+        if should_hide && self.state.borrow().memos.panel_visible {
             self.hide_memo_panel();
             self.schedule_unload();
+        } else if !should_hide {
+            let zh = matches!(self.locale(), Locale::ZhCn);
+            let (badge, status) = match paste_mode {
+                MemoPasteMode::CopyAppend => {
+                    if zh {
+                        ("✓ 已追加", "已追加到剪贴板")
+                    } else {
+                        ("✓ Appended", "Appended to clipboard")
+                    }
+                }
+                MemoPasteMode::CopySingleLine => {
+                    if zh {
+                        ("✓ 单行", "已复制为单行文本")
+                    } else {
+                        ("✓ 1-line", "Copied as single line")
+                    }
+                }
+                MemoPasteMode::CopyMarkdown => {
+                    if zh {
+                        ("✓ 代码块", "已复制为 Markdown 代码块")
+                    } else {
+                        ("✓ Code block", "Copied as Markdown code block")
+                    }
+                }
+                MemoPasteMode::CopyRaw => {
+                    if zh {
+                        ("✓ 原文", "已复制模板原文")
+                    } else {
+                        ("✓ Raw", "Copied raw template")
+                    }
+                }
+                MemoPasteMode::CopyImagePath => {
+                    if zh {
+                        ("✓ 路径", "已复制图片路径")
+                    } else {
+                        ("✓ Path", "Copied image path")
+                    }
+                }
+                _ => {
+                    if zh {
+                        ("✓ 已复制", "已复制到剪贴板")
+                    } else {
+                        ("✓ Copied", "Copied to clipboard")
+                    }
+                }
+            };
+            self.flash_row_copied(id.clone(), badge.to_owned(), status.to_owned());
         }
         self.send(Work::Memo(MemoCommand::Paste {
             id,

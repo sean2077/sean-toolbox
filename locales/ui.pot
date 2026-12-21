@@ -2,7 +2,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: toolbox-ui VERSION\n"
-"POT-Creation-Date: 2026-12-21 04:11+0000\n"
+"POT-Creation-Date: 2026-12-21 05:14+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1929,256 +1929,323 @@ msgctxt "ui.dialog.file_chooser_hint"
 msgid "Continue in the file chooser"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:109
+#: crates/toolbox-ui/ui/memo-panel.slint:157
 msgctxt "ui.memo.untitled_image"
 msgid "Image memo"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:124
-#: crates/toolbox-ui/ui/memo-panel.slint:124
-#: crates/toolbox-ui/ui/memo-panel.slint:124
-#: crates/toolbox-ui/ui/memo-panel.slint:124
+#: crates/toolbox-ui/ui/memo-panel.slint:167
+msgctxt "ui.memo.copied_badge"
+msgid "✓ Copied"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:177
+#: crates/toolbox-ui/ui/memo-panel.slint:177
+#: crates/toolbox-ui/ui/memo-panel.slint:177
+#: crates/toolbox-ui/ui/memo-panel.slint:177
 msgctxt "ui.memo.kind_image"
 msgid "Image"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:201
-msgctxt "ui.memo.new_title"
-msgid "New memo"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:201
-msgctxt "ui.memo.edit_title"
-msgid "Edit memo"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:209
-msgctxt "ui.memo.fill_clipboard"
-msgid "From clipboard"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:217
-#: crates/toolbox-ui/ui/memo-panel.slint:217
-#: crates/toolbox-ui/ui/memo-panel.slint:217
-msgctxt "ui.memo.kind_text"
-msgid "Text"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:222
-#: crates/toolbox-ui/ui/memo-panel.slint:222
-#: crates/toolbox-ui/ui/memo-panel.slint:222
-msgctxt "ui.memo.kind_code"
-msgid "Code"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:242
-msgctxt "ui.memo.title_placeholder"
-msgid "Note / title (optional for text, recommended for images)"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:267
-msgctxt "ui.memo.image_empty"
-msgid "Paste an image from clipboard or choose a PNG/JPEG file"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:276
-msgctxt "ui.memo.pick_image"
-msgid "Choose image…"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:280
-msgctxt "ui.memo.paste_image"
-msgid "Use clipboard image"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:290
-msgctxt "ui.memo.tags_placeholder"
-msgid "Tags (comma or space separated, e.g. work, address)"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:295
-msgctxt "ui.memo.flag_pin"
-msgid "Pin"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:296
-msgctxt "ui.memo.flag_sensitive"
-msgid "Sensitive"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:297
-msgctxt "ui.memo.flag_local_only"
-msgid "Local only"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:299
-msgctxt "ui.memo.flag_template"
-msgid "Template {{...}}"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:312
-msgctxt "ui.memo.template_hint"
-msgid "Supports {{date}}, {{time}}, {{datetime}}, {{clipboard}}"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:317
-msgctxt "ui.memo.cancel"
-msgid "Cancel"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:321
-msgctxt "ui.memo.save"
-msgid "Save"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:343
-msgctxt "ui.memo.empty_trash"
-msgid "Trash is empty"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:344
-msgctxt "ui.memo.empty_preview"
-msgid "Select a memo to preview, or press Ctrl+N to create one"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:358
-msgctxt "ui.memo.untitled"
-msgid "Untitled memo"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:370
+#: crates/toolbox-ui/ui/memo-panel.slint:187
+#: crates/toolbox-ui/ui/memo-panel.slint:187
 msgctxt "ui.memo.action_paste"
 msgid "Paste"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:375
+#: crates/toolbox-ui/ui/memo-panel.slint:193
+msgctxt "ui.memo.row_append"
+msgid "+Clip"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:264
+#: crates/toolbox-ui/ui/memo-panel.slint:264
+msgctxt "ui.memo.line_copy"
+msgid "Copy"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:326
+msgctxt "ui.memo.new_title"
+msgid "New memo"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:326
+msgctxt "ui.memo.edit_title"
+msgid "Edit memo"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:334
+msgctxt "ui.memo.fill_clipboard"
+msgid "From clipboard"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:342
+#: crates/toolbox-ui/ui/memo-panel.slint:342
+#: crates/toolbox-ui/ui/memo-panel.slint:342
+msgctxt "ui.memo.kind_text"
+msgid "Text"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:347
+#: crates/toolbox-ui/ui/memo-panel.slint:347
+#: crates/toolbox-ui/ui/memo-panel.slint:347
+msgctxt "ui.memo.kind_code"
+msgid "Code"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:367
+msgctxt "ui.memo.title_placeholder"
+msgid "Note / title (optional for text, recommended for images)"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:392
+msgctxt "ui.memo.image_empty"
+msgid "Paste an image from clipboard or choose a PNG/JPEG file"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:401
+msgctxt "ui.memo.pick_image"
+msgid "Choose image…"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:405
+msgctxt "ui.memo.paste_image"
+msgid "Use clipboard image"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:415
+msgctxt "ui.memo.tags_placeholder"
+msgid "Tags (comma or space separated, e.g. work, address)"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:420
+msgctxt "ui.memo.flag_pin"
+msgid "Pin"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:421
+msgctxt "ui.memo.flag_sensitive"
+msgid "Sensitive"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:422
+msgctxt "ui.memo.flag_local_only"
+msgid "Local only"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:424
+msgctxt "ui.memo.flag_template"
+msgid "Template {{...}}"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:437
+msgctxt "ui.memo.template_hint"
+msgid "Supports {{date}}, {{time}}, {{datetime}}, {{clipboard}}"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:442
+msgctxt "ui.memo.cancel"
+msgid "Cancel"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:446
+msgctxt "ui.memo.save"
+msgid "Save"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:468
+msgctxt "ui.memo.empty_trash"
+msgid "Trash is empty"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:469
+msgctxt "ui.memo.empty_preview"
+msgid "Select a memo to preview, or press Ctrl+N to create one"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:483
+msgctxt "ui.memo.untitled"
+msgid "Untitled memo"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:495
 msgctxt "ui.memo.action_copy"
 msgid "Copy"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:379
+#: crates/toolbox-ui/ui/memo-panel.slint:504
+msgctxt "ui.memo.action_terminal_paste"
+msgid "Terminal"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:508
 msgctxt "ui.memo.action_unpin"
 msgid "Unpin"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:379
+#: crates/toolbox-ui/ui/memo-panel.slint:508
 msgctxt "ui.memo.action_pin"
 msgid "Pin"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:383
+#: crates/toolbox-ui/ui/memo-panel.slint:512
 msgctxt "ui.memo.action_edit"
 msgid "Edit"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:387
+#: crates/toolbox-ui/ui/memo-panel.slint:516
 msgctxt "ui.memo.action_delete"
 msgid "Delete"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:395
+#: crates/toolbox-ui/ui/memo-panel.slint:524
 msgctxt "ui.memo.action_restore"
 msgid "Restore"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:400
+#: crates/toolbox-ui/ui/memo-panel.slint:529
 msgctxt "ui.memo.action_purge"
 msgid "Delete permanently"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:416
+#: crates/toolbox-ui/ui/memo-panel.slint:545
 msgctxt "ui.memo.badge_pinned"
 msgid "Pinned"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:417
+#: crates/toolbox-ui/ui/memo-panel.slint:546
 msgctxt "ui.memo.badge_sensitive"
 msgid "Sensitive"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:418
+#: crates/toolbox-ui/ui/memo-panel.slint:547
 msgctxt "ui.memo.badge_local"
 msgid "Local only"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:419
+#: crates/toolbox-ui/ui/memo-panel.slint:548
 msgctxt "ui.memo.badge_template"
 msgid "Template"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:447
+#: crates/toolbox-ui/ui/memo-panel.slint:564
+msgctxt "ui.memo.copy_append"
+msgid "+ Append copy"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:568
+msgctxt "ui.memo.copy_single_line"
+msgid "Single line"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:572
+msgctxt "ui.memo.copy_markdown"
+msgid "Code block"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:576
+msgctxt "ui.memo.copy_raw"
+msgid "Raw template"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:580
+msgctxt "ui.memo.copy_image_path"
+msgid "Copy file path"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:586
+msgctxt "ui.memo.mode_click_line"
+msgid "Line click"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:587
+msgctxt "ui.memo.mode_free_select"
+msgid "Select text"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:609
 msgctxt "ui.memo.sensitive_masked"
 msgid ""
 "Sensitive content is hidden. Pasting still outputs the plain content and "
 "skips cross-machine clipboard sync."
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:453
+#: crates/toolbox-ui/ui/memo-panel.slint:615
 msgctxt "ui.memo.reveal"
 msgid "Reveal content"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:498
+#: crates/toolbox-ui/ui/memo-panel.slint:664
 msgctxt "ui.memo.hide_sensitive"
 msgid "Hide"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:528
+#: crates/toolbox-ui/ui/memo-panel.slint:693
 msgctxt "ui.memo.search_placeholder"
 msgid "Search title, content, #tag, or pinyin…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:543
+#: crates/toolbox-ui/ui/memo-panel.slint:708
 msgctxt "ui.memo.new_btn"
 msgid "+ New"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:548
-msgctxt "ui.memo.open_manager"
-msgid "Manage"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:572
+#: crates/toolbox-ui/ui/memo-panel.slint:733
 msgctxt "ui.memo.quick_save_clip"
 msgid "Quick save (Ctrl+D)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:577
+#: crates/toolbox-ui/ui/memo-panel.slint:738
 msgctxt "ui.memo.edit_save_clip"
 msgid "Edit & save"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:625
+#: crates/toolbox-ui/ui/memo-panel.slint:786
 msgctxt "ui.memo.empty_trash_list"
 msgid "No deleted memos"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:626
+#: crates/toolbox-ui/ui/memo-panel.slint:787
 msgctxt "ui.memo.empty_list"
 msgid "No matching memos"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:676
+#: crates/toolbox-ui/ui/memo-panel.slint:877
 msgctxt "ui.memo.undo"
 msgid "Undo"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:696
+#: crates/toolbox-ui/ui/memo-panel.slint:897
 msgctxt "ui.memo.panel_hints"
 msgid ""
-"Enter Paste · Shift+Enter Terminal · Ctrl+C Copy · Alt+1–9 Quick paste "
-"· Ctrl+N New · Esc Close"
+"Click Copy · Double-click/Enter Paste · Shift+Enter Terminal · "
+"Ctrl+Shift+C Copy · Alt+1–9 Quick paste · Esc Close"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:706
-#: crates/toolbox-ui/ui/memo-panel.slint:706
+#: crates/toolbox-ui/ui/memo-panel.slint:907
+#: crates/toolbox-ui/ui/memo-panel.slint:907
 msgctxt "ui.memo.syncing"
 msgid "Syncing…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:717
+#: crates/toolbox-ui/ui/memo-panel.slint:918
 msgctxt "ui.memo.panel_title"
 msgid "Sean Toolbox · Memo Quick-Paste"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:1073
+msgctxt "ui.memo.window_restore"
+msgid "Restore size"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:1074
+msgctxt "ui.memo.window_expand"
+msgid "Larger"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:1078
+msgctxt "ui.memo.open_manager"
+msgid "Manage"
 msgstr ""
 
 #: crates/toolbox-ui/ui/memos-page.slint:44
