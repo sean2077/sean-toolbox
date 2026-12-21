@@ -1193,3 +1193,15 @@ Deskflow 切屏后粘贴和 Windows toast 外观。`wl-clipboard 2.2.1` 不能�
 - 检查：`cargo fmt --all -- --check` 和严格 Clippy 通过；workspace 测试 **357 通过、0 失败、2 个既有 ignored**；拼接后的渲染脚本通过 `node --check` 语法检查。
 - 部署验收（2026-11-26）：u26 与 w11 均更新到 `ec10b82`。u26 重启宿主并重新打开最近项目面板后，KWin 探针读到该窗口 `skipTaskbar=true`、`skipSwitcher=true`，管理窗口保持正常任务栏入口；w11 继续使用原有的 `set_skip_taskbar` 行为。
 - 追加（2026-11-26）：仅由 KWin 脚本在 `windowAdded` 设置 `skipTaskbar` 时，Plasma 任务栏仍保留该窗口的既有条目（实测面板打开期间显示，关闭后才消失）。宿主改为同时安装 KWin 窗口规则 `sean-toolbox-launcher-panel`：`skiptaskbar`/`skipswitcher` 使用 Force 策略，按窗口类与标题前缀匹配，在窗口创建阶段生效。重新验证：面板打开期间任务栏不再出现该条目，主窗口仍正常显示。
+
+## 2026-12-21：跨机协同（Link KVM + 星型剪贴板）与 0.6.0 发布验证
+
+- 环境：u26（Kubuntu 26.04 KDE Plasma Wayland/KWin，双屏 2048×1152 @ 125%，Hub）↔ w11（Windows 11 Build 26300，Intel Arc 2880×1800 @ 200% / 120Hz，Client + `SeanToolboxKvm` Session 1 提权服务）；Rust 1.99.1。
+- 实机验收（u26 ↔ w11）：
+  - Wayland `InputCapture` 底部双屏屏障（inclusive 端点、`CreateSession2`+`Start` `persist_mode=2`）与 EIS 接收循环工作正常；边缘穿越、比例落点、键盘/中文输入法（Weasel Rime）、滚轮/侧键、`ScrollLock` 锁屏、`Ctrl+Alt+Shift+Escape` 应急释放与双向剪贴板（文本/图片）全部通过。
+  - Windows 提权 broker（Session 0 SCM 启动 Session 1 `High` 优先级 `--broker`，双单向二进制命名管道）、`SetCursorPos` 精确物理像素提交 + 按需零偏移保活/反隐藏、`sqrt(scale_pct/100)` 平衡 HiDPI 移速及宿主 `AboveNormal` 进程优先级自举实机验证顺滑。
+  - 5×5 屏幕拓扑网格列宽在 Linux 与 Windows UI 中均对齐无变形。
+- 自动化门禁：
+  - Linux：`cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace`、`python3 scripts/translations.py check`、`python3 -m unittest discover -s scripts -p 'test_*.py' -v` 及四目标 `scripts/collect_licenses.py` 全部通过。
+  - Windows MSVC（w11）：`cargo clippy --locked --workspace --all-targets -- -D warnings`、workspace 单测（排除 SSH 非交互会话不适用的 GUI Quake 用例）及 `toolbox-host` / `toolbox-ui` / `toolbox-kvm-service` release 构建通过。
+  - macOS：原生编译、Clippy、测试与打包由 GitHub Actions `macos-15`（ARM64）与 `macos-15-intel`（x86_64）验证；未在 macOS 实机交互验收。
