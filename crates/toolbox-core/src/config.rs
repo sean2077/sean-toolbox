@@ -515,6 +515,24 @@ impl Default for EmojiConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DevToolsConfig {
+    pub enabled: bool,
+    pub hotkey: String,
+    pub auto_detect_clipboard: bool,
+}
+
+impl Default for DevToolsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hotkey: String::new(),
+            auto_detect_clipboard: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
@@ -534,6 +552,7 @@ pub struct Config {
     pub screenshot: ScreenshotConfig,
     pub emoji: EmojiConfig,
     pub memos: MemosConfig,
+    pub devtools: DevToolsConfig,
 }
 
 impl Default for Config {
@@ -548,6 +567,7 @@ impl Default for Config {
             screenshot: ScreenshotConfig::default(),
             emoji: EmojiConfig::default(),
             memos: MemosConfig::default(),
+            devtools: DevToolsConfig::default(),
         }
     }
 }
@@ -602,6 +622,8 @@ struct GroupedConfig {
     emoji: EmojiConfig,
     #[serde(default)]
     memos: MemosConfig,
+    #[serde(default)]
+    devtools: DevToolsConfig,
 }
 
 impl From<GroupedConfig> for Config {
@@ -616,6 +638,7 @@ impl From<GroupedConfig> for Config {
             screenshot: config.screenshot,
             emoji: config.emoji,
             memos: config.memos,
+            devtools: config.devtools,
         }
     }
 }
@@ -641,6 +664,8 @@ struct LegacyConfig {
     emoji: EmojiConfig,
     #[serde(default)]
     memos: MemosConfig,
+    #[serde(default)]
+    devtools: DevToolsConfig,
 }
 
 impl Default for LegacyConfig {
@@ -661,6 +686,7 @@ impl Default for LegacyConfig {
             screenshot: config.screenshot,
             emoji: config.emoji,
             memos: config.memos,
+            devtools: config.devtools,
         }
     }
 }
@@ -690,6 +716,7 @@ impl From<LegacyConfig> for Config {
             screenshot: config.screenshot,
             emoji: config.emoji,
             memos: config.memos,
+            devtools: config.devtools,
         };
         // Version 1 files are the last flat layout; a missing version stays
         // invalid instead of being silently adopted.
@@ -748,6 +775,8 @@ pub enum ConfigError {
     EmojiShortcut(String),
     /// The memos shortcut does not parse; carries the parser reason.
     MemosShortcut(String),
+    /// The developer tools shortcut does not parse; carries the parser reason.
+    DevToolsShortcut(String),
     /// A profile shortcut does not parse: profile id and parser reason.
     ProfileShortcut(String, String),
     QuakeDimensions(String),
@@ -782,6 +811,7 @@ impl std::fmt::Display for ConfigError {
             | Self::ScreenshotShortcut(error)
             | Self::EmojiShortcut(error)
             | Self::MemosShortcut(error)
+            | Self::DevToolsShortcut(error)
             | Self::ProfileShortcut(_, error) => f.write_str(error),
             Self::QuakeDimensions(id) => write!(
                 f,
@@ -855,6 +885,13 @@ impl Config {
                 HotkeySpec::parse(&self.memos.hotkey).map_err(ConfigError::MemosShortcut)?;
             if self.memos.enabled && !hotkeys.insert(memo_key.canonical()) {
                 return Err(ConfigError::DuplicateShortcut(self.memos.hotkey.clone()));
+            }
+        }
+        if !self.devtools.hotkey.is_empty() {
+            let devtools_key =
+                HotkeySpec::parse(&self.devtools.hotkey).map_err(ConfigError::DevToolsShortcut)?;
+            if self.devtools.enabled && !hotkeys.insert(devtools_key.canonical()) {
+                return Err(ConfigError::DuplicateShortcut(self.devtools.hotkey.clone()));
             }
         }
         if self

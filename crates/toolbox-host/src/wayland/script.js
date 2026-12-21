@@ -74,6 +74,10 @@ function show_memos() {
     start_unit('sean-toolbox-show@memos.service');
 }
 
+function show_devtools() {
+    start_unit('sean-toolbox-show@devtools.service');
+}
+
 function is_window_on_current_desktop(w) {
     if (w.onAllDesktops) {
         return true;
@@ -317,6 +321,14 @@ if (MEMOS) {
                           'Sean Toolbox: memos',
                           MEMOS, show_memos)) {
         log('could not register ' + MEMOS + ' for memos');
+    }
+}
+
+if (DEVTOOLS) {
+    if (!registerShortcut('Sean Toolbox: devtools',
+                          'Sean Toolbox: devtools',
+                          DEVTOOLS, show_devtools)) {
+        log('could not register ' + DEVTOOLS + ' for devtools');
     }
 }
 

@@ -11,6 +11,7 @@ pub enum Binding {
     Screenshot,
     Emoji,
     Memos,
+    DevTools,
     Profile(String),
 }
 
@@ -230,6 +231,10 @@ fn desired(config: &Config) -> Result<Bindings, String> {
     if config.memos.enabled && !config.memos.hotkey.is_empty() {
         let memos = native_key(&config.memos.hotkey)?;
         keys.insert(memos.id(), (memos, Binding::Memos));
+    }
+    if config.devtools.enabled && !config.devtools.hotkey.is_empty() {
+        let devtools = native_key(&config.devtools.hotkey)?;
+        keys.insert(devtools.id(), (devtools, Binding::DevTools));
     }
     if config.windows.enabled {
         for profile in &config.windows.profiles {

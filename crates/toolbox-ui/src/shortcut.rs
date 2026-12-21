@@ -207,6 +207,8 @@ impl Controller {
             self.ui().set_setting_emoji_hotkey_error(error);
         } else if target == 5 {
             self.ui().set_setting_memos_hotkey_error(error);
+        } else if target == 6 {
+            self.ui().set_setting_devtools_hotkey_error(error);
         } else {
             self.ui().set_setting_hotkey_error(error);
         }
@@ -242,6 +244,9 @@ impl Controller {
             ui.invoke_focus_settings_problem(8);
         } else if session.target == 5 {
             ui.set_setting_memos_hotkey(shortcut.into());
+            self.settings_changed();
+        } else if session.target == 6 {
+            ui.set_setting_devtools_hotkey(shortcut.into());
             self.settings_changed();
         } else {
             ui.set_setting_hotkey(shortcut.into());
@@ -351,6 +356,8 @@ impl Controller {
                     ui.set_setting_emoji_hotkey_error(error);
                 } else if session.target == 5 {
                     ui.set_setting_memos_hotkey_error(error);
+                } else if session.target == 6 {
+                    ui.set_setting_devtools_hotkey_error(error);
                 } else {
                     ui.set_setting_hotkey_error(error);
                 }

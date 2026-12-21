@@ -18,6 +18,7 @@ pub enum UiPage {
     Emoji,
     Memos,
     MemosManager,
+    DevTools,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]

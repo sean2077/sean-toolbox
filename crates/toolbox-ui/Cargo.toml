@@ -18,6 +18,7 @@ toolbox-projects = { path = "../toolbox-projects" }
 toolbox-screenshot = { path = "../toolbox-screenshot" }
 toolbox-emoji = { path = "../toolbox-emoji" }
 toolbox-memos = { path = "../toolbox-memos" }
+toolbox-devtools = { path = "../toolbox-devtools" }
 arboard = "3.7.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 serde_json.workspace = true

@@ -24,6 +24,7 @@ pub(crate) struct UnloadGuard {
     pub emoji_semantic_loaded: bool,
     pub memo_panel_visible: bool,
     pub memo_editing: bool,
+    pub devtools_visible: bool,
     pub screenshot_active: bool,
     pub has_pins: bool,
     pub ocr_downloading: bool,
@@ -54,6 +55,7 @@ pub(crate) fn compute_unload_delay(guard: UnloadGuard) -> Option<Duration> {
         || guard.emoji_semantic_loaded
         || guard.memo_panel_visible
         || guard.memo_editing
+        || guard.devtools_visible
         || guard.screenshot_active
         || guard.has_pins
         || guard.ocr_downloading
@@ -107,6 +109,9 @@ impl Controller {
         }
         if page == UiPage::Memos && !modal {
             return self.show_memo_panel();
+        }
+        if page == UiPage::DevTools && !modal {
+            return self.show_devtools();
         }
         self.idle_timer.stop();
         let was_visible = {
@@ -249,7 +254,10 @@ impl Controller {
         // window must still honor `idle_seconds`.
         let last_surface = {
             let state = self.state.borrow();
-            !state.launcher_visible && !state.emoji.visible && !state.memos.panel_visible
+            !state.launcher_visible
+                && !state.emoji.visible
+                && !state.memos.panel_visible
+                && !state.devtools.visible
         };
         self.hide_manager(last_surface);
     }
@@ -286,6 +294,7 @@ impl Controller {
             emoji_semantic_loaded: state.emoji.semantic_loaded,
             memo_panel_visible: state.memos.panel_visible,
             memo_editing: state.memos.editing,
+            devtools_visible: state.devtools.visible,
             screenshot_active: state.screenshot.session.is_some()
                 || state.screenshot.ocr_popup.is_some()
                 || state.screenshot.capture_in_flight,

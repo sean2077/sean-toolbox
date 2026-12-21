@@ -152,6 +152,7 @@ tag、版本号和 Release 仍按发布流程单独授权。
 | [toolbox-screenshot](../crates/toolbox-screenshot/README.md) | 多屏截图捕获、两层智能区域吸附、矢量标注渲染、本地二维码解码与按需下载的纯 Rust 离线 OCR |
 | [toolbox-emoji](../crates/toolbox-emoji/README.md) | Unicode/CLDR Emoji 词库、拼音/口语/Gitmoji 词法搜索、RRF 混合排序、按需下载的纯 Rust 离线语义搜索（`tract-onnx`）、系统原生彩色字体光栅化与独立状态持久化 |
 | [toolbox-memos](../crates/toolbox-memos/README.md) | 备忘快贴存储、中文拼音与 Frecency 检索、动态模板展开、纯 Rust 语法高亮、ZIP/JSON 备份与 GitHub 私有仓库程序化同步 |
+| [toolbox-devtools](../crates/toolbox-devtools/README.md) | 纯 Rust 离线开发工具箱算子（JSON/TOML、编解码、哈希/HMAC、JWT、时间戳、正则、Diff、UUID/随机、文本/命名、进制、IP/CIDR、颜色、二维码）与剪贴板智能探测 |
 | `toolbox-host` | 单实例、全局快捷键、托盘、配置保存、窗口 worker、Skills worker、剪贴板 worker、备忘 worker（含跨平台自动粘贴与 Wayland RemoteDesktop Portal）和界面进程管理；Linux Wayland 的 KWin 脚本后端位于 `src/wayland.rs` |
 | [toolbox-ui](../crates/toolbox-ui/README.md) | Slint 项目面板与管理窗口、编辑状态、项目查询和文件选择 |
 

@@ -26,6 +26,7 @@ const LAUNCHER_ACTION: &str = "Sean Toolbox: launcher";
 const SCREENSHOT_ACTION: &str = "Sean Toolbox: screenshot";
 const EMOJI_ACTION: &str = "Sean Toolbox: emoji";
 const MEMOS_ACTION: &str = "Sean Toolbox: memos";
+const DEVTOOLS_ACTION: &str = "Sean Toolbox: devtools";
 const PROFILE_ACTION_PREFIX: &str = "Sean Toolbox: profile:";
 const LAUNCHER_RULE_GROUP: &str = "sean-toolbox-launcher-panel";
 const LAUNCHER_RULE_TITLE: &str = "Sean Toolbox · ";
@@ -520,13 +521,19 @@ pub fn render(config: &Config) -> String {
     } else {
         None
     };
+    let devtools_key = if config.devtools.enabled && !config.devtools.hotkey.is_empty() {
+        Some(qt_shortcut_string(&config.devtools.hotkey))
+    } else {
+        None
+    };
     let launcher = serde_json::to_string(&launcher_key).unwrap_or_else(|_| "null".into());
     let screenshot = serde_json::to_string(&screenshot_key).unwrap_or_else(|_| "null".into());
     let emoji = serde_json::to_string(&emoji_key).unwrap_or_else(|_| "null".into());
     let memos = serde_json::to_string(&memos_key).unwrap_or_else(|_| "null".into());
+    let devtools = serde_json::to_string(&devtools_key).unwrap_or_else(|_| "null".into());
     let profiles = serde_json::to_string(&profiles).unwrap_or_else(|_| "[]".into());
     format!(
-        "const PROFILES = {profiles};\nconst LAUNCHER = {launcher};\nconst SCREENSHOT = {screenshot};\nconst EMOJI = {emoji};\nconst MEMOS = {memos};\n{SCRIPT}"
+        "const PROFILES = {profiles};\nconst LAUNCHER = {launcher};\nconst SCREENSHOT = {screenshot};\nconst EMOJI = {emoji};\nconst MEMOS = {memos};\nconst DEVTOOLS = {devtools};\n{SCRIPT}"
     )
 }
 
@@ -601,6 +608,23 @@ pub fn desired_bindings(config: &Config) -> Vec<ShortcutBinding> {
         bindings.push(ShortcutBinding {
             action: MEMOS_ACTION.into(),
             friendly: "Sean Toolbox: memos".into(),
+            keys: Vec::new(),
+            optional: true,
+        });
+    }
+    if config.devtools.enabled && !config.devtools.hotkey.is_empty() {
+        if let Some(keys) = qt_keys(&config.devtools.hotkey) {
+            bindings.push(ShortcutBinding {
+                action: DEVTOOLS_ACTION.into(),
+                friendly: "Sean Toolbox: devtools".into(),
+                keys,
+                optional: false,
+            });
+        }
+    } else {
+        bindings.push(ShortcutBinding {
+            action: DEVTOOLS_ACTION.into(),
+            friendly: "Sean Toolbox: devtools".into(),
             keys: Vec::new(),
             optional: true,
         });
@@ -1137,7 +1161,7 @@ mod tests {
     fn desired_bindings_mirror_the_generated_script_and_projects_enabled() {
         let mut config = Config::default();
         let bindings = desired_bindings(&config);
-        assert_eq!(bindings.len(), 7);
+        assert_eq!(bindings.len(), 8);
         let emoji = bindings
             .iter()
             .find(|binding| binding.action == EMOJI_ACTION)

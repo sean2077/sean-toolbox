@@ -91,3 +91,7 @@ _Equivalent (en)_: pin window, pinned screenshot
 **备忘快贴（memo quick-paste）**：
 面向高频常用文本、代码片段和图片的轻量收藏与一键快贴模块（`toolbox-memos`）。通过单个全局快捷键唤出置顶浮动面板（标题前缀 `Sean Toolbox · `），支持剪贴板直录、多标签与中文拼音检索、Frecency 排序、动态模板变量、代码语法高亮、软删除回收站，以及复用本机 Git 的 GitHub 私有仓库程序化无冲突同步。
 _Equivalent (en)_: memo quick-paste, memo panel
+
+**开发工具箱（DevTools）**：
+纯 Rust + Slint 实现的离线开发者高频工具集（`toolbox-devtools` + `DevToolsWindow`）。以独立可调整大小窗口（标题 `Sean Toolbox — DevTools` / `Sean Toolbox — 开发工具箱`）按需启动，关闭后参与空闲释放；涵盖 JSON/TOML、编解码与 URL 解析、哈希与 HMAC、JWT 解析、时间戳、正则测试、文本对比、UUID/随机生成、命名与文本处理、进制转换、IP/CIDR 子网计算、颜色与对比度、二维码生成 13 项工具，支持中英文/拼音搜索与剪贴板智能探测。
+_Equivalent (en)_: DevTools, developer tools

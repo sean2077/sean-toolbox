@@ -24,7 +24,7 @@ SCENES = (
     "projects", "apps", "apps-advanced", "quake", "settings", "settings-projects", "settings-emoji",
     "emoji-page",
     "status", "skills", "skills-discover", "skills-local", "skills-repositories",
-    "launcher", "launcher-details", "emoji",
+    "launcher", "launcher-details", "emoji", "devtools",
     "skills-details", "skills-problem", "skills-linked", "skills-import", "skills-selected", "skills-activity",
     "import", "confirm",
 )

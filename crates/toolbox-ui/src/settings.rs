@@ -150,6 +150,10 @@ impl Controller {
         ui.set_setting_memos_sync_branch(config.memos.sync_branch.clone().into());
         ui.set_setting_memos_sync_interval(config.memos.sync_interval_minutes.to_string().into());
         ui.set_setting_memos_sync_error("".into());
+        ui.set_setting_devtools_enabled(config.devtools.enabled);
+        ui.set_setting_devtools_hotkey(config.devtools.hotkey.clone().into());
+        ui.set_setting_devtools_hotkey_error("".into());
+        ui.set_setting_devtools_auto_detect(config.devtools.auto_detect_clipboard);
         ui.set_settings_dirty(false);
         ui.set_settings_error("".into());
         drop(state);
@@ -191,6 +195,8 @@ impl Controller {
         config.emoji.hotkey = ui.get_setting_emoji_hotkey().trim().to_owned();
         config.memos.enabled = ui.get_setting_memos_enabled();
         config.memos.hotkey = ui.get_setting_memos_hotkey().trim().to_owned();
+        config.devtools.enabled = ui.get_setting_devtools_enabled();
+        config.devtools.hotkey = ui.get_setting_devtools_hotkey().trim().to_owned();
         let shortcut = shortcut_problem(
             &ui.get_setting_hotkey(),
             &config,
@@ -212,6 +218,11 @@ impl Controller {
             &ui.get_setting_memos_hotkey(),
             &config,
             config.memos.enabled,
+        );
+        let devtools_shortcut = crate::model::devtools_shortcut_problem(
+            &ui.get_setting_devtools_hotkey(),
+            &config,
+            config.devtools.enabled,
         );
         let memos_branch = ui.get_setting_memos_sync_branch();
         let memos_branch_trimmed = memos_branch.trim();
@@ -302,6 +313,13 @@ impl Controller {
                 .unwrap_or_default()
                 .into(),
         );
+        ui.set_setting_devtools_hotkey_error(
+            devtools_shortcut
+                .as_ref()
+                .map(|message| message.render(locale))
+                .unwrap_or_default()
+                .into(),
+        );
         ui.set_setting_memos_sync_error(memos_sync_err.clone().into());
         ui.set_setting_screenshot_ocr_mirror_error(
             if mirror_valid {
@@ -346,6 +364,7 @@ impl Controller {
             && screenshot_shortcut.is_none()
             && emoji_shortcut.is_none()
             && memos_shortcut.is_none()
+            && devtools_shortcut.is_none()
             && memos_sync_err.is_empty()
             && mirror_valid
             && emoji_mirror_valid
@@ -468,6 +487,9 @@ impl Controller {
             .trim()
             .parse()
             .map_err(|_| UiText::Raw("Invalid memos sync interval".into()))?;
+        config.devtools.enabled = ui.get_setting_devtools_enabled();
+        config.devtools.hotkey = ui.get_setting_devtools_hotkey().trim().to_owned();
+        config.devtools.auto_detect_clipboard = ui.get_setting_devtools_auto_detect();
         Ok(config)
     }
 

@@ -1079,3 +1079,11 @@ msgstr ""
 msgctxt "rust.emoji_history_cleared"
 msgid "Emoji usage history cleared."
 msgstr ""
+
+msgctxt "rust.devtools_copied"
+msgid "Copied to clipboard."
+msgstr ""
+
+msgctxt "rust.devtools_qr_saved"
+msgid "Saved QR code PNG to {path}"
+msgstr ""
