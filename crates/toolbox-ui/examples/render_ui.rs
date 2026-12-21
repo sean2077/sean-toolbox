@@ -717,6 +717,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
+    let devtools_win = if scene == "devtools" {
+        Some(DevToolsWindow::new()?)
+    } else {
+        None
+    };
     let adapter = windows
         .borrow()
         .last()
@@ -734,6 +739,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         if let Some(emoji_win) = &emoji_win {
             emoji_win.set_platform_font_family(font.into());
+        }
+        if let Some(devtools_win) = &devtools_win {
+            devtools_win.set_platform_font_family(font.into());
         }
     }
     if let Some(emoji_win) = &emoji_win {
@@ -867,6 +875,56 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         emoji_win.show()?;
         emoji_win.invoke_focus_search();
+    } else if let Some(devtools_win) = &devtools_win {
+        devtools_win.global::<Palette>().set_color_scheme(theme);
+        let zh = locale == Locale::ZhCn;
+        let items: Vec<DevToolRow> = toolbox_devtools::TOOL_CATALOG
+            .iter()
+            .map(|spec| DevToolRow {
+                id: spec.id.as_str().into(),
+                name: if zh { spec.name_zh } else { spec.name_en }.into(),
+                subtitle: if zh {
+                    spec.subtitle_zh
+                } else {
+                    spec.subtitle_en
+                }
+                .into(),
+            })
+            .collect();
+        devtools_win.set_tools(model(items));
+        let spec = toolbox_devtools::tool_spec(toolbox_devtools::ToolId::Json);
+        devtools_win.set_active_tool("json".into());
+        devtools_win.set_active_title(if zh { spec.name_zh } else { spec.name_en }.into());
+        devtools_win.set_active_subtitle(
+            if zh {
+                spec.subtitle_zh
+            } else {
+                spec.subtitle_en
+            }
+            .into(),
+        );
+        devtools_win.set_detect_visible(true);
+        devtools_win.set_detect_reason(if zh { "JWT 令牌" } else { "JWT token" }.into());
+        devtools_win.set_detect_preview(
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0…".into(),
+        );
+        devtools_win.set_detect_target_name(if zh { "JWT 解析" } else { "JWT Inspector" }.into());
+        let sample = r#"{"service":"sean-toolbox","version":"0.5.0","tools":["json","jwt","diff","qrcode"]}"#;
+        devtools_win.set_json_input(sample.into());
+        if let Ok(res) = toolbox_devtools::json_tool::run(
+            sample,
+            toolbox_devtools::json_tool::JsonAction::Format2,
+        ) {
+            devtools_win.set_json_output(res.output.into());
+            devtools_win.set_json_stats(
+                format!(
+                    "{} lines · {} chars · {} bytes",
+                    res.lines, res.chars, res.bytes
+                )
+                .into(),
+            );
+        }
+        devtools_win.show()?;
     } else if let Some(launcher) = &launcher {
         launcher.global::<Palette>().set_color_scheme(theme);
         launcher.set_loaded(true);

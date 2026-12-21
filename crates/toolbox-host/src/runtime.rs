@@ -772,6 +772,7 @@ impl App {
                 ("screenshot", messages::common_screenshot().render(locale)),
                 ("emoji", messages::common_emoji().render(locale)),
                 ("memos", messages::common_memos().render(locale)),
+                ("devtools", messages::common_devtools().render(locale)),
                 (
                     "projects",
                     messages::common_recent_projects().render(locale),
@@ -903,6 +904,7 @@ impl ApplicationHandler<Event> for App {
                     Some(Binding::Screenshot) => Some(self.config.screenshot.hotkey.as_str()),
                     Some(Binding::Emoji) => Some(self.config.emoji.hotkey.as_str()),
                     Some(Binding::Memos) => Some(self.config.memos.hotkey.as_str()),
+                    Some(Binding::DevTools) => Some(self.config.devtools.hotkey.as_str()),
                     Some(Binding::Profile(id)) => self
                         .config
                         .windows
@@ -940,6 +942,12 @@ impl ApplicationHandler<Event> for App {
                         }
                     }
                     Some(Binding::Memos) => {}
+                    Some(Binding::DevTools) if self.config.devtools.enabled => {
+                        if let Err(e) = self.show(UiPage::DevTools) {
+                            self.status.last_action = e;
+                        }
+                    }
+                    Some(Binding::DevTools) => {}
                     Some(Binding::Profile(id)) => self.toggle(&id, None),
                     None => {}
                 }
@@ -969,6 +977,7 @@ impl ApplicationHandler<Event> for App {
                     "screenshot" => UiPage::Screenshot,
                     "emoji" => UiPage::Emoji,
                     "memos" => UiPage::Memos,
+                    "devtools" => UiPage::DevTools,
                     "projects" => UiPage::Projects,
                     "windows" => UiPage::Windows,
                     "settings" => UiPage::Settings,

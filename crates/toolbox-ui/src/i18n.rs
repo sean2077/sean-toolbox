@@ -42,7 +42,8 @@ impl From<ConfigError> for UiText {
             ConfigError::LauncherShortcut(_)
             | ConfigError::ScreenshotShortcut(_)
             | ConfigError::EmojiShortcut(_)
-            | ConfigError::MemosShortcut(_) => messages::shortcut_supported_keys(),
+            | ConfigError::MemosShortcut(_)
+            | ConfigError::DevToolsShortcut(_) => messages::shortcut_supported_keys(),
             ConfigError::ProfileShortcut(id, _) => messages::config_error_profile_shortcut(id),
             ConfigError::QuakeDimensions(id) => messages::config_error_quake_dimensions(id),
             ConfigError::InvalidProfileId(id) => messages::config_error_profile_id(id),

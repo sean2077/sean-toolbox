@@ -228,11 +228,18 @@ pub fn shortcut_problem(
     {
         return Some(messages::shortcut_conflict_emoji());
     }
-    if config.emoji.enabled
-        && !config.emoji.hotkey.is_empty()
-        && HotkeySpec::parse(&config.emoji.hotkey).is_ok_and(|other| other.canonical() == canonical)
+    if config.memos.enabled
+        && !config.memos.hotkey.is_empty()
+        && HotkeySpec::parse(&config.memos.hotkey).is_ok_and(|other| other.canonical() == canonical)
     {
-        return Some(messages::shortcut_conflict_emoji());
+        return Some(messages::shortcut_conflict_app("Memo quick-paste"));
+    }
+    if config.devtools.enabled
+        && !config.devtools.hotkey.is_empty()
+        && HotkeySpec::parse(&config.devtools.hotkey)
+            .is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_app("DevTools"));
     }
     if config.windows.enabled {
         for (index, profile) in config.windows.profiles.iter().enumerate() {
@@ -276,6 +283,19 @@ pub fn screenshot_shortcut_problem(
         && HotkeySpec::parse(&config.emoji.hotkey).is_ok_and(|other| other.canonical() == canonical)
     {
         return Some(messages::shortcut_conflict_emoji());
+    }
+    if config.memos.enabled
+        && !config.memos.hotkey.is_empty()
+        && HotkeySpec::parse(&config.memos.hotkey).is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_app("Memo quick-paste"));
+    }
+    if config.devtools.enabled
+        && !config.devtools.hotkey.is_empty()
+        && HotkeySpec::parse(&config.devtools.hotkey)
+            .is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_app("DevTools"));
     }
     if config.windows.enabled {
         for profile in &config.windows.profiles {
@@ -326,6 +346,13 @@ pub fn emoji_shortcut_problem(
     {
         return Some(messages::shortcut_conflict_app("Memo quick-paste"));
     }
+    if config.devtools.enabled
+        && !config.devtools.hotkey.is_empty()
+        && HotkeySpec::parse(&config.devtools.hotkey)
+            .is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_app("DevTools"));
+    }
     if config.windows.enabled {
         for profile in &config.windows.profiles {
             if profile.enabled
@@ -374,6 +401,68 @@ pub fn memos_shortcut_problem(
         && HotkeySpec::parse(&config.emoji.hotkey).is_ok_and(|other| other.canonical() == canonical)
     {
         return Some(messages::shortcut_conflict_emoji());
+    }
+    if config.devtools.enabled
+        && !config.devtools.hotkey.is_empty()
+        && HotkeySpec::parse(&config.devtools.hotkey)
+            .is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_app("DevTools"));
+    }
+    if config.windows.enabled {
+        for profile in &config.windows.profiles {
+            if profile.enabled
+                && profile.platform == Platform::current()
+                && HotkeySpec::parse(&profile.hotkey)
+                    .is_ok_and(|other| other.canonical() == canonical)
+            {
+                return Some(messages::shortcut_conflict_app(&profile.name));
+            }
+        }
+    }
+    None
+}
+
+/// Validate the DevTools global shortcut against active launcher, screenshot, emoji, memos, and profile bindings.
+pub fn devtools_shortcut_problem(
+    value: &str,
+    config: &Config,
+    active: bool,
+) -> Option<toolbox_i18n::Message> {
+    if value.trim().is_empty() {
+        return None;
+    }
+    let Ok(key) = HotkeySpec::parse(value) else {
+        return Some(messages::shortcut_supported_keys());
+    };
+    if !active {
+        return None;
+    }
+    let canonical = key.canonical();
+    if config.projects.enabled
+        && HotkeySpec::parse(&config.projects.hotkey)
+            .is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_launcher());
+    }
+    if config.screenshot.enabled
+        && !config.screenshot.hotkey.is_empty()
+        && HotkeySpec::parse(&config.screenshot.hotkey)
+            .is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_screenshot());
+    }
+    if config.emoji.enabled
+        && !config.emoji.hotkey.is_empty()
+        && HotkeySpec::parse(&config.emoji.hotkey).is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_emoji());
+    }
+    if config.memos.enabled
+        && !config.memos.hotkey.is_empty()
+        && HotkeySpec::parse(&config.memos.hotkey).is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_app("Memo quick-paste"));
     }
     if config.windows.enabled {
         for profile in &config.windows.profiles {
@@ -669,6 +758,7 @@ pub fn page_index(page: UiPage) -> i32 {
         UiPage::Screenshot => 6,
         UiPage::Emoji => 7,
         UiPage::Memos | UiPage::MemosManager => 8,
+        UiPage::DevTools => 2,
     }
 }
 pub fn page_from_index(index: i32) -> UiPage {

@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod clipboard;
+mod devtools;
 mod emoji;
 mod i18n;
 mod launcher;
@@ -127,6 +128,7 @@ pub(crate) struct State {
     pub screenshot: screenshot::ScreenshotUiState,
     pub pins: pin::PinsUiState,
     pub emoji: emoji::EmojiUiState,
+    pub devtools: devtools::DevToolsState,
 }
 
 impl State {
@@ -171,6 +173,7 @@ impl State {
             screenshot: screenshot::ScreenshotUiState::default(),
             pins: pin::PinsUiState::default(),
             emoji: emoji::EmojiUiState::default(),
+            devtools: devtools::DevToolsState::default(),
         }
     }
 }
@@ -180,6 +183,7 @@ pub(crate) struct Controller {
     launcher: slint::Weak<LauncherWindow>,
     emoji_win: slint::Weak<EmojiWindow>,
     memo_panel: slint::Weak<MemoPanelWindow>,
+    devtools_win: slint::Weak<DevToolsWindow>,
     pub(crate) state: RefCell<State>,
     work: mpsc::Sender<Work>,
     pub(crate) query_generation: Arc<AtomicU64>,
@@ -205,6 +209,7 @@ impl Controller {
         launcher: &LauncherWindow,
         emoji_win: &EmojiWindow,
         memo_panel: &MemoPanelWindow,
+        devtools_win: &DevToolsWindow,
         work: mpsc::Sender<Work>,
         query_generation: Arc<AtomicU64>,
         revision: u64,
@@ -226,6 +231,7 @@ impl Controller {
             launcher: launcher.as_weak(),
             emoji_win: emoji_win.as_weak(),
             memo_panel: memo_panel.as_weak(),
+            devtools_win: devtools_win.as_weak(),
             state: RefCell::new(State::new(revision, visible)),
             work,
             query_generation,
@@ -267,6 +273,12 @@ impl Controller {
         self.memo_panel
             .upgrade()
             .expect("MemoPanel exists while controller is installed")
+    }
+
+    pub(crate) fn devtools_window(&self) -> DevToolsWindow {
+        self.devtools_win
+            .upgrade()
+            .expect("DevTools window exists while controller is installed")
     }
 
     pub(crate) fn send(&self, work: Work) {
@@ -352,6 +364,7 @@ impl Controller {
         self.sync_clipboard_status();
         self.sync_ocr_model_ui();
         self.sync_emoji_language();
+        self.refresh_devtools_locale();
         self.sync_diagnostics();
         self.render_skills();
         self.sync_launcher();
@@ -371,6 +384,9 @@ impl Controller {
         self.memo_panel()
             .global::<Palette>()
             .set_color_scheme(scheme);
+        self.devtools_window()
+            .global::<Palette>()
+            .set_color_scheme(scheme);
         self.apply_native_theme();
     }
 
@@ -385,6 +401,7 @@ impl Controller {
             self.launcher().window(),
             self.emoji_window().window(),
             self.memo_panel().window(),
+            self.devtools_window().window(),
         ] {
             window.with_winit_window(|window| window.set_theme(native));
         }
@@ -872,9 +889,10 @@ fn arguments() -> Result<(UiPage, String), String> {
                     Some("emoji") => UiPage::Emoji,
                     Some("memos") => UiPage::Memos,
                     Some("memos-manager") => UiPage::MemosManager,
+                    Some("devtools") => UiPage::DevTools,
                     _ => {
                         return Err(
-                            "--page expects projects/windows/settings/diagnostics/skills/clipboard/screenshot/emoji/memos/memos-manager"
+                            "--page expects projects/windows/settings/diagnostics/skills/clipboard/screenshot/emoji/memos/memos-manager/devtools"
                                 .into(),
                         );
                     }
@@ -911,6 +929,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let launcher = LauncherWindow::new()?;
     let emoji_win = EmojiWindow::new()?;
     let memo_panel = MemoPanelWindow::new()?;
+    let devtools_win = DevToolsWindow::new()?;
     #[cfg(windows)]
     {
         // The software renderer's default font fallback can omit CJK glyphs.
@@ -918,6 +937,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         launcher.set_platform_font_family("Microsoft YaHei UI".into());
         emoji_win.set_platform_font_family("Microsoft YaHei UI".into());
         memo_panel.set_platform_font_family("Microsoft YaHei UI".into());
+        devtools_win.set_platform_font_family("Microsoft YaHei UI".into());
     }
     // `git describe` of the build, or `v<package version>` without tags.
     ui.set_version_label(env!("SEAN_TOOLBOX_VERSION").into());
@@ -926,6 +946,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         launcher.global::<Theme>().set_command_key("⌘".into());
         emoji_win.global::<Theme>().set_command_key("⌘".into());
         memo_panel.global::<Theme>().set_command_key("⌘".into());
+        devtools_win.global::<Theme>().set_command_key("⌘".into());
     }
     let (send, receive) = mpsc::channel();
     let query_generation = Arc::new(AtomicU64::new(0));
@@ -934,6 +955,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &launcher,
         &emoji_win,
         &memo_panel,
+        &devtools_win,
         send,
         query_generation.clone(),
         0,
@@ -941,6 +963,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     APP.with(|app| *app.borrow_mut() = Some(controller.clone()));
     controller.init_memo_ui();
+    controller.bind_devtools_window();
     ui.on_navigate(|page| with_controller(|c| c.navigate(page)));
     ui.on_dismiss(|| with_controller(Controller::dismiss));
     ui.on_query_changed(|query| with_controller(|c| c.query_changed(query.into())));
@@ -1000,6 +1023,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_open_emoji_picker(|| {
         with_controller(|c| {
             if let Err(err) = c.show_emoji() {
+                c.error(err);
+            }
+        });
+    });
+    ui.on_open_devtools(|| {
+        with_controller(|c| {
+            if let Err(err) = c.show_devtools() {
                 c.error(err);
             }
         });
@@ -1193,12 +1223,14 @@ mod tests {
             let launcher = LauncherWindow::new().unwrap();
             let emoji_win = EmojiWindow::new().unwrap();
             let memo_panel = MemoPanelWindow::new().unwrap();
+            let devtools_win = DevToolsWindow::new().unwrap();
             let (send, receive) = mpsc::channel();
             let controller = Controller::new(
                 &ui,
                 &launcher,
                 &emoji_win,
                 &memo_panel,
+                &devtools_win,
                 send,
                 Arc::new(AtomicU64::new(0)),
                 1,

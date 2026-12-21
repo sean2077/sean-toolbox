@@ -487,6 +487,30 @@ sean-toolbox clipboard resume
 
 浮窗直接光栅化系统原生彩色 Emoji 字体（Windows `Segoe UI Emoji`、Linux `Noto Color Emoji`、macOS `Apple Color Emoji`）并缓存，不额外增大安装包体积，且显示与粘贴效果一致。高频历史、收藏置顶与自定义别名保存在独立文件 `emoji/state.json`（位于配置目录下），不写入 `config.json`，可在“设置 → Emoji”管理自定义别名或清空历史。
 
+## 开发工具箱
+
+开发工具箱（DevTools）是纯 Rust + Slint 实现的离线高频开发工具独立窗口，默认不绑定全局快捷键（可在“设置 → 开发工具箱”配置全局快捷键），也可随时通过托盘菜单的“开发工具箱”、设置页的“打开开发工具箱”或命令行 `sean-toolbox devtools` 打开。
+
+窗口支持自由缩放，关闭后与管理窗口一样参与空闲释放。按 `Ctrl+K`（macOS `⌘K`）可随时聚焦左侧工具搜索框，支持英文、中文及拼音首字母快速切换；按 `Esc` 先清空搜索词，再按关闭窗口。
+
+内置 13 项常用离线工具：
+
+- **JSON / TOML**：2/4 空格格式化、压缩、键排序、字符串转义/反转义、JSON ↔ TOML 互转。
+- **编解码与 URL**：Base64（标准/URL 安全）、URL 百分号编解码与 URL 结构/查询参数拆解、Unicode（`\uXXXX`）、HTML 实体、Hex、Gzip+Base64。
+- **哈希与 HMAC**：同时计算 MD5、SHA-1/256/384/512、BLAKE2b-256、CRC32；填写密钥后自动切换为 HMAC 系列并支持大小写切换。
+- **JWT 解析**：解码 Header 与 Payload，自动解析 `iss`/`sub`/`aud`/`iat`/`nbf`/`exp` 并提示有效剩余时间或已过期时长。
+- **时间戳转换**：显示实时当前 Unix 秒/毫秒，自动识别 Unix 秒/毫秒/微秒/纳秒、ISO-8601、RFC 2822 与常见日期格式。
+- **正则测试**：支持 `i`/`m`/`s`/`g` 标志、实时匹配位置与命名/编号捕获组列表及替换预览。
+- **文本对比**：左右双栏逐行 Diff，支持忽略空白差异与一键复制 Unified Diff。
+- **UUID 与随机**：批量生成 UUID v4/v7、强随机密码（可配置长度与字符集）、Hex Token、URL-safe Token。
+- **文本与命名**：实时统计字符/词/行/字节，提供 9 种命名风格一键复制及去空行/去重/排序/反转/行号等行处理。
+- **进制转换**：自动识别 `0x`/`0b`/`0o` 或指定 2/8/10/16/36 进制，支持最大 128 位整数互转。
+- **IP / 子网计算**：支持 IPv4 与 IPv6 CIDR，输出网络地址、广播地址、掩码、通配符、主机范围、地址数、作用域与二进制表示。
+- **颜色转换**：解析 `#HEX`、`rgb()`/`rgba()`、`hsl()`，提供实时色块、白字/黑字 WCAG 对比度评级及 OKLCH 输出。
+- **二维码生成**：支持 L/M/Q/H 容错级别，离线渲染预览并支持直接复制 PNG 到剪贴板或保存为 PNG 文件。
+
+开启“剪贴板智能探测”（默认开启）后，打开窗口若检测到剪贴板为 JWT、JSON、Unix 时间戳、颜色、CIDR、带参 URL 或 Base64，会在顶部显示一条推荐横幅，一键填入对应工具执行。
+
 ## 命令行
 
 ```text
@@ -500,8 +524,10 @@ sean-toolbox show skills                  打开 Skills 管理
 sean-toolbox show clipboard               打开跨机剪贴板
 sean-toolbox show memos                   打开备忘快贴浮动面板
 sean-toolbox show memos-manager           打开主界面的“备忘快贴”管理页
+sean-toolbox show devtools                打开开发工具箱独立窗口
 sean-toolbox screenshot                   启动交互式截图（等同 show screenshot）
 sean-toolbox emoji                        打开 Emoji 智能搜索浮窗（等同 show emoji）
+sean-toolbox devtools                     打开开发工具箱独立窗口（等同 show devtools）
 sean-toolbox memo                         打开备忘快贴浮动面板
 sean-toolbox memo status                  输出备忘快贴与同步状态
 sean-toolbox memo sync                    立即执行一次 GitHub 备忘同步

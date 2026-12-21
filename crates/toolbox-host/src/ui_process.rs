@@ -154,6 +154,7 @@ impl UiProcess {
                     UiPage::Emoji => "emoji",
                     UiPage::Memos => "memos",
                     UiPage::MemosManager => "memos-manager",
+                    UiPage::DevTools => "devtools",
                 };
                 let mut command = Command::new(&executable);
                 command

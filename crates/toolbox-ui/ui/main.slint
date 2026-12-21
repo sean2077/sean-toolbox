@@ -7,6 +7,7 @@ import { EmojiCustomAliasRow } from "emoji.slint";
 import { MemoState, MemoListRow, MemoTagChip, CodeLine, CodeToken } from "memo-types.slint";
 import { MemoPanelWindow } from "memo-panel.slint";
 import { MemosPage } from "memos-page.slint";
+import { DevToolsWindow, DevToolRow, DevKvRow, DevDiffLineRow, DevRegexMatchRow } from "devtools.slint";
 
 export { Palette } from "std-widgets.slint";
 export { Theme } from "components.slint";
@@ -19,6 +20,7 @@ export { EmojiWindow, EmojiTile, EmojiGridRow, EmojiCategoryTab, EmojiCustomAlia
 export { MemoPanelWindow } from "memo-panel.slint";
 export { MemoState, MemoListRow, MemoTagChip, CodeLine, CodeToken } from "memo-types.slint";
 export { SkillsState, SkillListRow, SkillAppRow, SkillRepositoryRow } from "skills.slint";
+export { DevToolsWindow, DevToolRow, DevKvRow, DevDiffLineRow, DevRegexMatchRow } from "devtools.slint";
 export struct ProfileRow { source-index: int, name: string, detail: string, hotkey: string, platform: string, enabled: bool, available: bool, docked: bool }
 export struct OcrModelRow {
     id: string,
@@ -803,6 +805,51 @@ component MemosSettingsCard inherits Card {
     }
 }
 
+component DevToolsSettingsCard inherits Card {
+    in-out property <bool> devtools-enabled: true;
+    in-out property <string> hotkey;
+    in property <string> hotkey-error;
+    in property <bool> recording: false;
+    in property <bool> starting: false;
+    in-out property <bool> auto-detect-clipboard: true;
+    in property <bool> editable: true;
+    callback changed();
+    callback record-shortcut();
+
+    VerticalLayout {
+        spacing: 0px;
+        SettingRow {
+            title: @tr("ui.settings.devtools_enable" => "Enable DevTools shortcut");
+            description: @tr("ui.settings.devtools_enable_hint" => "Turning this off releases the global DevTools shortcut. You can still open DevTools from the tray or CLI.");
+            Switch { checked <=> root.devtools-enabled; accessible-label: @tr("ui.settings.devtools_enable" => "Enable DevTools shortcut"); enabled: root.editable; toggled => { root.changed(); } }
+        }
+        Divider {}
+        VerticalLayout {
+            padding: 14px; spacing: 8px;
+            FieldLabel { text: @tr("ui.settings.devtools_shortcut" => "DevTools shortcut"); }
+            Caption { text: @tr("ui.settings.devtools_shortcut_hint" => "Leave empty if you only open DevTools from the tray, settings, or CLI."); }
+            ShortcutEditor {
+                text <=> root.hotkey;
+                label: @tr("ui.settings.devtools_shortcut" => "DevTools shortcut");
+                recording: root.recording;
+                starting: root.starting;
+                enabled: root.editable;
+                edited => { root.changed(); }
+                record => { root.record-shortcut(); }
+            }
+            if root.starting: Caption { text: @tr("ui.shortcut.preparing" => "Preparing recorder…"); color: Theme.secondary; }
+            if root.recording: Caption { text: @tr("ui.shortcut.record_hint" => "Press a shortcut. Esc cancels; Backspace clears."); color: Theme.accent; }
+            if root.hotkey-error != "": Caption { text: root.hotkey-error; color: Theme.danger; }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.settings.devtools_auto_detect" => "Smart clipboard detection");
+            description: @tr("ui.settings.devtools_auto_detect_hint" => "When DevTools opens, inspect clipboard text for JWT, JSON, timestamps, URLs, colors, CIDR, or Base64 and suggest the matching tool.");
+            Switch { checked <=> root.auto-detect-clipboard; accessible-label: @tr("ui.settings.devtools_auto_detect" => "Smart clipboard detection"); enabled: root.editable; toggled => { root.changed(); } }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Sean Toolbox";
     icon: @image-url("../../../packaging/sean-toolbox.svg");
@@ -952,6 +999,10 @@ export component AppWindow inherits Window {
     in-out property <string> setting-memos-sync-branch: "main";
     in-out property <string> setting-memos-sync-interval: "10";
     in-out property <string> setting-memos-sync-error;
+    in-out property <bool> setting-devtools-enabled: true;
+    in-out property <string> setting-devtools-hotkey;
+    in-out property <string> setting-devtools-hotkey-error;
+    in-out property <bool> setting-devtools-auto-detect: true;
     in-out property <string> settings-query;
     in-out property <string> setting-hotkey-error;
     in-out property <string> setting-idle-error;
@@ -1006,6 +1057,7 @@ export component AppWindow inherits Window {
     callback cancel-ocr-download;
     callback delete-ocr-pack(string);
     callback open-emoji-picker;
+    callback open-devtools;
     callback download-emoji-semantic-model;
     callback cancel-emoji-semantic-download;
     callback delete-emoji-semantic-model;
@@ -1055,6 +1107,7 @@ export component AppWindow inherits Window {
     private property <bool> show-screenshot-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.screenshot" => "Screenshot capture annotate pin OCR model PP-OCRv6 PP-OCRv5 orientation system WinRT Vision QR code quick save PNG JPEG mirror")) : root.settings-category == 6;
     private property <bool> show-emoji-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.emoji" => "Emoji picker smart search pinyin shortcode skin tone semantic model alias history")) : root.settings-category == 7;
     private property <bool> show-memos-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.memos" => "Memo quick paste snippet GitHub sync repository branch Wayland auto paste shortcut")) : root.settings-category == 8;
+    private property <bool> show-devtools-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.devtools" => "DevTools developer tools JSON TOML Base64 URL Hash HMAC JWT timestamp regex diff UUID password radix CIDR color QR code")) : root.settings-category == 9;
     callback reset-settings;
     private property <bool> blocked: root.confirm-visible || root.import-visible || root.dialog-busy;
     private property <string> page-title: root.page == 0 ? (SharedMessages.recent-projects) : root.page == 1 ? (@tr("ui.navigation.windows" => "Window switcher")) : root.page == 2 ? (SharedMessages.settings) : root.page == 4 ? (SharedMessages.skills) : root.page == 5 ? (@tr("ui.navigation.clipboard" => "Cross-machine clipboard")) : root.page == 6 ? (SharedMessages.screenshot) : root.page == 7 ? (SharedMessages.emoji) : root.page == 8 ? (SharedMessages.memos) : (@tr("ui.navigation.status" => "Status & about"));
@@ -1684,6 +1737,7 @@ export component AppWindow inherits Window {
                                     NavButton { text: SharedMessages.screenshot; icon: @image-url("icons/screenshot.svg"); selected: !root.settings-searching && root.settings-category == 6; clicked => { root.show-settings-category(6); } }
                                     NavButton { text: SharedMessages.emoji; icon: @image-url("icons/emoji.svg"); selected: !root.settings-searching && root.settings-category == 7; clicked => { root.show-settings-category(7); } }
                                     NavButton { text: SharedMessages.memos; icon: @image-url("icons/memo.svg"); selected: !root.settings-searching && root.settings-category == 8; clicked => { root.show-settings-category(8); } }
+                                    NavButton { text: SharedMessages.devtools; icon: @image-url("icons/code.svg"); selected: !root.settings-searching && root.settings-category == 9; clicked => { root.show-settings-category(9); } }
                                     Rectangle { vertical-stretch: 1; }
                                 }
                                 settings-scroll := ScrollView {
@@ -2013,7 +2067,27 @@ export component AppWindow inherits Window {
                                                 Rectangle { horizontal-stretch: 1; }
                                             }
                                         }
-                                        if !root.show-general && !root.show-projects && !root.show-windows && !root.show-skills-settings && !root.show-clipboard-settings && !root.show-configuration && !root.show-screenshot-settings && !root.show-emoji-settings && !root.show-memos-settings: Caption { text: @tr("ui.settings.no_matches" => "No matching settings. Try a shorter search."); }
+                                        if root.show-devtools-settings: VerticalLayout {
+                                            spacing: 10px;
+                                            SettingsHeading { title: SharedMessages.devtools; description: @tr("ui.settings.devtools_hint" => "Offline developer utilities in a resizable window: JSON/TOML, codecs, Hash/HMAC, JWT, timestamps, regex, diff, UUID/passwords, case/text, radix, IP/CIDR, colors, and QR codes."); }
+                                            DevToolsSettingsCard {
+                                                devtools-enabled <=> root.setting-devtools-enabled;
+                                                hotkey <=> root.setting-devtools-hotkey;
+                                                hotkey-error: root.setting-devtools-hotkey-error;
+                                                recording: root.shortcut-recording == 6;
+                                                starting: root.shortcut-pending == 6;
+                                                auto-detect-clipboard <=> root.setting-devtools-auto-detect;
+                                                editable: root.loaded && !root.saving;
+                                                changed => { root.settings-changed(); }
+                                                record-shortcut => { root.start-shortcut(root.shortcut-recording == 6 || root.shortcut-pending == 6 ? 0 : 6); }
+                                            }
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                ActionButton { text: @tr("ui.settings.open_devtools" => "Open DevTools"); primary: true; enabled: root.loaded && !root.saving; clicked => { root.open-devtools(); } }
+                                                Rectangle { horizontal-stretch: 1; }
+                                            }
+                                        }
+                                        if !root.show-general && !root.show-projects && !root.show-windows && !root.show-skills-settings && !root.show-clipboard-settings && !root.show-configuration && !root.show-screenshot-settings && !root.show-emoji-settings && !root.show-memos-settings && !root.show-devtools-settings: Caption { text: @tr("ui.settings.no_matches" => "No matching settings. Try a shorter search."); }
                                         Rectangle { min-height: 3px; vertical-stretch: 1; }
                                     }
                                 }
