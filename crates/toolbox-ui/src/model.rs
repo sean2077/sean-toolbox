@@ -758,7 +758,7 @@ pub fn page_index(page: UiPage) -> i32 {
         UiPage::Screenshot => 6,
         UiPage::Emoji => 7,
         UiPage::Memos | UiPage::MemosManager => 8,
-        UiPage::DevTools => 2,
+        UiPage::DevTools => 9,
     }
 }
 pub fn page_from_index(index: i32) -> UiPage {
@@ -771,6 +771,7 @@ pub fn page_from_index(index: i32) -> UiPage {
         6 => UiPage::Screenshot,
         7 => UiPage::Emoji,
         8 => UiPage::MemosManager,
+        9 => UiPage::DevTools,
         _ => UiPage::Projects,
     }
 }

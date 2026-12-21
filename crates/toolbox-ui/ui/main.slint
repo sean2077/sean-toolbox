@@ -739,6 +739,10 @@ component DevToolsSettingsCard inherits Card {
     callback changed();
     callback record-shortcut();
 
+    public function focus-shortcut() {
+        shortcut-field.focus();
+    }
+
     VerticalLayout {
         spacing: 0px;
         SettingRow {
@@ -751,7 +755,7 @@ component DevToolsSettingsCard inherits Card {
             padding: 14px; spacing: 8px;
             FieldLabel { text: @tr("ui.settings.devtools_shortcut" => "DevTools shortcut"); }
             Caption { text: @tr("ui.settings.devtools_shortcut_hint" => "Leave empty if you only open DevTools from the tray, settings, or CLI."); }
-            ShortcutEditor {
+            shortcut-field := ShortcutEditor {
                 text <=> root.hotkey;
                 label: @tr("ui.settings.devtools_shortcut" => "DevTools shortcut");
                 recording: root.recording;
@@ -1070,8 +1074,8 @@ export component AppWindow inherits Window {
     private property <bool> show-devtools-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.devtools" => "DevTools developer tools JSON TOML Base64 URL Hash HMAC JWT timestamp regex diff UUID password radix CIDR color QR code")) : root.settings-category == 9;
     callback reset-settings;
     private property <bool> blocked: root.confirm-visible || root.import-visible || root.dialog-busy;
-    private property <string> page-title: root.page == 0 ? (SharedMessages.recent-projects) : root.page == 1 ? (@tr("ui.navigation.windows" => "Window switcher")) : root.page == 2 ? (SharedMessages.settings) : root.page == 4 ? (SharedMessages.skills) : root.page == 5 ? (@tr("ui.navigation.link" => "Cross-machine link")) : root.page == 6 ? (SharedMessages.screenshot) : root.page == 7 ? (SharedMessages.emoji) : root.page == 8 ? (SharedMessages.memos) : (@tr("ui.navigation.status" => "Status & about"));
-    private property <string> page-description: root.page == 0 ? (@tr("ui.page.projects_description" => "Pick up where you left off in VS Code.")) : root.page == 1 ? (@tr("ui.page.windows_description" => "Your everyday apps, one shortcut away.")) : root.page == 2 ? (@tr("ui.page.settings_description" => "Make the toolbox work your way.")) : root.page == 4 ? (@tr("ui.page.skills_description" => "Manage skills across your agents and keep them up to date.")) : root.page == 5 ? (@tr("ui.page.link_description" => "Share keyboard, mouse and clipboard across Linux, Windows and macOS over an encrypted Noise channel.")) : root.page == 6 ? (@tr("ui.page.screenshot_description" => "Live-desktop capture, vector annotations, offline OCR & QR, and always-on-top pins.")) : root.page == 7 ? (@tr("ui.page.emoji_description" => "Smart offline emoji search with pinyin, :shortcode:, colloquial aliases, and optional local semantic search.")) : root.page == 8 ? (@tr("ui.page.memos_description" => "Save frequently used text, code snippets, and images for instant search and one-key paste.")) : (@tr("ui.page.status_description" => "Check what is available on this device."));
+    private property <string> page-title: root.page == 0 ? (SharedMessages.recent-projects) : root.page == 1 ? (@tr("ui.navigation.windows" => "Window switcher")) : root.page == 2 ? (SharedMessages.settings) : root.page == 4 ? (SharedMessages.skills) : root.page == 5 ? (@tr("ui.navigation.link" => "Cross-machine link")) : root.page == 6 ? (SharedMessages.screenshot) : root.page == 7 ? (SharedMessages.emoji) : root.page == 8 ? (SharedMessages.memos) : root.page == 9 ? (SharedMessages.devtools) : (@tr("ui.navigation.status" => "Status & about"));
+    private property <string> page-description: root.page == 0 ? (@tr("ui.page.projects_description" => "Pick up where you left off in VS Code.")) : root.page == 1 ? (@tr("ui.page.windows_description" => "Your everyday apps, one shortcut away.")) : root.page == 2 ? (@tr("ui.page.settings_description" => "Make the toolbox work your way.")) : root.page == 4 ? (@tr("ui.page.skills_description" => "Manage skills across your agents and keep them up to date.")) : root.page == 5 ? (@tr("ui.page.link_description" => "Share keyboard, mouse and clipboard across Linux, Windows and macOS over an encrypted Noise channel.")) : root.page == 6 ? (@tr("ui.page.screenshot_description" => "Live-desktop capture, vector annotations, offline OCR & QR, and always-on-top pins.")) : root.page == 7 ? (@tr("ui.page.emoji_description" => "Smart offline emoji search with pinyin, :shortcode:, colloquial aliases, and optional local semantic search.")) : root.page == 8 ? (@tr("ui.page.memos_description" => "Save frequently used text, code snippets, and images for instant search and one-key paste.")) : root.page == 9 ? (@tr("ui.page.devtools_description" => "Offline developer utilities in an independent resizable window with pinyin search and smart clipboard detection.")) : (@tr("ui.page.status_description" => "Check what is available on this device."));
 
     public function focus-page() {
         if root.confirm-visible { confirm-cancel.focus(); }
@@ -1206,6 +1210,7 @@ export component AppWindow inherits Window {
                     else if root.page == 6 { screenshot-page-card.focus-shortcut(); }
                     else if root.page == 7 { emoji-page-card.focus-shortcut(); }
                     else if root.page == 8 { memos-page.focus-search(); }
+                    else if root.page == 9 { devtools-page-card.focus-shortcut(); }
                     return accept;
                 }
                 if event.text == "k" || event.text == "K" { root.navigate(0); search.focus(); return accept; }
@@ -1213,7 +1218,7 @@ export component AppWindow inherits Window {
                 if event.text == "s" || event.text == "S" {
                     if root.loaded && !root.saving {
                         if root.page == 1 && root.editing && root.profile-dirty { root.save-profile(); }
-                        else if (root.page == 2 || root.page == 5 || root.page == 6 || root.page == 7) && root.settings-dirty { root.save-settings(); }
+                        else if (root.page == 2 || root.page == 5 || root.page == 6 || root.page == 7 || root.page == 9) && root.settings-dirty { root.save-settings(); }
                     }
                     return accept;
                 }
@@ -1226,6 +1231,7 @@ export component AppWindow inherits Window {
                 if event.text == "7" { root.navigate(6); return accept; }
                 if event.text == "8" { root.navigate(7); return accept; }
                 if event.text == "9" { root.navigate(8); return accept; }
+                if event.text == "0" { root.navigate(9); return accept; }
             }
             if root.page == 0 && (search.has-focus || project-keys.has-focus) && !root.blocked {
                 if event.text == Key.DownArrow { root.move-project(1); return accept; }
@@ -1260,14 +1266,22 @@ export component AppWindow inherits Window {
                     }
                     Rectangle { height: 14px; }
                     SectionLabel { visible: !root.compact-navigation; text: @tr("ui.main.workspace" => "WORKSPACE"); height: 22px; }
-                    NavButton { text: SharedMessages.recent-projects; shortcut: "1"; compact: root.compact-navigation; icon: @image-url("icons/folder.svg"); selected: root.page == 0; clicked => { root.navigate(0); } }
-                    NavButton { text: @tr("ui.navigation.windows" => "Window switcher"); shortcut: "2"; compact: root.compact-navigation; icon: @image-url("icons/windows.svg"); selected: root.page == 1; dirty: root.profile-dirty; clicked => { root.navigate(1); } }
-                    NavButton { text: SharedMessages.skills; shortcut: "5"; compact: root.compact-navigation; icon: @image-url("icons/code.svg"); selected: root.page == 4; clicked => { root.navigate(4); } }
-                    NavButton { text: @tr("ui.navigation.link" => "Cross-machine link"); shortcut: "6"; compact: root.compact-navigation; icon: @image-url("icons/clipboard.svg"); selected: root.page == 5; clicked => { root.navigate(5); } }
-                    NavButton { text: SharedMessages.screenshot; shortcut: "7"; compact: root.compact-navigation; icon: @image-url("icons/screenshot.svg"); selected: root.page == 6; clicked => { root.navigate(6); } }
-                    NavButton { text: SharedMessages.emoji; shortcut: "8"; compact: root.compact-navigation; icon: @image-url("icons/emoji.svg"); selected: root.page == 7; clicked => { root.navigate(7); } }
-                    NavButton { text: SharedMessages.memos; shortcut: "9"; compact: root.compact-navigation; icon: @image-url("icons/memo.svg"); selected: root.page == 8; clicked => { root.navigate(8); } }
-                    Rectangle { vertical-stretch: 1; }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        horizontal-scrollbar-policy: always-off;
+                        VerticalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            NavButton { text: SharedMessages.recent-projects; shortcut: "1"; compact: root.compact-navigation; icon: @image-url("icons/folder.svg"); selected: root.page == 0; clicked => { root.navigate(0); } }
+                            NavButton { text: @tr("ui.navigation.windows" => "Window switcher"); shortcut: "2"; compact: root.compact-navigation; icon: @image-url("icons/windows.svg"); selected: root.page == 1; dirty: root.profile-dirty; clicked => { root.navigate(1); } }
+                            NavButton { text: SharedMessages.skills; shortcut: "5"; compact: root.compact-navigation; icon: @image-url("icons/code.svg"); selected: root.page == 4; clicked => { root.navigate(4); } }
+                            NavButton { text: @tr("ui.navigation.link" => "Cross-machine link"); shortcut: "6"; compact: root.compact-navigation; icon: @image-url("icons/clipboard.svg"); selected: root.page == 5; clicked => { root.navigate(5); } }
+                            NavButton { text: SharedMessages.screenshot; shortcut: "7"; compact: root.compact-navigation; icon: @image-url("icons/screenshot.svg"); selected: root.page == 6; clicked => { root.navigate(6); } }
+                            NavButton { text: SharedMessages.emoji; shortcut: "8"; compact: root.compact-navigation; icon: @image-url("icons/emoji.svg"); selected: root.page == 7; clicked => { root.navigate(7); } }
+                            NavButton { text: SharedMessages.memos; shortcut: "9"; compact: root.compact-navigation; icon: @image-url("icons/memo.svg"); selected: root.page == 8; clicked => { root.navigate(8); } }
+                            NavButton { text: SharedMessages.devtools; shortcut: "0"; compact: root.compact-navigation; icon: @image-url("icons/devtools.svg"); selected: root.page == 9; clicked => { root.navigate(9); } }
+                        }
+                    }
                     SectionLabel { visible: !root.compact-navigation; text: @tr("ui.main.preferences" => "PREFERENCES"); height: 22px; }
                     NavButton { text: SharedMessages.settings; shortcut: "3"; compact: root.compact-navigation; icon: @image-url("icons/settings.svg"); selected: root.page == 2; dirty: root.settings-dirty; clicked => { root.navigate(2); } }
                     NavButton { text: @tr("ui.navigation.status" => "Status & about"); shortcut: "4"; compact: root.compact-navigation; icon: @image-url("icons/activity.svg"); selected: root.page == 3; clicked => { root.navigate(3); } }
@@ -1697,7 +1711,7 @@ export component AppWindow inherits Window {
                                     NavButton { text: SharedMessages.screenshot; icon: @image-url("icons/screenshot.svg"); selected: !root.settings-searching && root.settings-category == 6; clicked => { root.show-settings-category(6); } }
                                     NavButton { text: SharedMessages.emoji; icon: @image-url("icons/emoji.svg"); selected: !root.settings-searching && root.settings-category == 7; clicked => { root.show-settings-category(7); } }
                                     NavButton { text: SharedMessages.memos; icon: @image-url("icons/memo.svg"); selected: !root.settings-searching && root.settings-category == 8; clicked => { root.show-settings-category(8); } }
-                                    NavButton { text: SharedMessages.devtools; icon: @image-url("icons/code.svg"); selected: !root.settings-searching && root.settings-category == 9; clicked => { root.show-settings-category(9); } }
+                                    NavButton { text: SharedMessages.devtools; icon: @image-url("icons/devtools.svg"); selected: !root.settings-searching && root.settings-category == 9; clicked => { root.show-settings-category(9); } }
                                     Rectangle { vertical-stretch: 1; }
                                 }
                                 settings-scroll := ScrollView {
@@ -2059,6 +2073,7 @@ export component AppWindow inherits Window {
                                             }
                                             HorizontalLayout {
                                                 spacing: 8px;
+                                                ActionButton { text: @tr("ui.settings.open_devtools_page" => "Open DevTools page"); subtle: true; enabled: !root.saving; clicked => { root.navigate(9); } }
                                                 ActionButton { text: @tr("ui.settings.open_devtools" => "Open DevTools"); primary: true; enabled: root.loaded && !root.saving; clicked => { root.open-devtools(); } }
                                                 Rectangle { horizontal-stretch: 1; }
                                             }
@@ -2411,6 +2426,76 @@ export component AppWindow inherits Window {
                                             SettingRow {
                                                 title: @tr("ui.emoji.guide_output_title" => "Insert, copy, multi-pick & context");
                                                 description: @tr("ui.emoji.guide_output_desc" => "Enter inserts/copies · Shift+Enter copies only · Alt+Enter keeps the picker open for multiple picks · Right-click to favorite, copy :shortcode:/U+XXXX, or pick skin tones.");
+                                            }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        height: 40px; spacing: 10px;
+                                        VerticalLayout { width: 6px; alignment: center; Rectangle { height: 6px; border-radius: 3px; background: root.settings-dirty ? Theme.warning : Theme.success; } }
+                                        Caption { text: root.settings-dirty ? (@tr("ui.main.you_have_unsaved_changes" => "You have unsaved changes")) : (@tr("ui.main.all_changes_saved" => "All changes saved")); horizontal-stretch: 1; }
+                                        ActionButton { text: @tr("ui.action.discard" => "Discard"); subtle: true; enabled: root.settings-dirty && !root.saving; clicked => { root.reset-settings(); } }
+                                        ActionButton { text: root.saving ? (@tr("ui.status.saving" => "Saving…")) : (@tr("ui.main.save_settings" => "Save settings")); enabled: root.loaded && root.settings-dirty && !root.saving; primary: true; clicked => { root.save-settings(); } }
+                                    }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            visible: root.page == 9;
+                            spacing: 14px;
+                            HorizontalLayout {
+                                height: 34px; spacing: 10px;
+                                SectionLabel { text: @tr("ui.devtools.workspace_section" => "DEVELOPER TOOLS"); }
+                                Caption {
+                                    text: root.setting-devtools-enabled
+                                        ? (root.setting-devtools-hotkey == "" ? SharedMessages.enabled : root.setting-devtools-hotkey)
+                                        : SharedMessages.disabled;
+                                    color: root.setting-devtools-enabled ? Theme.secondary : Theme.muted;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                ActionButton { text: @tr("ui.settings.open_devtools" => "Open DevTools"); primary: true; with-icon: true; icon: @image-url("icons/devtools.svg"); enabled: root.loaded && !root.saving; clicked => { root.open-devtools(); } }
+                            }
+                            ScrollView {
+                                vertical-stretch: 1;
+                                horizontal-scrollbar-policy: always-off;
+                                VerticalLayout {
+                                    padding-right: 8px; spacing: 12px;
+                                    devtools-page-card := DevToolsSettingsCard {
+                                        devtools-enabled <=> root.setting-devtools-enabled;
+                                        hotkey <=> root.setting-devtools-hotkey;
+                                        hotkey-error: root.setting-devtools-hotkey-error;
+                                        recording: root.shortcut-recording == 6;
+                                        starting: root.shortcut-pending == 6;
+                                        auto-detect-clipboard <=> root.setting-devtools-auto-detect;
+                                        editable: root.loaded && !root.saving;
+                                        changed => { root.settings-changed(); }
+                                        record-shortcut => { root.start-shortcut(root.shortcut-recording == 6 || root.shortcut-pending == 6 ? 0 : 6); }
+                                    }
+                                    Card {
+                                        VerticalLayout {
+                                            spacing: 0px;
+                                            VerticalLayout {
+                                                padding-left: 14px; padding-right: 14px; padding-top: 12px; padding-bottom: 8px;
+                                                SectionLabel { text: @tr("ui.devtools.included_section" => "BUILT-IN UTILITIES (13)"); }
+                                            }
+                                            Divider {}
+                                            SettingRow {
+                                                title: @tr("ui.devtools.guide_format_title" => "Format, codecs & URL");
+                                                description: @tr("ui.devtools.guide_format_desc" => "JSON/TOML formatting, minification, key sorting and escaping; Base64, Base64URL, URL percent-encoding & query breakdown, Unicode, HTML entities, Hex, and Gzip+Base64.");
+                                            }
+                                            Divider {}
+                                            SettingRow {
+                                                title: @tr("ui.devtools.guide_crypto_title" => "Hash, HMAC, JWT & timestamps");
+                                                description: @tr("ui.devtools.guide_crypto_desc" => "Live MD5, SHA-1/256/384/512, BLAKE2b-256, CRC32 & HMAC; JWT Header/Payload inspector with expiry badges; Unix s/ms/µs/ns, ISO-8601 and RFC 2822 conversions.");
+                                            }
+                                            Divider {}
+                                            SettingRow {
+                                                title: @tr("ui.devtools.guide_text_title" => "Regex, diff, generators & text");
+                                                description: @tr("ui.devtools.guide_text_desc" => "Regex matches, capture groups & replacement preview; line diff with unified export; UUID v4/v7, passwords & tokens; naming-case matrix and line transforms.");
+                                            }
+                                            Divider {}
+                                            SettingRow {
+                                                title: @tr("ui.devtools.guide_net_title" => "Number base, IP/CIDR, color & QR code");
+                                                description: @tr("ui.devtools.guide_net_desc" => "Up to 128-bit base conversion; IPv4/IPv6 CIDR subnetting; HEX/RGB/HSL/OKLCH with WCAG contrast; offline QR code generator with PNG copy & save.");
                                             }
                                         }
                                     }
