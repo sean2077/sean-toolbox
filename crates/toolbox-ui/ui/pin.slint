@@ -56,6 +56,7 @@ export component PinWindow inherits Window {
     callback scroll-zoom(int, float, bool);
     callback copy-pin(int);
     callback save-pin(int);
+    callback save-pin-to-memo(int);
     callback ocr-pin(int);
     callback reset-zoom(int);
     callback set-opacity(int, float);
@@ -187,6 +188,7 @@ export component PinWindow inherits Window {
                 spacing: 2px;
                 PinMenuItem { label: @tr("ui.pin.copy" => "Copy image"); clicked => { root.menu-visible = false; root.copy-pin(root.pin-id); } }
                 PinMenuItem { label: @tr("ui.pin.save" => "Save as…"); clicked => { root.menu-visible = false; root.save-pin(root.pin-id); } }
+                PinMenuItem { label: @tr("ui.pin.save_memo" => "Save to memo quick-paste"); clicked => { root.menu-visible = false; root.save-pin-to-memo(root.pin-id); } }
                 PinMenuItem { label: @tr("ui.pin.ocr" => "OCR / QR"); clicked => { root.menu-visible = false; root.ocr-pin(root.pin-id); } }
                 PinMenuItem { label: @tr("ui.pin.reset_zoom" => "Reset 100%"); clicked => { root.menu-visible = false; root.reset-zoom(root.pin-id); } }
                 Rectangle { height: 1px; background: #FFFFFF22; }

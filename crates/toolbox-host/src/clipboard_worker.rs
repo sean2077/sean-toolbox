@@ -1,13 +1,50 @@
 //! Host-side lifecycle for the clipboard bridge.
 
-use std::path::{Path, PathBuf};
-use toolbox_clipboard::{Handle, Role, Settings, Status};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+use toolbox_clipboard::{Handle, Role, Settings, Status, Suppressor};
 use toolbox_core::{ClipboardStatus, ClipboardSyncConfig, ClipboardTransfer};
+
+/// Shared slot letting other host workers suppress cross-machine clipboard
+/// broadcasts for sensitive or local-only content without blocking the main loop.
+#[derive(Clone, Default)]
+pub struct ClipboardSuppressor {
+    inner: Arc<Mutex<Option<Suppressor>>>,
+}
+
+impl ClipboardSuppressor {
+    pub fn suppress_text(&self, text: &str) {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = guard.as_ref() {
+            s.suppress_local_content(toolbox_clipboard::model::ClipboardContent {
+                text: Some(text.to_owned()),
+                ..Default::default()
+            });
+        }
+    }
+
+    pub fn suppress_image_png(&self, png: &[u8]) {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = guard.as_ref() {
+            s.suppress_local_content(toolbox_clipboard::model::ClipboardContent {
+                image: Some(png.to_vec()),
+                ..Default::default()
+            });
+        }
+    }
+
+    fn set(&self, suppressor: Option<Suppressor>) {
+        *self.inner.lock().unwrap_or_else(|e| e.into_inner()) = suppressor;
+    }
+}
 
 pub struct ClipboardWorker {
     config_path: PathBuf,
     current: Option<ClipboardSyncConfig>,
     handle: Option<Handle>,
+    suppressor: ClipboardSuppressor,
     last_error: Option<String>,
     reported_error: bool,
 }
@@ -18,11 +55,16 @@ impl ClipboardWorker {
             config_path: config_path.to_owned(),
             current: None,
             handle: None,
+            suppressor: ClipboardSuppressor::default(),
             last_error: None,
             reported_error: false,
         };
         worker.apply(config);
         worker
+    }
+
+    pub fn suppressor(&self) -> ClipboardSuppressor {
+        self.suppressor.clone()
     }
 
     /// Start, stop or restart the bridge when the clipboard section changes.
@@ -61,12 +103,16 @@ impl ClipboardWorker {
             silence_timeout: std::time::Duration::from_secs(45),
         };
         match toolbox_clipboard::start(settings) {
-            Ok(handle) => self.handle = Some(handle),
+            Ok(handle) => {
+                self.suppressor.set(Some(handle.suppressor()));
+                self.handle = Some(handle);
+            }
             Err(error) => self.last_error = Some(error),
         }
     }
 
     pub fn stop(&mut self) {
+        self.suppressor.set(None);
         if let Some(mut handle) = self.handle.take() {
             handle.stop();
         }

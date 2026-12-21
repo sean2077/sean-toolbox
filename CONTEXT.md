@@ -87,3 +87,7 @@ _Equivalent (en)_: daily update
 **贴图置顶（pin window）**：
 由截图覆盖层生成的无边框置顶浮窗（标题前缀 `Sean Toolbox · Pin`），用于在屏幕最前对照参考截图，支持多窗口、缩放、透明度调节、拖拽与离线识别。
 _Equivalent (en)_: pin window, pinned screenshot
+
+**备忘快贴（memo quick-paste）**：
+面向高频常用文本、代码片段和图片的轻量收藏与一键快贴模块（`toolbox-memos`）。通过单个全局快捷键唤出置顶浮动面板（标题前缀 `Sean Toolbox · `），支持剪贴板直录、多标签与中文拼音检索、Frecency 排序、动态模板变量、代码语法高亮、软删除回收站，以及复用本机 Git 的 GitHub 私有仓库程序化无冲突同步。
+_Equivalent (en)_: memo quick-paste, memo panel

@@ -17,8 +17,8 @@ use std::{
     thread,
 };
 use toolbox_core::{
-    ClipboardCommand, Config, HostCommand, Response, ShortcutCaptureAction, UiPage, UiRequest,
-    skills::SkillsCommand,
+    ClipboardCommand, Config, HostCommand, MemoCommand, Response, ShortcutCaptureAction, UiPage,
+    UiRequest, skills::SkillsCommand,
 };
 use toolbox_i18n::messages;
 use toolbox_projects::ProjectItem;
@@ -108,6 +108,9 @@ pub enum Work {
     SetClipboardSuspended(bool),
     GetSkills,
     Skills(SkillsCommand),
+    GetMemos,
+    Memo(MemoCommand),
+    InspectClipboardForMemo,
     ShortcutCapture {
         token: u64,
         action: ShortcutCaptureAction,
@@ -152,6 +155,13 @@ pub enum Event {
     Status(Result<Response, String>),
     SkillsLoaded(Result<Response, String>),
     SkillsSubmitted(Result<Response, String>),
+    MemosResponse(Result<Response, String>),
+    ClipboardCandidate(Option<crate::memos::ClipboardCandidate>),
+    MemoImagePicked(Option<String>),
+    MemoBackupPathPicked {
+        path: Option<String>,
+        action: crate::memos::MemoBackupAction,
+    },
     ShortcutCapture {
         token: u64,
         action: ShortcutCaptureAction,
@@ -371,6 +381,30 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
             Work::Skills(command) => Event::SkillsSubmitted(
                 toolbox_ipc::call(HostCommand::Skills(command)).and_then(successful),
             ),
+            Work::GetMemos => {
+                Event::MemosResponse(toolbox_ipc::call(HostCommand::GetMemos).and_then(successful))
+            }
+            Work::Memo(command) => {
+                // Memo commands like Git sync or Wayland portal auth may take several
+                // seconds; run them on a short-lived thread so main IPC stays responsive.
+                let _ = thread::Builder::new()
+                    .name("toolbox-ui-memo".into())
+                    .spawn(move || {
+                        let res =
+                            toolbox_ipc::call(HostCommand::Memo(command)).and_then(successful);
+                        crate::post(Event::MemosResponse(res));
+                    });
+                continue;
+            }
+            Work::InspectClipboardForMemo => {
+                let _ = thread::Builder::new()
+                    .name("toolbox-ui-memo-clip".into())
+                    .spawn(move || {
+                        let candidate = crate::memos::read_clipboard_candidate();
+                        crate::post(Event::ClipboardCandidate(candidate));
+                    });
+                continue;
+            }
             Work::ImportFile(path) => Event::Imported(import_file_at(&path).map(Some)),
             Work::ExportFile(path) => Event::Exported(export_file_at(path).map(Some)),
             Work::RequestScreenshot(request_id) => Event::ScreenshotRequested {

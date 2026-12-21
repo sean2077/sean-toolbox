@@ -9,6 +9,7 @@ use toolbox_core::{Config, HotkeySpec, Platform};
 pub enum Binding {
     Launcher,
     Screenshot,
+    Memos,
     Profile(String),
 }
 
@@ -220,6 +221,10 @@ fn desired(config: &Config) -> Result<Bindings, String> {
     if config.screenshot.enabled && !config.screenshot.hotkey.is_empty() {
         let screenshot = native_key(&config.screenshot.hotkey)?;
         keys.insert(screenshot.id(), (screenshot, Binding::Screenshot));
+    }
+    if config.memos.enabled && !config.memos.hotkey.is_empty() {
+        let memos = native_key(&config.memos.hotkey)?;
+        keys.insert(memos.id(), (memos, Binding::Memos));
     }
     if config.windows.enabled {
         for profile in &config.windows.profiles {

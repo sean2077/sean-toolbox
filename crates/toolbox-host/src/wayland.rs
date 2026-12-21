@@ -24,6 +24,7 @@ const KWIN_COMPONENT: &str = "kwin";
 const ACTION_PREFIX: &str = "Sean Toolbox: ";
 const LAUNCHER_ACTION: &str = "Sean Toolbox: launcher";
 const SCREENSHOT_ACTION: &str = "Sean Toolbox: screenshot";
+const MEMOS_ACTION: &str = "Sean Toolbox: memos";
 const PROFILE_ACTION_PREFIX: &str = "Sean Toolbox: profile:";
 const LAUNCHER_RULE_GROUP: &str = "sean-toolbox-launcher-panel";
 const LAUNCHER_RULE_TITLE: &str = "Sean Toolbox · ";
@@ -508,11 +509,17 @@ pub fn render(config: &Config) -> String {
     } else {
         None
     };
+    let memos_key = if config.memos.enabled && !config.memos.hotkey.is_empty() {
+        Some(qt_shortcut_string(&config.memos.hotkey))
+    } else {
+        None
+    };
     let launcher = serde_json::to_string(&launcher_key).unwrap_or_else(|_| "null".into());
     let screenshot = serde_json::to_string(&screenshot_key).unwrap_or_else(|_| "null".into());
+    let memos = serde_json::to_string(&memos_key).unwrap_or_else(|_| "null".into());
     let profiles = serde_json::to_string(&profiles).unwrap_or_else(|_| "[]".into());
     format!(
-        "const PROFILES = {profiles};\nconst LAUNCHER = {launcher};\nconst SCREENSHOT = {screenshot};\n{SCRIPT}"
+        "const PROFILES = {profiles};\nconst LAUNCHER = {launcher};\nconst SCREENSHOT = {screenshot};\nconst MEMOS = {memos};\n{SCRIPT}"
     )
 }
 
@@ -553,6 +560,23 @@ pub fn desired_bindings(config: &Config) -> Vec<ShortcutBinding> {
         bindings.push(ShortcutBinding {
             action: SCREENSHOT_ACTION.into(),
             friendly: "Sean Toolbox: screenshot".into(),
+            keys: Vec::new(),
+            optional: true,
+        });
+    }
+    if config.memos.enabled && !config.memos.hotkey.is_empty() {
+        if let Some(keys) = qt_keys(&config.memos.hotkey) {
+            bindings.push(ShortcutBinding {
+                action: MEMOS_ACTION.into(),
+                friendly: "Sean Toolbox: memos".into(),
+                keys,
+                optional: false,
+            });
+        }
+    } else {
+        bindings.push(ShortcutBinding {
+            action: MEMOS_ACTION.into(),
+            friendly: "Sean Toolbox: memos".into(),
             keys: Vec::new(),
             optional: true,
         });
@@ -1089,7 +1113,13 @@ mod tests {
     fn desired_bindings_mirror_the_generated_script_and_projects_enabled() {
         let mut config = Config::default();
         let bindings = desired_bindings(&config);
-        assert_eq!(bindings.len(), 5);
+        assert_eq!(bindings.len(), 6);
+        let memos = bindings
+            .iter()
+            .find(|binding| binding.action == MEMOS_ACTION)
+            .unwrap();
+        assert!(memos.keys.is_empty());
+        assert!(memos.optional);
         let launcher = bindings
             .iter()
             .find(|binding| binding.action == LAUNCHER_ACTION)

@@ -1,10 +1,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod auto_paste;
 mod autostart;
 mod clipboard_worker;
 #[cfg(any(windows, test))]
 mod focus_watch;
 mod hotkeys;
+mod memos_worker;
 mod runtime;
 mod shortcut_capture;
 mod skills_worker;
@@ -19,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use toolbox_core::{
-    ClipboardCommand, HostCommand, Response, UiPage,
+    ClipboardCommand, HostCommand, MemoCommand, MemoDraft, MemoKind, Response, UiPage,
     skills::SkillsCommand,
     storage::{ConfigStore, default_config_path},
 };
@@ -68,7 +70,7 @@ fn start(args: &[String]) -> Result<(), String> {
     let command = match args.first().map(String::as_str) {
         Some("--help" | "-h" | "help") => {
             println!(
-                "Sean Toolbox — 个人工具箱\n\nsean-toolbox                              打开主界面（窗口切换页）\nsean-toolbox show [projects|windows|settings|diagnostics|skills|clipboard]\n                                         默认打开主界面（窗口切换页）\nsean-toolbox --background                 常驻托盘，不打开界面\nsean-toolbox toggle <profile-id>           切换应用窗口\nsean-toolbox launch <profile-id>           仅启动应用，不切换窗口\nsean-toolbox status                       输出 JSON 诊断\nsean-toolbox config                       输出当前配置与版本\nsean-toolbox config-path                  输出配置路径\nsean-toolbox skills [list|status|update|discover]\nsean-toolbox skills daily on|off           每日自动更新 Skills\nsean-toolbox skills deploy symlink|copy     设置默认部署方式\nsean-toolbox clipboard status|clear-cache|pause|resume|keygen\n                                         管理跨机剪贴板同步\nsean-toolbox quit                         退出宿主与界面\nsean-toolbox --version\n\n首次默认热键：Ctrl+Alt+Space；VS Code F4、Chrome F5。WezTerm 默认不绑键，由 quake 下拉或托盘切换。\n配置可在界面修改。两份可执行文件必须保留在同一目录。"
+                "Sean Toolbox — 个人工具箱\n\nsean-toolbox                              打开主界面（窗口切换页）\nsean-toolbox show [projects|windows|settings|diagnostics|skills|clipboard|memos|memos-manager]\n                                         默认打开主界面（窗口切换页）\nsean-toolbox --background                 常驻托盘，不打开界面\nsean-toolbox toggle <profile-id>           切换应用窗口\nsean-toolbox launch <profile-id>           仅启动应用，不切换窗口\nsean-toolbox status                       输出 JSON 诊断\nsean-toolbox config                       输出当前配置与版本\nsean-toolbox config-path                  输出配置路径\nsean-toolbox skills [list|status|update|discover]\nsean-toolbox skills daily on|off           每日自动更新 Skills\nsean-toolbox skills deploy symlink|copy     设置默认部署方式\nsean-toolbox clipboard status|clear-cache|pause|resume|keygen\n                                         管理跨机剪贴板同步\nsean-toolbox memo [status|sync|add [text] [--title T] [--tag TAG]... [--code LANG] [--file PATH] [--image PATH] [--sensitive] [--local] [--pin] [--template]]\n                                         管理备忘快贴与同步\nsean-toolbox quit                         退出宿主与界面\nsean-toolbox --version\n\n首次默认热键：Ctrl+Alt+Space；VS Code F4、Chrome F5。WezTerm 默认不绑键，由 quake 下拉或托盘切换。\n配置可在界面修改。两份可执行文件必须保留在同一目录。"
             );
             return Ok(());
         }
@@ -86,6 +88,7 @@ fn start(args: &[String]) -> Result<(), String> {
             args.get(1).map(String::as_str).unwrap_or("windows"),
         )?),
         Some("screenshot") if args.len() == 1 => HostCommand::Show(UiPage::Screenshot),
+        Some("memo") => parse_memo_command(&args[1..])?,
         Some("toggle") if args.len() == 2 => HostCommand::Toggle {
             id: args[1].clone(),
         },
@@ -190,6 +193,8 @@ fn parse_page(page: &str) -> Result<UiPage, String> {
         "skills" => Ok(UiPage::Skills),
         "clipboard" => Ok(UiPage::Clipboard),
         "screenshot" => Ok(UiPage::Screenshot),
+        "memos" => Ok(UiPage::Memos),
+        "memos-manager" => Ok(UiPage::MemosManager),
         _ => Err(format!("Unknown page: {page}")),
     }
 }
@@ -221,6 +226,84 @@ fn parse_skills_command(args: &[String]) -> Result<HostCommand, String> {
         },
         _ => Err(
             "Usage: sean-toolbox skills [list|status|update|discover|daily on|off|deploy symlink|copy]"
+                .into(),
+        ),
+    }
+}
+
+fn parse_memo_command(args: &[String]) -> Result<HostCommand, String> {
+    match args.first().map(String::as_str) {
+        None => Ok(HostCommand::Show(UiPage::Memos)),
+        Some("status") if args.len() == 1 => Ok(HostCommand::GetMemos),
+        Some("sync") if args.len() == 1 => Ok(HostCommand::Memo(MemoCommand::SyncNow)),
+        Some("add") => {
+            let mut draft = MemoDraft {
+                kind: MemoKind::Text,
+                dedup: true,
+                ..Default::default()
+            };
+            let mut text_parts: Vec<String> = Vec::new();
+            let mut text_file: Option<String> = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--title" | "-t" => {
+                        i += 1;
+                        draft.title = args.get(i).ok_or("--title requires a value")?.clone();
+                    }
+                    "--tag" | "-g" => {
+                        i += 1;
+                        draft
+                            .tags
+                            .push(args.get(i).ok_or("--tag requires a value")?.clone());
+                    }
+                    "--code" | "-c" => {
+                        i += 1;
+                        draft.kind = MemoKind::Code;
+                        draft.language = Some(args.get(i).ok_or("--code requires a language")?.clone());
+                    }
+                    "--file" | "-f" => {
+                        i += 1;
+                        text_file = Some(args.get(i).ok_or("--file requires a path")?.clone());
+                    }
+                    "--image" | "-i" => {
+                        i += 1;
+                        draft.kind = MemoKind::Image;
+                        draft.image_path = Some(args.get(i).ok_or("--image requires a path")?.clone());
+                    }
+                    "--sensitive" => draft.sensitive = true,
+                    "--local" => draft.local_only = true,
+                    "--pin" => draft.pinned = true,
+                    "--template" => draft.expand_template = true,
+                    "--no-dedup" => draft.dedup = false,
+                    other if other.starts_with('-') => {
+                        return Err(format!("Unknown memo add flag: {other}"));
+                    }
+                    other => text_parts.push(other.to_owned()),
+                }
+                i += 1;
+            }
+            if draft.kind != MemoKind::Image {
+                if let Some(path) = text_file {
+                    draft.content = fs::read_to_string(&path)
+                        .map_err(|e| format!("Cannot read {path}: {e}"))?;
+                } else if !text_parts.is_empty() {
+                    draft.content = text_parts.join(" ");
+                } else {
+                    use std::io::Read;
+                    let mut buf = String::new();
+                    std::io::stdin()
+                        .read_to_string(&mut buf)
+                        .map_err(|e| format!("Cannot read stdin: {e}"))?;
+                    draft.content = buf;
+                }
+            }
+            Ok(HostCommand::Memo(MemoCommand::Create {
+                draft: Box::new(draft),
+            }))
+        }
+        _ => Err(
+            "Usage: sean-toolbox memo [status|sync|add [text] [--title T] [--tag TAG]... [--code LANG] [--file PATH] [--image PATH] [--sensitive] [--local] [--pin] [--template]]"
                 .into(),
         ),
     }

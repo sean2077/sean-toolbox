@@ -1617,10 +1617,19 @@ pub const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(5);
 /// 10 seconds for a newly launched application window to appear.
 pub const TOGGLE_RPC_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Extended RPC timeout for long-running memo operations (Git sync, ZIP import/export, portal auth).
+pub const MEMO_LONG_RPC_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Return the bounded RPC timeout appropriate for `command`.
 pub fn command_timeout(command: &toolbox_core::HostCommand) -> Duration {
     match command {
         toolbox_core::HostCommand::Toggle { .. } => TOGGLE_RPC_TIMEOUT,
+        toolbox_core::HostCommand::Memo(
+            toolbox_core::MemoCommand::SyncNow
+            | toolbox_core::MemoCommand::AuthorizeAutoPaste
+            | toolbox_core::MemoCommand::Import { .. }
+            | toolbox_core::MemoCommand::Export { .. },
+        ) => MEMO_LONG_RPC_TIMEOUT,
         _ => DEFAULT_RPC_TIMEOUT,
     }
 }

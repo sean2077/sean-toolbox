@@ -273,6 +273,49 @@ pub fn screenshot_shortcut_problem(
     None
 }
 
+/// Validate the memo quick-paste global shortcut against active launcher, screenshot, and profile bindings.
+pub fn memos_shortcut_problem(
+    value: &str,
+    config: &Config,
+    active: bool,
+) -> Option<toolbox_i18n::Message> {
+    if value.trim().is_empty() {
+        return None;
+    }
+    let Ok(key) = HotkeySpec::parse(value) else {
+        return Some(messages::shortcut_supported_keys());
+    };
+    if !active {
+        return None;
+    }
+    let canonical = key.canonical();
+    if config.projects.enabled
+        && HotkeySpec::parse(&config.projects.hotkey)
+            .is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_launcher());
+    }
+    if config.screenshot.enabled
+        && !config.screenshot.hotkey.is_empty()
+        && HotkeySpec::parse(&config.screenshot.hotkey)
+            .is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_screenshot());
+    }
+    if config.windows.enabled {
+        for profile in &config.windows.profiles {
+            if profile.enabled
+                && profile.platform == Platform::current()
+                && HotkeySpec::parse(&profile.hotkey)
+                    .is_ok_and(|other| other.canonical() == canonical)
+            {
+                return Some(messages::shortcut_conflict_app(&profile.name));
+            }
+        }
+    }
+    None
+}
+
 #[derive(Clone, Debug)]
 pub struct ImportedConfig {
     pub profiles: Vec<AppProfile>,
@@ -551,6 +594,7 @@ pub fn page_index(page: UiPage) -> i32 {
         UiPage::Skills => 4,
         UiPage::Clipboard => 5,
         UiPage::Screenshot => 6,
+        UiPage::Memos | UiPage::MemosManager => 7,
     }
 }
 pub fn page_from_index(index: i32) -> UiPage {
@@ -561,6 +605,7 @@ pub fn page_from_index(index: i32) -> UiPage {
         4 => UiPage::Skills,
         5 => UiPage::Clipboard,
         6 => UiPage::Screenshot,
+        7 => UiPage::MemosManager,
         _ => UiPage::Projects,
     }
 }

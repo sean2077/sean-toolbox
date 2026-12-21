@@ -66,6 +66,10 @@ function show_projects() {
     start_unit('sean-toolbox-show@projects.service');
 }
 
+function show_memos() {
+    start_unit('sean-toolbox-show@memos.service');
+}
+
 function is_window_on_current_desktop(w) {
     if (w.onAllDesktops) {
         return true;
@@ -293,6 +297,14 @@ if (SCREENSHOT !== null) {
                           'Sean Toolbox: screenshot',
                           screenshotKey, show_screenshot)) {
         log('could not register ' + screenshotKey + ' for screenshot');
+    }
+}
+
+if (MEMOS) {
+    if (!registerShortcut('Sean Toolbox: memos',
+                          'Sean Toolbox: memos',
+                          MEMOS, show_memos)) {
+        log('could not register ' + MEMOS + ' for memos');
     }
 }
 

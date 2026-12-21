@@ -214,6 +214,36 @@ impl Controller {
         }
     }
 
+    pub(crate) fn pin_save_to_memo(&self, pin_id: i32) {
+        let img = self
+            .state
+            .borrow()
+            .pins
+            .pins
+            .iter()
+            .find(|p| p.id == pin_id)
+            .map(|p| p.image.clone());
+        if let Some(img) = img {
+            let title = format!("Pin {}", toolbox_screenshot::io::local_timestamp_compact());
+            let tag = if matches!(self.locale(), toolbox_i18n::Locale::ZhCn) {
+                "贴图".to_owned()
+            } else {
+                "pin".to_owned()
+            };
+            match self.save_rgba_to_memo(&img, title, vec![tag]) {
+                Ok(()) => {
+                    let msg = if matches!(self.locale(), toolbox_i18n::Locale::ZhCn) {
+                        "已存入备忘快贴".into()
+                    } else {
+                        "Saved to memos".into()
+                    };
+                    self.show_pin_hud(pin_id, msg);
+                }
+                Err(err) => self.show_pin_hud(pin_id, err),
+            }
+        }
+    }
+
     pub(crate) fn pin_save_image(&self, pin_id: i32) {
         let img = self
             .state
@@ -390,6 +420,7 @@ fn connect_pin_callbacks(pin: &PinWindow) {
     pin.on_scroll_zoom(|id, delta, ctrl| with_controller(|c| c.pin_scroll_zoom(id, delta, ctrl)));
     pin.on_copy_pin(|id| with_controller(|c| c.pin_copy_image(id)));
     pin.on_save_pin(|id| with_controller(|c| c.pin_save_image(id)));
+    pin.on_save_pin_to_memo(|id| with_controller(|c| c.pin_save_to_memo(id)));
     pin.on_ocr_pin(|id| with_controller(|c| c.pin_run_ocr(id)));
     pin.on_reset_zoom(|id| with_controller(|c| c.pin_reset_zoom(id)));
     pin.on_set_opacity(|id, op| with_controller(|c| c.pin_set_opacity(id, op)));

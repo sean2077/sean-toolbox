@@ -4,6 +4,7 @@ use crate::{
     autostart,
     clipboard_worker::ClipboardWorker,
     hotkeys::{Binding, Hotkeys},
+    memos_worker::MemosWorker,
     shortcut_capture::ShortcutCapture,
     skills_worker::SkillsWorker,
     ui_process::UiProcess,
@@ -260,6 +261,7 @@ struct App {
     busy: HashSet<String>,
     ui: UiProcess,
     skills: SkillsWorker,
+    memos: MemosWorker,
     initial: Option<UiPage>,
     executable: PathBuf,
     pressed: HashSet<u32>,
@@ -354,6 +356,7 @@ impl App {
             }
         });
         let mut clipboard = ClipboardWorker::new(store.path(), &config.clipboard);
+        let memos = MemosWorker::new(store.path(), &config.memos, clipboard.suppressor());
         let clipboard_warnings = clipboard.take_warnings();
         #[cfg(target_os = "linux")]
         let screenshot_dbus = {
@@ -389,6 +392,7 @@ impl App {
             busy: HashSet::new(),
             ui,
             skills,
+            memos,
             initial,
             executable,
             pressed: HashSet::new(),
@@ -595,6 +599,7 @@ impl App {
         let language_changed = self.config.general.language != config.general.language;
         self.config = config;
         self.clipboard.apply(&self.config.clipboard);
+        self.memos.reconfigure(&self.config.memos);
         self.status.warnings.extend(self.clipboard.take_warnings());
         #[cfg(windows)]
         {
@@ -654,6 +659,7 @@ impl App {
             skills: None,
             shortcut_capture: None,
             clipboard: self.clipboard.status(),
+            memos: Some(self.memos.status()),
         }
     }
 
@@ -669,6 +675,14 @@ impl App {
                 skills: Some(self.skills.snapshot()),
                 ..Response::success("Skills status")
             },
+            HostCommand::GetMemos => Response {
+                memos: Some(self.memos.status()),
+                ..Response::success("Memo status")
+            },
+            HostCommand::Memo(command) => {
+                self.memos.submit(command, reply);
+                return;
+            }
             HostCommand::Clipboard(command) => match command {
                 ClipboardCommand::Status => self.response("Clipboard status", false),
                 ClipboardCommand::ClearCache => {
@@ -756,6 +770,7 @@ impl App {
             let menu = Menu::new();
             for (id, label) in [
                 ("screenshot", messages::common_screenshot().render(locale)),
+                ("memos", messages::common_memos().render(locale)),
                 (
                     "projects",
                     messages::common_recent_projects().render(locale),
@@ -885,6 +900,7 @@ impl ApplicationHandler<Event> for App {
                 let shortcut = match binding.as_ref() {
                     Some(Binding::Launcher) => Some(self.config.projects.hotkey.as_str()),
                     Some(Binding::Screenshot) => Some(self.config.screenshot.hotkey.as_str()),
+                    Some(Binding::Memos) => Some(self.config.memos.hotkey.as_str()),
                     Some(Binding::Profile(id)) => self
                         .config
                         .windows
@@ -910,6 +926,12 @@ impl ApplicationHandler<Event> for App {
                         }
                     }
                     Some(Binding::Screenshot) => {}
+                    Some(Binding::Memos) if self.config.memos.enabled => {
+                        if let Err(e) = self.show(UiPage::Memos) {
+                            self.status.last_action = e;
+                        }
+                    }
+                    Some(Binding::Memos) => {}
                     Some(Binding::Profile(id)) => self.toggle(&id, None),
                     None => {}
                 }
@@ -937,6 +959,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 let page = match event.id.0.as_str() {
                     "screenshot" => UiPage::Screenshot,
+                    "memos" => UiPage::Memos,
                     "projects" => UiPage::Projects,
                     "windows" => UiPage::Windows,
                     "settings" => UiPage::Settings,

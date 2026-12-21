@@ -1,3 +1,4 @@
+use crate::memos::MemosConfig;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -396,6 +397,7 @@ pub struct Config {
     pub ui: UiConfig,
     pub clipboard: ClipboardSyncConfig,
     pub screenshot: ScreenshotConfig,
+    pub memos: MemosConfig,
 }
 
 impl Default for Config {
@@ -408,6 +410,7 @@ impl Default for Config {
             ui: UiConfig::default(),
             clipboard: ClipboardSyncConfig::default(),
             screenshot: ScreenshotConfig::default(),
+            memos: MemosConfig::default(),
         }
     }
 }
@@ -458,6 +461,8 @@ struct GroupedConfig {
     clipboard: ClipboardSyncConfig,
     #[serde(default)]
     screenshot: ScreenshotConfig,
+    #[serde(default)]
+    memos: MemosConfig,
 }
 
 impl From<GroupedConfig> for Config {
@@ -470,6 +475,7 @@ impl From<GroupedConfig> for Config {
             ui: config.ui,
             clipboard: config.clipboard,
             screenshot: config.screenshot,
+            memos: config.memos,
         }
     }
 }
@@ -491,6 +497,8 @@ struct LegacyConfig {
     clipboard: ClipboardSyncConfig,
     #[serde(default)]
     screenshot: ScreenshotConfig,
+    #[serde(default)]
+    memos: MemosConfig,
 }
 
 impl Default for LegacyConfig {
@@ -509,6 +517,7 @@ impl Default for LegacyConfig {
             profiles: config.windows.profiles,
             clipboard: config.clipboard,
             screenshot: config.screenshot,
+            memos: config.memos,
         }
     }
 }
@@ -536,6 +545,7 @@ impl From<LegacyConfig> for Config {
             },
             clipboard: config.clipboard,
             screenshot: config.screenshot,
+            memos: config.memos,
         };
         // Version 1 files are the last flat layout; a missing version stays
         // invalid instead of being silently adopted.
@@ -590,6 +600,8 @@ pub enum ConfigError {
     LauncherShortcut(String),
     /// The screenshot shortcut does not parse; carries the parser reason.
     ScreenshotShortcut(String),
+    /// The memos shortcut does not parse; carries the parser reason.
+    MemosShortcut(String),
     /// A profile shortcut does not parse: profile id and parser reason.
     ProfileShortcut(String, String),
     QuakeDimensions(String),
@@ -601,6 +613,10 @@ pub enum ConfigError {
     InvalidVsCodePath,
     InvalidScreenshotSaveDir,
     InvalidOcrMirror,
+    InvalidMemosDataDir,
+    InvalidMemosSyncRepo,
+    InvalidMemosSyncBranch,
+    InvalidMemosSyncInterval,
     Clipboard(ClipboardConfigError),
 }
 
@@ -615,6 +631,7 @@ impl std::fmt::Display for ConfigError {
             Self::IdleTimeout => f.write_str("UI idle timeout must be between 0 and 3600 seconds"),
             Self::LauncherShortcut(error)
             | Self::ScreenshotShortcut(error)
+            | Self::MemosShortcut(error)
             | Self::ProfileShortcut(_, error) => f.write_str(error),
             Self::QuakeDimensions(id) => write!(
                 f,
@@ -628,6 +645,12 @@ impl std::fmt::Display for ConfigError {
             Self::InvalidVsCodePath => f.write_str("Invalid VS Code override"),
             Self::InvalidScreenshotSaveDir => f.write_str("Invalid screenshot save directory"),
             Self::InvalidOcrMirror => f.write_str("Invalid OCR mirror URL"),
+            Self::InvalidMemosDataDir => f.write_str("Invalid memos data directory"),
+            Self::InvalidMemosSyncRepo => f.write_str("Invalid memos sync repository URL"),
+            Self::InvalidMemosSyncBranch => f.write_str("Invalid memos sync branch"),
+            Self::InvalidMemosSyncInterval => {
+                f.write_str("Memos sync interval must be between 0 and 1440 minutes")
+            }
             Self::Clipboard(reason) => write!(f, "Clipboard: {reason}"),
         }
     }
@@ -671,6 +694,43 @@ impl Config {
                     self.screenshot.hotkey.clone(),
                 ));
             }
+        }
+        if !self.memos.hotkey.is_empty() {
+            let memo_key =
+                HotkeySpec::parse(&self.memos.hotkey).map_err(ConfigError::MemosShortcut)?;
+            if self.memos.enabled && !hotkeys.insert(memo_key.canonical()) {
+                return Err(ConfigError::DuplicateShortcut(self.memos.hotkey.clone()));
+            }
+        }
+        if self
+            .memos
+            .data_dir
+            .as_ref()
+            .is_some_and(|s| s.contains('\0') || s.len() > 4096)
+        {
+            return Err(ConfigError::InvalidMemosDataDir);
+        }
+        if self.memos.sync_repo_url.as_ref().is_some_and(|s| {
+            let trimmed = s.trim();
+            !trimmed.is_empty()
+                && (trimmed.len() > 512
+                    || trimmed.starts_with('-')
+                    || trimmed.bytes().any(|b| b == 0 || b.is_ascii_control()))
+        }) {
+            return Err(ConfigError::InvalidMemosSyncRepo);
+        }
+        let branch = self.memos.sync_branch.trim();
+        if branch.is_empty()
+            || branch.len() > 128
+            || branch.starts_with('-')
+            || branch.contains("..")
+            || branch.contains(' ')
+            || branch.bytes().any(|b| b == 0 || b.is_ascii_control())
+        {
+            return Err(ConfigError::InvalidMemosSyncBranch);
+        }
+        if self.memos.sync_interval_minutes > 1440 {
+            return Err(ConfigError::InvalidMemosSyncInterval);
         }
         if self
             .screenshot
@@ -1341,5 +1401,30 @@ mod tests {
         assert!(parsed.clipboard.enabled);
         assert_eq!(parsed.clipboard.role, ClipboardRole::Connect);
         assert_eq!(serde_json::to_value(&parsed).unwrap()["schema_version"], 2);
+    }
+
+    #[test]
+    fn memos_config_defaults_unbound_and_validates_fields() {
+        let mut config = Config::default();
+        assert!(config.memos.enabled);
+        assert!(config.memos.hotkey.is_empty());
+        assert_eq!(config.memos.sync_branch, "main");
+        assert_eq!(config.memos.sync_interval_minutes, 10);
+        assert!(config.check().is_ok());
+
+        config.memos.hotkey = config.projects.hotkey.clone();
+        assert!(matches!(
+            config.check(),
+            Err(ConfigError::DuplicateShortcut(_))
+        ));
+        config.memos.hotkey = "Ctrl+Alt+M".into();
+        assert!(config.check().is_ok());
+
+        config.memos.sync_branch = "bad..branch".into();
+        assert_eq!(config.check(), Err(ConfigError::InvalidMemosSyncBranch));
+        config.memos.sync_branch = "main".into();
+
+        config.memos.sync_interval_minutes = 2000;
+        assert_eq!(config.check(), Err(ConfigError::InvalidMemosSyncInterval));
     }
 }

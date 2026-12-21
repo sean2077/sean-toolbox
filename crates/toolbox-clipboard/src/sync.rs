@@ -8,6 +8,7 @@ use crate::model::ClipboardContent;
 use std::time::{Duration, Instant};
 
 pub const DEBOUNCE: Duration = Duration::from_millis(200);
+pub const SUPPRESS_LOCAL_TTL: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 struct Pending {
@@ -20,6 +21,7 @@ struct Pending {
 pub struct LoopGuard {
     last_sent: Option<String>,
     last_received: Option<String>,
+    suppressed_local: Option<(String, Instant)>,
     pending: Option<Pending>,
 }
 
@@ -43,6 +45,24 @@ impl LoopGuard {
         self.last_received = None;
     }
 
+    /// Suppress broadcasting a locally written sensitive/local-only payload for
+    /// a short TTL so it is never forwarded to the remote peer.
+    pub fn suppress_local(&mut self, content: &ClipboardContent, now: Instant) {
+        self.suppressed_local = Some((content.fingerprint(), now + SUPPRESS_LOCAL_TTL));
+        self.pending = None;
+    }
+
+    fn is_suppressed_local(&mut self, hash: &str, now: Instant) -> bool {
+        match &self.suppressed_local {
+            Some((suppressed, deadline)) if now <= *deadline => suppressed == hash,
+            Some(_) => {
+                self.suppressed_local = None;
+                false
+            }
+            None => false,
+        }
+    }
+
     pub fn last_sent(&self) -> Option<&str> {
         self.last_sent.as_deref()
     }
@@ -59,7 +79,10 @@ impl LoopGuard {
             return;
         }
         let hash = content.fingerprint();
-        if Some(&hash) == self.last_sent.as_ref() || Some(&hash) == self.last_received.as_ref() {
+        if Some(&hash) == self.last_sent.as_ref()
+            || Some(&hash) == self.last_received.as_ref()
+            || self.is_suppressed_local(&hash, now)
+        {
             self.pending = None;
             return;
         }
@@ -80,6 +103,7 @@ impl LoopGuard {
         let pending = self.pending.take()?;
         if Some(&pending.hash) == self.last_sent.as_ref()
             || Some(&pending.hash) == self.last_received.as_ref()
+            || self.is_suppressed_local(&pending.hash, now)
         {
             return None;
         }
@@ -100,6 +124,7 @@ impl LoopGuard {
     pub fn reset(&mut self) {
         self.last_sent = None;
         self.last_received = None;
+        self.suppressed_local = None;
         self.pending = None;
     }
 }
@@ -217,5 +242,21 @@ mod tests {
         guard.observe(text("x"), now);
         assert_eq!(guard.next_deadline(), Some(now + DEBOUNCE));
         sleep(Duration::from_millis(1));
+    }
+
+    #[test]
+    fn suppress_local_drops_sensitive_copy_without_blocking_other_copies() {
+        let mut guard = LoopGuard::new();
+        let now = Instant::now();
+        let secret = text("my-secret-token");
+        guard.suppress_local(&secret, now);
+        guard.observe(secret, now + Duration::from_millis(10));
+        assert!(guard.ready(now + Duration::from_secs(1)).is_none());
+
+        guard.observe(text("normal-text"), now + Duration::from_millis(20));
+        let (sent, _) = guard
+            .ready(now + Duration::from_secs(1))
+            .expect("normal copy still syncs");
+        assert_eq!(sent.text.as_deref(), Some("normal-text"));
     }
 }

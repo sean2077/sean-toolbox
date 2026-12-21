@@ -1,0 +1,143 @@
+// Shared structs and reactive state for the floating MemoPanelWindow and
+// the AppWindow memo management page.
+
+export struct MemoListRow {
+    id: string,
+    title: string,
+    snippet: string,
+    kind: int, // 0 = text, 1 = code, 2 = image
+    language: string,
+    tags-text: string,
+    pinned: bool,
+    sensitive: bool,
+    local-only: bool,
+    expand-template: bool,
+    has-thumbnail: bool,
+    thumbnail: image,
+    shortcut-hint: string,
+    trashed: bool,
+}
+
+export struct MemoTagChip {
+    key: string,
+    label: string,
+    selected: bool,
+}
+
+export struct CodeToken {
+    text: string,
+    kind: int, // 0=plain, 1=keyword, 2=type, 3=string, 4=number, 5=comment, 6=property, 7=operator
+}
+
+export struct CodeLine {
+    tokens: [CodeToken],
+}
+
+export global MemoState {
+    in-out property <bool> enabled: true;
+    in-out property <bool> loaded: false;
+    in-out property <bool> busy: false;
+    in-out property <string> query: "";
+    in-out property <int> filter-kind: 0; // 0=all, 1=text, 2=code, 3=image
+    in-out property <string> filter-tag: "";
+    in-out property <bool> view-trash: false;
+    in-out property <int> sort-mode: 0; // 0=frecency, 1=updated
+
+    in-out property <[MemoListRow]> rows;
+    in-out property <[MemoTagChip]> tags;
+    in-out property <int> selected-index: -1;
+    in-out property <int> total-count: 0;
+    in-out property <int> trash-count: 0;
+
+    // Selected item preview details.
+    in-out property <string> selected-id: "";
+    in-out property <string> preview-title: "";
+    in-out property <int> preview-kind: 0;
+    in-out property <string> preview-language: "";
+    in-out property <string> preview-text: "";
+    in-out property <[CodeLine]> preview-code-lines;
+    in-out property <image> preview-image;
+    in-out property <bool> preview-has-image: false;
+    in-out property <string> preview-image-meta: "";
+    in-out property <string> preview-tags: "";
+    in-out property <bool> preview-pinned: false;
+    in-out property <bool> preview-sensitive: false;
+    in-out property <bool> preview-revealed: false;
+    in-out property <bool> preview-local-only: false;
+    in-out property <bool> preview-expand-template: false;
+    in-out property <bool> preview-trashed: false;
+    in-out property <string> preview-usage: "";
+
+    // Unsaved clipboard quick-capture banner.
+    in-out property <bool> clip-banner-visible: false;
+    in-out property <string> clip-banner-summary: "";
+    in-out property <bool> clip-banner-is-image: false;
+
+    // Inline create/edit state.
+    in-out property <bool> editing: false;
+    in-out property <string> edit-id: "";
+    in-out property <int> edit-kind: 0; // 0=text, 1=code, 2=image
+    in-out property <string> edit-title: "";
+    in-out property <string> edit-content: "";
+    in-out property <int> edit-language-index: 0;
+    in-out property <[string]> language-options;
+    in-out property <string> edit-tags: "";
+    in-out property <bool> edit-pinned: false;
+    in-out property <bool> edit-sensitive: false;
+    in-out property <bool> edit-local-only: false;
+    in-out property <bool> edit-expand-template: false;
+    in-out property <string> edit-image-path: "";
+    in-out property <image> edit-image-preview;
+    in-out property <bool> edit-has-image: false;
+    in-out property <string> edit-error: "";
+
+    // Undo toast after soft delete.
+    in-out property <bool> undo-visible: false;
+    in-out property <string> undo-id: "";
+    in-out property <string> undo-message: "";
+
+    // Sync & status bar.
+    in-out property <bool> sync-configured: false;
+    in-out property <bool> syncing: false;
+    in-out property <bool> pending-push: false;
+    in-out property <string> sync-status-text: "";
+    in-out property <string> status-message: "";
+    in-out property <bool> status-error: false;
+    in-out property <bool> is-wayland: false;
+    in-out property <bool> wayland-portal-ready: false;
+
+    // Callbacks handled by Rust Controller.
+    callback query-changed(string);
+    callback set-filter-kind(int);
+    callback select-tag(string);
+    callback set-view-trash(bool);
+    callback set-sort-mode(int);
+    callback select-index(int);
+    callback move-selection(int);
+    callback paste-selected(int); // 0=auto, 1=shift, 2=copy-only
+    callback paste-by-index(int, int);
+    callback toggle-reveal;
+    callback toggle-pin-selected;
+    callback delete-selected;
+    callback undo-delete;
+    callback restore-selected;
+    callback purge-selected;
+    callback empty-trash;
+    callback start-new;
+    callback start-edit-selected;
+    callback cancel-edit;
+    callback save-edit;
+    callback fill-editor-from-clipboard;
+    callback pick-editor-image;
+    callback quick-save-clipboard;
+    callback edit-clipboard;
+    callback dismiss-clip-banner;
+    callback search-paste-intercept;
+    callback sync-now;
+    callback import-backup;
+    callback export-zip;
+    callback export-json;
+    callback authorize-auto-paste;
+    callback open-manager;
+    callback dismiss-panel;
+}

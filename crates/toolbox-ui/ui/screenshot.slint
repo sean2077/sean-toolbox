@@ -216,6 +216,7 @@ export component ScreenshotOverlayWindow inherits Window {
     callback cancel-text-editor(int);
     callback run-ocr(int);
     callback pin-selection(int);
+    callback save-to-memo(int);
     callback quick-save(int);
     callback save-as(int);
     callback copy-and-finish(int);
@@ -473,6 +474,7 @@ export component ScreenshotOverlayWindow inherits Window {
 
                     IconToolButton { icon: @image-url("icons/ss-ocr.svg"); tip: @tr("ui.screenshot.tip_ocr" => "Recognize text & QR (O)"); clicked => { root.run-ocr(root.overlay-index); } }
                     IconToolButton { icon: @image-url("icons/ss-pin.svg"); tip: @tr("ui.screenshot.tip_pin" => "Pin to screen (P)"); clicked => { root.pin-selection(root.overlay-index); } }
+                    IconToolButton { icon: @image-url("icons/memo.svg"); tip: @tr("ui.screenshot.tip_memo" => "Save to memo quick-paste (M)"); clicked => { root.save-to-memo(root.overlay-index); } }
                     IconToolButton { icon: @image-url("icons/ss-quicksave.svg"); tip: @tr("ui.screenshot.tip_quicksave" => "Quick save (Ctrl+Shift+S)"); clicked => { root.quick-save(root.overlay-index); } }
                     IconToolButton { icon: @image-url("icons/download.svg"); tip: @tr("ui.screenshot.tip_save" => "Save as… (Ctrl+S)"); clicked => { root.save-as(root.overlay-index); } }
 

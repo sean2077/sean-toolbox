@@ -1,0 +1,20 @@
+[package]
+name = "toolbox-memos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+toolbox-core = { path = "../toolbox-core" }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+sha2 = "0.10.9"
+hex = "0.4.3"
+uuid = { version = "1.29.0", features = ["v4"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+crc32fast = "1.5.3"
+flate2 = "1.1.10"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+pinyin = "0.11.0"

@@ -19,6 +19,8 @@ pub(crate) struct UnloadGuard {
     pub exit_requested: bool,
     pub visible: bool,
     pub launcher_visible: bool,
+    pub memo_panel_visible: bool,
+    pub memo_editing: bool,
     pub screenshot_active: bool,
     pub has_pins: bool,
     pub ocr_downloading: bool,
@@ -44,6 +46,8 @@ pub(crate) fn compute_unload_delay(guard: UnloadGuard) -> Option<Duration> {
     if guard.exit_requested
         || guard.visible
         || guard.launcher_visible
+        || guard.memo_panel_visible
+        || guard.memo_editing
         || guard.screenshot_active
         || guard.has_pins
         || guard.ocr_downloading
@@ -92,6 +96,9 @@ impl Controller {
         if page == UiPage::Projects && !modal {
             return self.show_launcher(refresh);
         }
+        if page == UiPage::Memos && !modal {
+            return self.show_memo_panel();
+        }
         self.idle_timer.stop();
         let was_visible = {
             let mut state = self.state.borrow_mut();
@@ -101,6 +108,7 @@ impl Controller {
             previous
         };
         self.hide_launcher();
+        self.hide_memo_panel();
         if !modal {
             ui.set_page(page_index(page));
         }
@@ -167,6 +175,8 @@ impl Controller {
         } else if page == UiPage::Skills {
             self.render_skills();
             self.refresh_skills();
+        } else if page == UiPage::MemosManager {
+            self.refresh_memos();
         }
         self.schedule_skills_poll();
         self.schedule_clipboard_poll();
@@ -190,6 +200,8 @@ impl Controller {
         } else if changed && target == page_index(UiPage::Skills) {
             self.render_skills();
             self.refresh_skills();
+        } else if changed && target == page_index(UiPage::MemosManager) {
+            self.refresh_memos();
         }
         self.schedule_skills_poll();
         self.schedule_clipboard_poll();
@@ -223,7 +235,8 @@ impl Controller {
         // Explicit close skips the warm cache only when closing the last
         // visible surface; otherwise a later automatic hide of the other
         // window must still honor `idle_seconds`.
-        let last_surface = !self.state.borrow().launcher_visible;
+        let last_surface =
+            !self.state.borrow().launcher_visible && !self.state.borrow().memos.panel_visible;
         self.hide_manager(last_surface);
     }
 
@@ -254,6 +267,8 @@ impl Controller {
             exit_requested: state.exit_requested,
             visible: state.visible,
             launcher_visible: state.launcher_visible,
+            memo_panel_visible: state.memos.panel_visible,
+            memo_editing: state.memos.editing,
             screenshot_active: state.screenshot.session.is_some()
                 || state.screenshot.ocr_popup.is_some()
                 || state.screenshot.capture_in_flight,
