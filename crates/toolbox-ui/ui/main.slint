@@ -3,6 +3,7 @@ import { CheckBox, ComboBox, LineEdit, ScrollView, TextEdit, AboutSlint, Switch,
 import { Theme, Hint, Icon, Caption, FieldLabel, SectionLabel, Divider, Card, Keycap, ActionButton, NavButton, SearchInput, SettingRow, SettingsHeading, CapabilityCard, ThemeChoice, QuakePreview } from "components.slint";
 import { ProjectRow } from "project-types.slint";
 import { SkillsPage, SkillsState } from "skills.slint";
+import { EmojiCustomAliasRow } from "emoji.slint";
 
 export { Palette } from "std-widgets.slint";
 export { Theme } from "components.slint";
@@ -11,6 +12,7 @@ export { ProjectRow } from "project-types.slint";
 export { LauncherWindow } from "launcher.slint";
 export { ScreenshotOverlayWindow, OcrResultWindow } from "screenshot.slint";
 export { PinWindow } from "pin.slint";
+export { EmojiWindow, EmojiTile, EmojiGridRow, EmojiCategoryTab, EmojiCustomAliasRow } from "emoji.slint";
 export { SkillsState, SkillListRow, SkillAppRow, SkillRepositoryRow } from "skills.slint";
 export struct ProfileRow { source-index: int, name: string, detail: string, hotkey: string, platform: string, enabled: bool, available: bool, docked: bool }
 
@@ -270,6 +272,231 @@ component OcrModelCard inherits Card {
     }
 }
 
+component EmojiSettingsCard inherits Card {
+    in-out property <bool> emoji-enabled: true;
+    in-out property <string> hotkey;
+    in property <string> hotkey-error;
+    in property <bool> recording: false;
+    in property <bool> starting: false;
+    in-out property <int> output-mode: 0;
+    in-out property <int> skin-tone: 0;
+    in-out property <string> idle-minutes: "5";
+    in property <string> idle-minutes-error;
+    in property <bool> editable: true;
+    callback changed();
+    callback record-shortcut();
+
+    public function focus-shortcut() {
+        shortcut-field.focus();
+    }
+
+    public function focus-idle() {
+        idle-field.focus();
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+        SettingRow {
+            title: @tr("ui.settings.emoji_enable" => "Enable Emoji search");
+            description: @tr("ui.settings.emoji_enable_hint" => "Turning this off releases the global Emoji picker shortcut.");
+            Switch { checked <=> root.emoji-enabled; accessible-label: @tr("ui.settings.emoji_enable" => "Enable Emoji search"); enabled: root.editable; toggled => { root.changed(); } }
+        }
+        Divider {}
+        VerticalLayout {
+            padding: 14px; spacing: 8px;
+            FieldLabel { text: @tr("ui.settings.emoji_shortcut" => "Emoji shortcut"); }
+            shortcut-field := ShortcutEditor {
+                text <=> root.hotkey;
+                label: @tr("ui.settings.emoji_shortcut" => "Emoji shortcut");
+                recording: root.recording;
+                starting: root.starting;
+                enabled: root.editable;
+                edited => { root.changed(); }
+                record => { root.record-shortcut(); }
+            }
+            if root.starting: Caption { text: @tr("ui.shortcut.preparing" => "Preparing recorder…"); color: Theme.secondary; }
+            if root.recording: Caption { text: @tr("ui.shortcut.record_hint" => "Press a shortcut. Esc cancels; Backspace clears."); color: Theme.accent; }
+            if root.hotkey-error != "": Caption { text: root.hotkey-error; color: Theme.danger; }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.settings.emoji_output_mode" => "Default action on Enter / click");
+            description: @tr("ui.settings.emoji_output_mode_hint" => "Auto-paste inserts directly on Windows/macOS and falls back to clipboard copy on Linux Wayland. Shift+Enter always copies only.");
+            control-width: 248px;
+            ComboBox {
+                model: [
+                    @tr("ui.settings.emoji_output_auto" => "Auto-paste (copy fallback)"),
+                    @tr("ui.settings.emoji_output_copy" => "Copy to clipboard only"),
+                ];
+                current-index <=> root.output-mode;
+                accessible-label: @tr("ui.settings.emoji_output_mode" => "Default action on Enter / click");
+                enabled: root.editable;
+                selected => { root.changed(); }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.settings.emoji_skin_tone" => "Default skin tone");
+            description: @tr("ui.settings.emoji_skin_tone_hint" => "Applies to people and hand emoji. Right-click any tile in the picker to override once.");
+            control-width: 180px;
+            ComboBox {
+                model: [
+                    @tr("ui.settings.emoji_tone_default" => "Default (Yellow)"),
+                    @tr("ui.settings.emoji_tone_light" => "Light"),
+                    @tr("ui.settings.emoji_tone_medium_light" => "Medium-Light"),
+                    @tr("ui.settings.emoji_tone_medium" => "Medium"),
+                    @tr("ui.settings.emoji_tone_medium_dark" => "Medium-Dark"),
+                    @tr("ui.settings.emoji_tone_dark" => "Dark"),
+                ];
+                current-index <=> root.skin-tone;
+                accessible-label: @tr("ui.settings.emoji_skin_tone" => "Default skin tone");
+                enabled: root.editable;
+                selected => { root.changed(); }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.settings.emoji_semantic_idle" => "Keep semantic model warm (minutes)");
+            description: @tr("ui.settings.emoji_semantic_idle_hint" => "0–120 minutes. After being idle this long, the UI unloads the semantic model to reclaim memory.");
+            control-width: 96px;
+            idle-field := LineEdit {
+                width: 96px;
+                height: 34px;
+                text <=> root.idle-minutes;
+                accessible-label: @tr("ui.settings.emoji_semantic_idle" => "Keep semantic model warm (minutes)");
+                enabled: root.editable;
+                edited => { root.changed(); }
+            }
+        }
+        if root.idle-minutes-error != "": VerticalLayout {
+            padding-left: 14px; padding-right: 14px; padding-bottom: 10px;
+            Caption { text: root.idle-minutes-error; color: Theme.danger; }
+        }
+    }
+}
+
+component EmojiSemanticModelCard inherits Card {
+    in property <bool> installed: false;
+    in property <bool> downloading: false;
+    in property <int> percent: 0;
+    in property <string> status;
+    in-out property <string> mirror;
+    in property <string> mirror-error;
+    in property <bool> editable: true;
+    callback download();
+    callback cancel-download();
+    callback delete-model();
+    callback changed();
+
+    public function focus-mirror() {
+        mirror-field.focus();
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+        SettingRow {
+            title: @tr("ui.settings.emoji_semantic_title" => "Offline semantic search model (multilingual-e5-small)");
+            description: root.status;
+            HorizontalLayout {
+                spacing: 8px;
+                if !root.downloading && !root.installed: ActionButton { text: @tr("ui.settings.emoji_semantic_download" => "Download (~135 MB)"); primary: true; clicked => { root.download(); } }
+                if root.downloading: ActionButton { text: @tr("ui.action.cancel" => "Cancel"); danger: true; clicked => { root.cancel-download(); } }
+                if !root.downloading && root.installed: ActionButton { text: @tr("ui.action.delete" => "Delete"); danger: true; subtle: true; clicked => { root.delete-model(); } }
+            }
+        }
+        if root.downloading: VerticalLayout {
+            padding-left: 14px; padding-right: 14px; padding-bottom: 12px;
+            Rectangle {
+                height: 6px; border-radius: 3px; background: Theme.hover;
+                Rectangle { x: 0px; y: 0px; height: 6px; border-radius: 3px; width: parent.width * clamp(root.percent, 0, 100) / 100; background: Theme.accent; }
+            }
+        }
+        Divider {}
+        VerticalLayout {
+            padding: 14px; spacing: 8px;
+            FieldLabel { text: @tr("ui.settings.ocr_mirror" => "Model download mirror (optional)"); }
+            Caption { text: @tr("ui.settings.ocr_mirror_hint" => "Leave empty to use Hugging Face with automatic hf-mirror fallback."); }
+            mirror-field := LineEdit { height: 34px; text <=> root.mirror; accessible-label: @tr("ui.settings.ocr_mirror" => "Model download mirror (optional)"); placeholder-text: "https://hf-mirror.com"; enabled: root.editable; edited => { root.changed(); } }
+            if root.mirror-error != "": Caption { text: root.mirror-error; color: Theme.danger; }
+        }
+    }
+}
+
+component EmojiPersonalDataCard inherits Card {
+    in-out property <string> target-input;
+    in-out property <string> aliases-input;
+    in property <string> alias-error;
+    in property <[EmojiCustomAliasRow]> custom-aliases;
+    in property <string> history-summary;
+    callback add-alias(string, string);
+    callback remove-alias(string);
+    callback clear-history();
+
+    VerticalLayout {
+        spacing: 0px;
+        VerticalLayout {
+            padding: 14px; spacing: 8px;
+            FieldLabel { text: @tr("ui.settings.emoji_custom_aliases" => "Custom aliases"); }
+            Caption { text: @tr("ui.settings.emoji_custom_aliases_hint" => "Saved in emoji/state.json (separate from config.json). Enter an emoji or :shortcode: and comma-separated keywords."); }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    width: 140px;
+                    height: 34px;
+                    text <=> root.target-input;
+                    placeholder-text: @tr("ui.settings.emoji_alias_target_ph" => "🚀 or :rocket:");
+                    accessible-label: @tr("ui.settings.emoji_alias_target_ph" => "🚀 or :rocket:");
+                }
+                LineEdit {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    text <=> root.aliases-input;
+                    placeholder-text: @tr("ui.settings.emoji_alias_words_ph" => "Keywords, e.g. ship it, 上线");
+                    accessible-label: @tr("ui.settings.emoji_alias_words_ph" => "Keywords, e.g. ship it, 上线");
+                }
+                ActionButton {
+                    text: @tr("ui.action.add" => "Add");
+                    primary: true;
+                    clicked => { root.add-alias(root.target-input, root.aliases-input); }
+                }
+            }
+            if root.alias-error != "": Caption { text: root.alias-error; color: Theme.danger; }
+            if root.custom-aliases.length > 0: VerticalLayout {
+                spacing: 4px;
+                padding-top: 4px;
+                for row in root.custom-aliases: Rectangle {
+                    height: 34px;
+                    border-radius: 5px;
+                    background: Theme.canvas;
+                    HorizontalLayout {
+                        padding-left: 10px; padding-right: 8px; spacing: 8px;
+                        Text { text: row.glyph; font-size: 16px; vertical-alignment: center; }
+                        Text { text: row.name; font-size: 12px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                        Text { text: row.aliases; font-size: 12px; color: Theme.secondary; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                        ActionButton {
+                            text: @tr("ui.action.delete" => "Delete");
+                            subtle: true;
+                            danger: true;
+                            clicked => { root.remove-alias(row.id); }
+                        }
+                    }
+                }
+            }
+        }
+        Divider {}
+        SettingRow {
+            title: @tr("ui.settings.emoji_history_title" => "Usage history & favorites");
+            description: root.history-summary;
+            ActionButton {
+                text: @tr("ui.settings.emoji_clear_history" => "Clear history");
+                subtle: true;
+                danger: true;
+                clicked => { root.clear-history(); }
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Sean Toolbox";
     icon: @image-url("../../../packaging/sean-toolbox.svg");
@@ -379,6 +606,24 @@ export component AppWindow inherits Window {
     in-out property <bool> ocr-model-downloading: false;
     in-out property <int> ocr-model-percent: 0;
     in-out property <string> ocr-model-status;
+    in-out property <bool> setting-emoji-enabled: true;
+    in-out property <string> setting-emoji-hotkey: "Ctrl+Alt+E";
+    in-out property <string> setting-emoji-hotkey-error;
+    in-out property <int> setting-emoji-output-mode: 0;
+    in-out property <int> setting-emoji-skin-tone: 0;
+    in-out property <string> setting-emoji-idle-minutes: "5";
+    in-out property <string> setting-emoji-idle-minutes-error;
+    in-out property <string> setting-emoji-semantic-mirror;
+    in-out property <string> setting-emoji-semantic-mirror-error;
+    in-out property <bool> emoji-semantic-installed: false;
+    in-out property <bool> emoji-semantic-downloading: false;
+    in-out property <int> emoji-semantic-percent: 0;
+    in-out property <string> emoji-semantic-status;
+    in-out property <string> emoji-alias-target;
+    in-out property <string> emoji-alias-input;
+    in-out property <string> emoji-alias-error;
+    in-out property <[EmojiCustomAliasRow]> emoji-custom-aliases;
+    in-out property <string> emoji-history-summary;
     in-out property <string> settings-query;
     in-out property <string> setting-hotkey-error;
     in-out property <string> setting-idle-error;
@@ -431,6 +676,13 @@ export component AppWindow inherits Window {
     callback download-ocr-model;
     callback cancel-ocr-download;
     callback delete-ocr-model;
+    callback open-emoji-picker;
+    callback download-emoji-semantic-model;
+    callback cancel-emoji-semantic-download;
+    callback delete-emoji-semantic-model;
+    callback add-emoji-custom-alias(string, string);
+    callback remove-emoji-custom-alias(string);
+    callback clear-emoji-history;
     callback confirm-action(bool);
     callback open-link(int);
 
@@ -472,6 +724,7 @@ export component AppWindow inherits Window {
     private property <bool> show-clipboard-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.clipboard" => "Cross-machine clipboard copy paste peer address IP host port listen connect transfer files")) : root.settings-category == 5;
     private property <bool> show-configuration: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search_configuration" => "Configuration import export backup reload JSON INI")) : root.settings-category == 4;
     private property <bool> show-screenshot-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.screenshot" => "Screenshot capture annotate pin OCR QR code quick save PNG JPEG mirror")) : root.settings-category == 6;
+    private property <bool> show-emoji-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.emoji" => "Emoji picker smart search pinyin shortcode skin tone semantic model alias history")) : root.settings-category == 7;
     callback reset-settings;
     private property <bool> blocked: root.confirm-visible || root.import-visible || root.dialog-busy;
     private property <string> page-title: root.page == 0 ? (SharedMessages.recent-projects) : root.page == 1 ? (@tr("ui.navigation.windows" => "Window switcher")) : root.page == 2 ? (SharedMessages.settings) : root.page == 4 ? (SharedMessages.skills) : root.page == 5 ? (@tr("ui.navigation.clipboard" => "Cross-machine clipboard")) : root.page == 6 ? (SharedMessages.screenshot) : (@tr("ui.navigation.status" => "Status & about"));
@@ -491,6 +744,12 @@ export component AppWindow inherits Window {
     public function focus-profile-program() { profile-program.focus(); }
     public function focus-shortcut-recorder() { keys.focus(); }
     public function focus-settings-problem(field: int) {
+        if field == 8 || field == 9 || field == 10 {
+            root.settings-query = "";
+            root.settings-category = 7;
+            root.settings-focus-request = field;
+            return;
+        }
         if field == 6 || field == 7 {
             if root.page == 6 {
                 if field == 6 { screenshot-page-card.focus-shortcut(); }
@@ -1080,6 +1339,7 @@ export component AppWindow inherits Window {
                                     NavButton { text: @tr("ui.navigation.clipboard" => "Cross-machine clipboard"); icon: @image-url("icons/clipboard.svg"); selected: !root.settings-searching && root.settings-category == 5; clicked => { root.show-settings-category(5); } }
                                     NavButton { text: @tr("ui.settings.category.configuration" => "Configuration file"); icon: @image-url("icons/download.svg"); selected: !root.settings-searching && root.settings-category == 4; clicked => { root.show-settings-category(4); } }
                                     NavButton { text: SharedMessages.screenshot; icon: @image-url("icons/screenshot.svg"); selected: !root.settings-searching && root.settings-category == 6; clicked => { root.show-settings-category(6); } }
+                                    NavButton { text: SharedMessages.emoji; icon: @image-url("icons/emoji.svg"); selected: !root.settings-searching && root.settings-category == 7; clicked => { root.show-settings-category(7); } }
                                     Rectangle { vertical-stretch: 1; }
                                 }
                                 settings-scroll := ScrollView {
@@ -1311,7 +1571,65 @@ export component AppWindow inherits Window {
                                                 Rectangle { horizontal-stretch: 1; }
                                             }
                                         }
-                                        if !root.show-general && !root.show-projects && !root.show-windows && !root.show-skills-settings && !root.show-clipboard-settings && !root.show-configuration && !root.show-screenshot-settings: Caption { text: @tr("ui.settings.no_matches" => "No matching settings. Try a shorter search."); }
+                                        if root.show-emoji-settings: VerticalLayout {
+                                            private property <int> requested-focus: root.settings-focus-request;
+                                            function focus-problem() {
+                                                if self.requested-focus == 8 || self.requested-focus == 9 || self.requested-focus == 10 {
+                                                    settings-scroll.content-y = max(min(0px, settings-scroll.visible-height - settings-scroll.content-height), -self.y);
+                                                    if self.requested-focus == 8 { settings-emoji-card.focus-shortcut(); }
+                                                    else if self.requested-focus == 9 { settings-emoji-semantic-card.focus-mirror(); }
+                                                    else { settings-emoji-card.focus-idle(); }
+                                                    root.settings-focus-request = 0;
+                                                }
+                                            }
+                                            changed requested-focus => { self.focus-problem(); }
+                                            init => { self.focus-problem(); }
+                                            spacing: 10px;
+                                            SettingsHeading { title: SharedMessages.emoji; description: @tr("ui.settings.emoji_hint" => "Smart offline emoji search with pinyin, :shortcode:, colloquial aliases, and optional local semantic search."); }
+                                            settings-emoji-card := EmojiSettingsCard {
+                                                emoji-enabled <=> root.setting-emoji-enabled;
+                                                hotkey <=> root.setting-emoji-hotkey;
+                                                hotkey-error: root.setting-emoji-hotkey-error;
+                                                recording: root.shortcut-recording == 4;
+                                                starting: root.shortcut-pending == 4;
+                                                output-mode <=> root.setting-emoji-output-mode;
+                                                skin-tone <=> root.setting-emoji-skin-tone;
+                                                idle-minutes <=> root.setting-emoji-idle-minutes;
+                                                idle-minutes-error: root.setting-emoji-idle-minutes-error;
+                                                editable: root.loaded && !root.saving;
+                                                changed => { root.settings-changed(); }
+                                                record-shortcut => { root.start-shortcut(root.shortcut-recording == 4 || root.shortcut-pending == 4 ? 0 : 4); }
+                                            }
+                                            settings-emoji-semantic-card := EmojiSemanticModelCard {
+                                                installed: root.emoji-semantic-installed;
+                                                downloading: root.emoji-semantic-downloading;
+                                                percent: root.emoji-semantic-percent;
+                                                status: root.emoji-semantic-status;
+                                                mirror <=> root.setting-emoji-semantic-mirror;
+                                                mirror-error: root.setting-emoji-semantic-mirror-error;
+                                                editable: root.loaded && !root.saving;
+                                                download => { root.download-emoji-semantic-model(); }
+                                                cancel-download => { root.cancel-emoji-semantic-download(); }
+                                                delete-model => { root.delete-emoji-semantic-model(); }
+                                                changed => { root.settings-changed(); }
+                                            }
+                                            settings-emoji-personal-card := EmojiPersonalDataCard {
+                                                target-input <=> root.emoji-alias-target;
+                                                aliases-input <=> root.emoji-alias-input;
+                                                alias-error: root.emoji-alias-error;
+                                                custom-aliases: root.emoji-custom-aliases;
+                                                history-summary: root.emoji-history-summary;
+                                                add-alias(target, aliases) => { root.add-emoji-custom-alias(target, aliases); }
+                                                remove-alias(id) => { root.remove-emoji-custom-alias(id); }
+                                                clear-history => { root.clear-emoji-history(); }
+                                            }
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                ActionButton { text: @tr("ui.settings.open_emoji_picker" => "Open Emoji picker"); primary: true; enabled: root.loaded && !root.saving; clicked => { root.open-emoji-picker(); } }
+                                                Rectangle { horizontal-stretch: 1; }
+                                            }
+                                        }
+                                        if !root.show-general && !root.show-projects && !root.show-windows && !root.show-skills-settings && !root.show-clipboard-settings && !root.show-configuration && !root.show-screenshot-settings && !root.show-emoji-settings: Caption { text: @tr("ui.settings.no_matches" => "No matching settings. Try a shorter search."); }
                                         Rectangle { min-height: 3px; vertical-stretch: 1; }
                                     }
                                 }

@@ -380,6 +380,52 @@ impl Default for ScreenshotConfig {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmojiOutputMode {
+    #[default]
+    AutoPaste,
+    CopyOnly,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmojiSkinTone {
+    #[default]
+    Default,
+    Light,
+    MediumLight,
+    Medium,
+    MediumDark,
+    Dark,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct EmojiConfig {
+    pub enabled: bool,
+    pub hotkey: String,
+    pub output_mode: EmojiOutputMode,
+    pub skin_tone: EmojiSkinTone,
+    /// Optional Hugging Face mirror base URL for offline semantic model downloads.
+    pub semantic_mirror: Option<String>,
+    /// Minutes to keep the semantic embedding model warm in UI memory after last use (0..=120).
+    pub semantic_idle_minutes: u32,
+}
+
+impl Default for EmojiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hotkey: "Ctrl+Alt+E".into(),
+            output_mode: EmojiOutputMode::AutoPaste,
+            skin_tone: EmojiSkinTone::Default,
+            semantic_mirror: None,
+            semantic_idle_minutes: 5,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
     pub idle_seconds: u64,
@@ -396,6 +442,7 @@ pub struct Config {
     pub ui: UiConfig,
     pub clipboard: ClipboardSyncConfig,
     pub screenshot: ScreenshotConfig,
+    pub emoji: EmojiConfig,
 }
 
 impl Default for Config {
@@ -408,6 +455,7 @@ impl Default for Config {
             ui: UiConfig::default(),
             clipboard: ClipboardSyncConfig::default(),
             screenshot: ScreenshotConfig::default(),
+            emoji: EmojiConfig::default(),
         }
     }
 }
@@ -458,6 +506,8 @@ struct GroupedConfig {
     clipboard: ClipboardSyncConfig,
     #[serde(default)]
     screenshot: ScreenshotConfig,
+    #[serde(default)]
+    emoji: EmojiConfig,
 }
 
 impl From<GroupedConfig> for Config {
@@ -470,6 +520,7 @@ impl From<GroupedConfig> for Config {
             ui: config.ui,
             clipboard: config.clipboard,
             screenshot: config.screenshot,
+            emoji: config.emoji,
         }
     }
 }
@@ -491,6 +542,8 @@ struct LegacyConfig {
     clipboard: ClipboardSyncConfig,
     #[serde(default)]
     screenshot: ScreenshotConfig,
+    #[serde(default)]
+    emoji: EmojiConfig,
 }
 
 impl Default for LegacyConfig {
@@ -509,6 +562,7 @@ impl Default for LegacyConfig {
             profiles: config.windows.profiles,
             clipboard: config.clipboard,
             screenshot: config.screenshot,
+            emoji: config.emoji,
         }
     }
 }
@@ -536,6 +590,7 @@ impl From<LegacyConfig> for Config {
             },
             clipboard: config.clipboard,
             screenshot: config.screenshot,
+            emoji: config.emoji,
         };
         // Version 1 files are the last flat layout; a missing version stays
         // invalid instead of being silently adopted.
@@ -590,6 +645,8 @@ pub enum ConfigError {
     LauncherShortcut(String),
     /// The screenshot shortcut does not parse; carries the parser reason.
     ScreenshotShortcut(String),
+    /// The emoji picker shortcut does not parse; carries the parser reason.
+    EmojiShortcut(String),
     /// A profile shortcut does not parse: profile id and parser reason.
     ProfileShortcut(String, String),
     QuakeDimensions(String),
@@ -601,6 +658,8 @@ pub enum ConfigError {
     InvalidVsCodePath,
     InvalidScreenshotSaveDir,
     InvalidOcrMirror,
+    InvalidEmojiSemanticMirror,
+    InvalidEmojiIdleMinutes,
     Clipboard(ClipboardConfigError),
 }
 
@@ -615,6 +674,7 @@ impl std::fmt::Display for ConfigError {
             Self::IdleTimeout => f.write_str("UI idle timeout must be between 0 and 3600 seconds"),
             Self::LauncherShortcut(error)
             | Self::ScreenshotShortcut(error)
+            | Self::EmojiShortcut(error)
             | Self::ProfileShortcut(_, error) => f.write_str(error),
             Self::QuakeDimensions(id) => write!(
                 f,
@@ -628,6 +688,10 @@ impl std::fmt::Display for ConfigError {
             Self::InvalidVsCodePath => f.write_str("Invalid VS Code override"),
             Self::InvalidScreenshotSaveDir => f.write_str("Invalid screenshot save directory"),
             Self::InvalidOcrMirror => f.write_str("Invalid OCR mirror URL"),
+            Self::InvalidEmojiSemanticMirror => f.write_str("Invalid Emoji semantic mirror URL"),
+            Self::InvalidEmojiIdleMinutes => {
+                f.write_str("Emoji semantic idle timeout must be between 0 and 120 minutes")
+            }
             Self::Clipboard(reason) => write!(f, "Clipboard: {reason}"),
         }
     }
@@ -688,6 +752,25 @@ impl Config {
                     || trimmed.bytes().any(|b| b == 0 || b.is_ascii_control()))
         }) {
             return Err(ConfigError::InvalidOcrMirror);
+        }
+        if !self.emoji.hotkey.is_empty() {
+            let emoji_key =
+                HotkeySpec::parse(&self.emoji.hotkey).map_err(ConfigError::EmojiShortcut)?;
+            if self.emoji.enabled && !hotkeys.insert(emoji_key.canonical()) {
+                return Err(ConfigError::DuplicateShortcut(self.emoji.hotkey.clone()));
+            }
+        }
+        if self.emoji.semantic_idle_minutes > 120 {
+            return Err(ConfigError::InvalidEmojiIdleMinutes);
+        }
+        if self.emoji.semantic_mirror.as_ref().is_some_and(|s| {
+            let trimmed = s.trim();
+            !trimmed.is_empty()
+                && ((!trimmed.starts_with("https://") && !trimmed.starts_with("http://"))
+                    || trimmed.len() > 512
+                    || trimmed.bytes().any(|b| b == 0 || b.is_ascii_control()))
+        }) {
+            return Err(ConfigError::InvalidEmojiSemanticMirror);
         }
         let mut ids = HashSet::new();
         for p in &self.windows.profiles {
@@ -1212,8 +1295,8 @@ mod tests {
         )
         .unwrap();
         assert!(parsed.clipboard.enabled);
-        let encoded = serde_json::to_string(&parsed).unwrap();
-        assert!(!encoded.contains("mode"), "{encoded}");
+        let encoded = serde_json::to_value(&parsed).unwrap();
+        assert!(encoded["clipboard"].get("mode").is_none(), "{encoded}");
     }
 
     #[test]
@@ -1341,5 +1424,32 @@ mod tests {
         assert!(parsed.clipboard.enabled);
         assert_eq!(parsed.clipboard.role, ClipboardRole::Connect);
         assert_eq!(serde_json::to_value(&parsed).unwrap()["schema_version"], 2);
+    }
+
+    #[test]
+    fn emoji_config_defaults_and_validates_shortcuts_mirror_and_idle() {
+        let mut config = Config::default();
+        assert!(config.emoji.enabled);
+        assert_eq!(config.emoji.hotkey, "Ctrl+Alt+E");
+        assert_eq!(config.emoji.output_mode, EmojiOutputMode::AutoPaste);
+        assert_eq!(config.emoji.skin_tone, EmojiSkinTone::Default);
+        assert_eq!(config.emoji.semantic_idle_minutes, 5);
+        assert!(config.check().is_ok());
+
+        config.emoji.hotkey = config.projects.hotkey.clone();
+        assert!(matches!(
+            config.check(),
+            Err(ConfigError::DuplicateShortcut(_))
+        ));
+        config.emoji.enabled = false;
+        assert!(config.check().is_ok());
+
+        config.emoji.semantic_mirror = Some("ftp://bad".into());
+        assert_eq!(config.check(), Err(ConfigError::InvalidEmojiSemanticMirror));
+        config.emoji.semantic_mirror = Some("https://hf-mirror.com".into());
+        assert!(config.check().is_ok());
+
+        config.emoji.semantic_idle_minutes = 121;
+        assert_eq!(config.check(), Err(ConfigError::InvalidEmojiIdleMinutes));
     }
 }

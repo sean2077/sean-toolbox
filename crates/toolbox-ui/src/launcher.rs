@@ -25,7 +25,7 @@ pub(crate) fn centered_position(area: DisplayArea, width: u32, height: u32) -> (
 }
 
 #[cfg(windows)]
-fn active_display_area() -> Option<DisplayArea> {
+pub(crate) fn active_display_area() -> Option<DisplayArea> {
     use windows_sys::Win32::{
         Graphics::Gdi::{
             GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
@@ -51,7 +51,7 @@ fn active_display_area() -> Option<DisplayArea> {
 }
 
 #[cfg(not(windows))]
-fn active_display_area() -> Option<DisplayArea> {
+pub(crate) fn active_display_area() -> Option<DisplayArea> {
     None
 }
 

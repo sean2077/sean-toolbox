@@ -14,6 +14,7 @@ pub enum UiPage {
     Skills,
     Clipboard,
     Screenshot,
+    Emoji,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]

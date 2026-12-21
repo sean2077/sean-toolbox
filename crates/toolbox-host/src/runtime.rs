@@ -756,6 +756,7 @@ impl App {
             let menu = Menu::new();
             for (id, label) in [
                 ("screenshot", messages::common_screenshot().render(locale)),
+                ("emoji", messages::common_emoji().render(locale)),
                 (
                     "projects",
                     messages::common_recent_projects().render(locale),
@@ -885,6 +886,7 @@ impl ApplicationHandler<Event> for App {
                 let shortcut = match binding.as_ref() {
                     Some(Binding::Launcher) => Some(self.config.projects.hotkey.as_str()),
                     Some(Binding::Screenshot) => Some(self.config.screenshot.hotkey.as_str()),
+                    Some(Binding::Emoji) => Some(self.config.emoji.hotkey.as_str()),
                     Some(Binding::Profile(id)) => self
                         .config
                         .windows
@@ -910,6 +912,12 @@ impl ApplicationHandler<Event> for App {
                         }
                     }
                     Some(Binding::Screenshot) => {}
+                    Some(Binding::Emoji) if self.config.emoji.enabled => {
+                        if let Err(e) = self.show(UiPage::Emoji) {
+                            self.status.last_action = e;
+                        }
+                    }
+                    Some(Binding::Emoji) => {}
                     Some(Binding::Profile(id)) => self.toggle(&id, None),
                     None => {}
                 }
@@ -937,6 +945,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 let page = match event.id.0.as_str() {
                     "screenshot" => UiPage::Screenshot,
+                    "emoji" => UiPage::Emoji,
                     "projects" => UiPage::Projects,
                     "windows" => UiPage::Windows,
                     "settings" => UiPage::Settings,

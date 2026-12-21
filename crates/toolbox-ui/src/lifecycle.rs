@@ -19,6 +19,9 @@ pub(crate) struct UnloadGuard {
     pub exit_requested: bool,
     pub visible: bool,
     pub launcher_visible: bool,
+    pub emoji_visible: bool,
+    pub emoji_semantic_downloading: bool,
+    pub emoji_semantic_loaded: bool,
     pub screenshot_active: bool,
     pub has_pins: bool,
     pub ocr_downloading: bool,
@@ -44,6 +47,9 @@ pub(crate) fn compute_unload_delay(guard: UnloadGuard) -> Option<Duration> {
     if guard.exit_requested
         || guard.visible
         || guard.launcher_visible
+        || guard.emoji_visible
+        || guard.emoji_semantic_downloading
+        || guard.emoji_semantic_loaded
         || guard.screenshot_active
         || guard.has_pins
         || guard.ocr_downloading
@@ -89,6 +95,9 @@ impl Controller {
         if page == UiPage::Screenshot && !modal {
             return self.start_screenshot(false);
         }
+        if page == UiPage::Emoji && !modal {
+            return self.show_emoji();
+        }
         if page == UiPage::Projects && !modal {
             return self.show_launcher(refresh);
         }
@@ -101,6 +110,7 @@ impl Controller {
             previous
         };
         self.hide_launcher();
+        self.hide_emoji();
         if !modal {
             ui.set_page(page_index(page));
         }
@@ -223,7 +233,10 @@ impl Controller {
         // Explicit close skips the warm cache only when closing the last
         // visible surface; otherwise a later automatic hide of the other
         // window must still honor `idle_seconds`.
-        let last_surface = !self.state.borrow().launcher_visible;
+        let last_surface = {
+            let state = self.state.borrow();
+            !state.launcher_visible && !state.emoji.visible
+        };
         self.hide_manager(last_surface);
     }
 
@@ -254,6 +267,9 @@ impl Controller {
             exit_requested: state.exit_requested,
             visible: state.visible,
             launcher_visible: state.launcher_visible,
+            emoji_visible: state.emoji.visible,
+            emoji_semantic_downloading: state.emoji.semantic_downloading,
+            emoji_semantic_loaded: state.emoji.semantic_loaded,
             screenshot_active: state.screenshot.session.is_some()
                 || state.screenshot.ocr_popup.is_some()
                 || state.screenshot.capture_in_flight,

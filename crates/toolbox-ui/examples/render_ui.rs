@@ -712,6 +712,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
+    let emoji_win = if scene == "emoji" {
+        Some(EmojiWindow::new()?)
+    } else {
+        None
+    };
     let adapter = windows
         .borrow()
         .last()
@@ -727,8 +732,142 @@ fn main() -> Result<(), Box<dyn Error>> {
         if let Some(launcher) = &launcher {
             launcher.set_platform_font_family(font.into());
         }
+        if let Some(emoji_win) = &emoji_win {
+            emoji_win.set_platform_font_family(font.into());
+        }
     }
-    if let Some(launcher) = &launcher {
+    if let Some(emoji_win) = &emoji_win {
+        emoji_win.global::<Palette>().set_color_scheme(theme);
+        emoji_win.set_panel_width(width as f32);
+        emoji_win.set_panel_height(height as f32);
+        let catalog = toolbox_emoji::Catalog::global();
+        let state = toolbox_emoji::EmojiState::default();
+        let hits = toolbox_emoji::browse(
+            catalog,
+            &state,
+            toolbox_emoji::BrowseTab::Recent,
+            toolbox_emoji::now_epoch_secs(),
+        );
+        let mut rasterizer = toolbox_emoji::ColorEmojiRasterizer::new();
+        let mut grid_rows = Vec::new();
+        for (row_idx, chunk) in hits.chunks(9).enumerate() {
+            let mut cells = Vec::new();
+            for (col_idx, hit) in chunk.iter().enumerate() {
+                let entry = catalog.get(hit.index).unwrap();
+                let icon_opt = rasterizer.rasterize(&entry.glyph, 48).map(|img| {
+                    let mut buf =
+                        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(img.width, img.height);
+                    buf.make_mut_bytes().copy_from_slice(&img.rgba);
+                    slint::Image::from_rgba8(buf)
+                });
+                let (has_image, icon) = match icon_opt {
+                    Some(i) => (true, i),
+                    None => (false, slint::Image::default()),
+                };
+                cells.push(EmojiTile {
+                    index: (row_idx * 9 + col_idx) as i32,
+                    id: entry.id.clone().into(),
+                    glyph: entry.glyph.clone().into(),
+                    has_image,
+                    icon,
+                    is_favorite: row_idx == 0 && col_idx < 2,
+                    is_extra: entry.is_extra,
+                });
+            }
+            grid_rows.push(EmojiGridRow {
+                cells: ModelRc::new(VecModel::from(cells)),
+            });
+        }
+        let tabs: Vec<EmojiCategoryTab> = [
+            ("★", false),
+            ("😀", true),
+            ("👋", true),
+            ("🐱", true),
+            ("☕", true),
+            ("🚀", true),
+            ("🎉", true),
+            ("💻", true),
+            ("✅", true),
+            ("🏁", true),
+            ("⌘", false),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (s, color))| {
+            let icon_opt = if color {
+                rasterizer.rasterize(s, 48).map(|img| {
+                    let mut buf =
+                        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(img.width, img.height);
+                    buf.make_mut_bytes().copy_from_slice(&img.rgba);
+                    slint::Image::from_rgba8(buf)
+                })
+            } else {
+                None
+            };
+            let (has_image, icon) = match icon_opt {
+                Some(img) => (true, img),
+                None => (false, slint::Image::default()),
+            };
+            EmojiCategoryTab {
+                index: i as i32,
+                label: s.into(),
+                short_label: s.into(),
+                has_image,
+                icon,
+            }
+        })
+        .collect();
+        emoji_win.set_tabs(ModelRc::new(VecModel::from(tabs)));
+        emoji_win.set_rows(ModelRc::new(VecModel::from(grid_rows)));
+        emoji_win.set_total_count(hits.len() as i32);
+        emoji_win.set_selected_index(4);
+        emoji_win.set_semantic_installed(true);
+        emoji_win.set_semantic_label(
+            if locale == Locale::ZhCn {
+                "语义就绪"
+            } else {
+                "AI Ready"
+            }
+            .into(),
+        );
+        if let Some(entry) = hits.get(4).and_then(|h| catalog.get(h.index)) {
+            emoji_win.set_preview_glyph(entry.glyph.clone().into());
+            if let Some(img) = rasterizer.rasterize(&entry.glyph, 48) {
+                let mut buf =
+                    slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(img.width, img.height);
+                buf.make_mut_bytes().copy_from_slice(&img.rgba);
+                emoji_win.set_preview_has_image(true);
+                emoji_win.set_preview_image(slint::Image::from_rgba8(buf));
+            }
+            emoji_win.set_preview_name(
+                if locale == Locale::ZhCn {
+                    entry.zh_name.clone()
+                } else {
+                    entry.en_name.clone()
+                }
+                .into(),
+            );
+            emoji_win.set_preview_secondary(
+                if locale == Locale::ZhCn {
+                    entry.en_name.clone()
+                } else {
+                    entry.zh_name.clone()
+                }
+                .into(),
+            );
+            emoji_win.set_preview_shortcode(entry.primary_shortcode().unwrap_or_default().into());
+            emoji_win.set_preview_badge(
+                if locale == Locale::ZhCn {
+                    "智能"
+                } else {
+                    "Smart"
+                }
+                .into(),
+            );
+        }
+        emoji_win.show()?;
+        emoji_win.invoke_focus_search();
+    } else if let Some(launcher) = &launcher {
         launcher.global::<Palette>().set_color_scheme(theme);
         launcher.set_loaded(true);
         launcher.set_projects(projects());
@@ -755,6 +894,39 @@ fn main() -> Result<(), Box<dyn Error>> {
             "settings-projects" => {
                 manager.set_page(2);
                 manager.set_settings_category(1);
+            }
+            "settings-emoji" => {
+                manager.set_page(2);
+                manager.set_settings_category(7);
+                manager.set_emoji_semantic_status(
+                    if locale == Locale::ZhCn {
+                        "尚未下载（约 128.9 MB），下载一次即可离线按情绪或自然语言搜索。"
+                    } else {
+                        "Not downloaded (~128.9 MB). Download once to search by mood or natural language offline."
+                    }
+                    .into(),
+                );
+                manager.set_emoji_history_summary(
+                    if locale == Locale::ZhCn {
+                        "历史记录 12 项 · 收藏置顶 3 项（保存于 emoji/state.json）"
+                    } else {
+                        "12 used in history · 3 pinned favorites (stored in emoji/state.json)"
+                    }
+                    .into(),
+                );
+                manager.set_emoji_custom_aliases(ModelRc::new(VecModel::from(vec![
+                    EmojiCustomAliasRow {
+                        id: "1f680".into(),
+                        glyph: "🚀".into(),
+                        name: if locale == Locale::ZhCn {
+                            "火箭"
+                        } else {
+                            "rocket"
+                        }
+                        .into(),
+                        aliases: "上线, ship it".into(),
+                    },
+                ])));
             }
             "status" => manager.set_page(3),
             "skills"

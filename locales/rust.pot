@@ -837,3 +837,139 @@ msgid "{count} text block recognized"
 msgid_plural "{count} text blocks recognized"
 msgstr[0] ""
 msgstr[1] ""
+
+msgctxt "rust.shortcut_conflict_emoji"
+msgid "Already used to open the Emoji picker. Choose another shortcut."
+msgstr ""
+
+msgctxt "rust.config_error_emoji_semantic_mirror"
+msgid "Enter a valid http:// or https:// mirror URL for the Emoji semantic model, or leave empty."
+msgstr ""
+
+msgctxt "rust.config_error_emoji_idle_minutes"
+msgid "Semantic model idle unload timeout must be between 0 and 120 minutes."
+msgstr ""
+
+msgctxt "rust.emoji_cat_recent"
+msgid "Favorites & Recent"
+msgstr ""
+
+msgctxt "rust.emoji_cat_smileys"
+msgid "Smileys & Emotion"
+msgstr ""
+
+msgctxt "rust.emoji_cat_people"
+msgid "People & Body"
+msgstr ""
+
+msgctxt "rust.emoji_cat_animals"
+msgid "Animals & Nature"
+msgstr ""
+
+msgctxt "rust.emoji_cat_food"
+msgid "Food & Drink"
+msgstr ""
+
+msgctxt "rust.emoji_cat_travel"
+msgid "Travel & Places"
+msgstr ""
+
+msgctxt "rust.emoji_cat_activities"
+msgid "Activities"
+msgstr ""
+
+msgctxt "rust.emoji_cat_objects"
+msgid "Objects"
+msgstr ""
+
+msgctxt "rust.emoji_cat_symbols"
+msgid "Symbols"
+msgstr ""
+
+msgctxt "rust.emoji_cat_flags"
+msgid "Flags"
+msgstr ""
+
+msgctxt "rust.emoji_cat_extras"
+msgid "Symbols & Kaomoji"
+msgstr ""
+
+msgctxt "rust.emoji_favorited"
+msgid "Pinned {glyph} to favorites"
+msgstr ""
+
+msgctxt "rust.emoji_unfavorited"
+msgid "Removed {glyph} from favorites"
+msgstr ""
+
+msgctxt "rust.emoji_copied_value"
+msgid "Copied {value}"
+msgstr ""
+
+msgctxt "rust.emoji_pasted_value"
+msgid "Inserted {value}"
+msgstr ""
+
+msgctxt "rust.emoji_badge_semantic"
+msgid "Semantic"
+msgstr ""
+
+msgctxt "rust.emoji_badge_hybrid"
+msgid "Smart"
+msgstr ""
+
+msgctxt "rust.emoji_pill_ranking"
+msgid "AI…"
+msgstr ""
+
+msgctxt "rust.emoji_pill_ai_ready"
+msgid "AI Ready"
+msgstr ""
+
+msgctxt "rust.emoji_pill_lexical_only"
+msgid "Fast · +AI"
+msgstr ""
+
+msgctxt "rust.emoji_semantic_ready"
+msgid "Installed and indexed locally ({size}). Natural-language search runs completely offline."
+msgstr ""
+
+msgctxt "rust.emoji_semantic_installed_unindexed"
+msgid "Model installed ({size}); corpus index will be built on first semantic query."
+msgstr ""
+
+msgctxt "rust.emoji_semantic_not_installed"
+msgid "Not downloaded (~{size}). Download once to search by mood or natural language offline."
+msgstr ""
+
+msgctxt "rust.emoji_history_summary"
+msgid "{count} used in history · {favorites} pinned favorites (stored in emoji/state.json)"
+msgstr ""
+
+msgctxt "rust.emoji_semantic_downloading"
+msgid "Downloading offline semantic model… {percent}%"
+msgstr ""
+
+msgctxt "rust.emoji_semantic_indexing"
+msgid "Building offline emoji semantic index… {percent}%"
+msgstr ""
+
+msgctxt "rust.emoji_semantic_download_complete"
+msgid "Offline Emoji semantic model is ready."
+msgstr ""
+
+msgctxt "rust.emoji_semantic_deleted"
+msgid "Offline Emoji semantic model removed."
+msgstr ""
+
+msgctxt "rust.emoji_alias_invalid_input"
+msgid "Enter an emoji (or :shortcode:) and at least one keyword."
+msgstr ""
+
+msgctxt "rust.emoji_alias_target_not_found"
+msgid "Could not find a matching emoji for that glyph or :shortcode:."
+msgstr ""
+
+msgctxt "rust.emoji_history_cleared"
+msgid "Emoji usage history cleared."
+msgstr ""

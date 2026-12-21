@@ -66,6 +66,10 @@ function show_projects() {
     start_unit('sean-toolbox-show@projects.service');
 }
 
+function show_emoji() {
+    start_unit('sean-toolbox-show@emoji.service');
+}
+
 function is_window_on_current_desktop(w) {
     if (w.onAllDesktops) {
         return true;
@@ -293,6 +297,14 @@ if (SCREENSHOT !== null) {
                           'Sean Toolbox: screenshot',
                           screenshotKey, show_screenshot)) {
         log('could not register ' + screenshotKey + ' for screenshot');
+    }
+}
+
+if (EMOJI) {
+    if (!registerShortcut('Sean Toolbox: emoji',
+                          'Sean Toolbox: emoji',
+                          EMOJI, show_emoji)) {
+        log('could not register ' + EMOJI + ' for emoji');
     }
 }
 
