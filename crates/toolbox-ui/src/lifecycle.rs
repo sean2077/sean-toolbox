@@ -20,6 +20,7 @@ pub(crate) struct UnloadGuard {
     pub visible: bool,
     pub launcher_visible: bool,
     pub emoji_visible: bool,
+    pub emoji_emitting: bool,
     pub emoji_semantic_downloading: bool,
     pub emoji_semantic_loaded: bool,
     pub memo_panel_visible: bool,
@@ -51,6 +52,7 @@ pub(crate) fn compute_unload_delay(guard: UnloadGuard) -> Option<Duration> {
         || guard.visible
         || guard.launcher_visible
         || guard.emoji_visible
+        || guard.emoji_emitting
         || guard.emoji_semantic_downloading
         || guard.emoji_semantic_loaded
         || guard.memo_panel_visible
@@ -306,6 +308,7 @@ impl Controller {
             visible: state.visible,
             launcher_visible: state.launcher_visible,
             emoji_visible: state.emoji.visible,
+            emoji_emitting: state.emoji.emitting,
             emoji_semantic_downloading: state.emoji.semantic_downloading,
             emoji_semantic_loaded: state.emoji.semantic_loaded,
             memo_panel_visible: state.memos.panel_visible,
@@ -413,6 +416,10 @@ mod tests {
             },
             UnloadGuard {
                 ocr_downloading: true,
+                ..base
+            },
+            UnloadGuard {
+                emoji_emitting: true,
                 ..base
             },
         ] {

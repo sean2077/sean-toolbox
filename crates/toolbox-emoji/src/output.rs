@@ -2,6 +2,12 @@
 
 use std::thread;
 use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+    sync::{Mutex, OnceLock},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputOutcome {
@@ -14,13 +20,74 @@ pub enum OutputOutcome {
     CopiedFallback,
 }
 
+#[cfg(target_os = "linux")]
+fn is_wayland_display() -> bool {
+    std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"))
+        || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+}
+
+#[cfg(target_os = "linux")]
+fn persistent_clipboard() -> &'static Mutex<Option<arboard::Clipboard>> {
+    static CLIPBOARD: OnceLock<Mutex<Option<arboard::Clipboard>>> = OnceLock::new();
+    CLIPBOARD.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(target_os = "linux")]
+fn copy_text_via_wl_copy(text: &str) -> Result<(), String> {
+    let mut child = Command::new("wl-copy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(text.as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("wl-copy exited with {status}"))
+    }
+}
+
 /// Copy `text` to the system clipboard (plain UTF-8 text).
+///
+/// On Linux Wayland, prefers `wl-copy` so the selection persists after the
+/// transient popup hides or the on-demand UI process exits. On X11, keeps a
+/// process-lifetime `arboard::Clipboard` handle instead of dropping it immediately.
 pub fn copy_text(text: &str) -> Result<(), String> {
-    let mut clipboard =
-        arboard::Clipboard::new().map_err(|e| format!("Clipboard unavailable: {e}"))?;
-    clipboard
-        .set_text(text.to_owned())
-        .map_err(|e| format!("Failed to copy text to clipboard: {e}"))
+    #[cfg(target_os = "linux")]
+    if is_wayland_display() && copy_text_via_wl_copy(text).is_ok() {
+        return Ok(());
+    }
+
+    #[cfg(target_os = "linux")]
+    if let Ok(mut guard) = persistent_clipboard().lock() {
+        if guard.is_none() {
+            *guard = arboard::Clipboard::new().ok();
+        }
+        if let Some(cb) = guard.as_mut()
+            && cb.set_text(text.to_owned()).is_ok()
+        {
+            return Ok(());
+        }
+    }
+
+    let arboard_err =
+        match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(text.to_owned())) {
+            Ok(()) => return Ok(()),
+            Err(err) => err.to_string(),
+        };
+
+    #[cfg(target_os = "linux")]
+    if copy_text_via_wl_copy(text).is_ok() {
+        return Ok(());
+    }
+
+    Err(format!("Failed to copy text to clipboard: {arboard_err}"))
 }
 
 /// Output `text` according to `auto_paste`:

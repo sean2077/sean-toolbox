@@ -403,7 +403,21 @@ pub fn run(receiver: Receiver<Work>, latest_query: Arc<AtomicU64>) {
                 let _ = thread::Builder::new()
                     .name("toolbox-ui-emoji-emit".into())
                     .spawn(move || {
-                        let result = toolbox_emoji::emit_emoji(&text, auto_paste);
+                        // Prefer the resident host's clipboard + AutoPaster (uses `wl-copy` and
+                        // the shared Wayland RemoteDesktop portal / X11 XTest / Win32 / macOS
+                        // injector, and outlives the on-demand UI process).
+                        let result = match toolbox_ipc::call(HostCommand::PasteText {
+                            text: text.clone(),
+                            auto_paste,
+                        }) {
+                            Ok(response) if response.ok => match response.message.as_str() {
+                                "Pasted" => Ok(toolbox_emoji::OutputOutcome::Pasted),
+                                "Copied" => Ok(toolbox_emoji::OutputOutcome::Copied),
+                                _ => Ok(toolbox_emoji::OutputOutcome::CopiedFallback),
+                            },
+                            Ok(response) => Err(response.message),
+                            Err(_) => toolbox_emoji::emit_emoji(&text, auto_paste),
+                        };
                         crate::post(Event::EmojiEmitted {
                             text,
                             keep_open,

@@ -34,6 +34,7 @@ const SEMANTIC_DEBOUNCE_MS: u64 = 150;
 
 pub(crate) struct EmojiUiState {
     pub visible: bool,
+    pub emitting: bool,
     pub had_focus: bool,
     pub session: u64,
     pub placement_pending: bool,
@@ -62,6 +63,7 @@ impl Default for EmojiUiState {
     fn default() -> Self {
         Self {
             visible: false,
+            emitting: false,
             had_focus: false,
             session: 0,
             placement_pending: false,
@@ -702,6 +704,7 @@ impl Controller {
         };
 
         self.sync_emoji_settings_extras();
+        self.state.borrow_mut().emoji.emitting = true;
         if !keep_open {
             self.hide_emoji();
         }
@@ -718,6 +721,7 @@ impl Controller {
         keep_open: bool,
         result: Result<OutputOutcome, String>,
     ) {
+        self.state.borrow_mut().emoji.emitting = false;
         let locale = self.locale();
         match result {
             Ok(outcome) => {
@@ -741,6 +745,7 @@ impl Controller {
                 }
             }
         }
+        self.schedule_unload();
     }
 
     pub(crate) fn handle_emoji_semantic_ready(&self, ready: bool) {

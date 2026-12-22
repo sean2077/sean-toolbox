@@ -550,20 +550,31 @@ export component EmojiWindow inherits Window {
                                         }
 
                                         cell-touch := TouchArea {
+                                            private property <bool> left-down: false;
                                             mouse-cursor: pointer;
                                             pointer-event(ev) => {
                                                 if ev.kind == PointerEventKind.down {
                                                     root.select-index(tile.index);
                                                     if ev.button == PointerEventButton.right {
+                                                        self.left-down = false;
                                                         let col = mod(tile.index, root.columns);
                                                         let r = floor(tile.index / root.columns);
                                                         root.context-anchor-x = 8px + col * 60px + 28px;
                                                         root.context-anchor-y = 100px + r * 54px + grid-scroll.content-y + 52px;
                                                         root.open-context(tile.index);
                                                     } else if ev.button == PointerEventButton.left {
+                                                        self.left-down = true;
                                                         root.context-open = false;
-                                                        root.pick-emoji(tile.index, ev.modifiers.shift, root.continuous-mode || ev.modifiers.alt);
                                                     }
+                                                } else if ev.kind == PointerEventKind.up {
+                                                    if self.left-down && ev.button == PointerEventButton.left && self.has-hover {
+                                                        self.left-down = false;
+                                                        root.pick-emoji(tile.index, ev.modifiers.shift, root.continuous-mode || ev.modifiers.alt);
+                                                    } else {
+                                                        self.left-down = false;
+                                                    }
+                                                } else if ev.kind == PointerEventKind.cancel {
+                                                    self.left-down = false;
                                                 }
                                             }
                                             moved => {

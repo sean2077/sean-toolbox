@@ -238,10 +238,7 @@ impl Controller {
     }
 
     fn devtools_probe_clipboard(&self) {
-        let Ok(mut cb) = arboard::Clipboard::new() else {
-            return;
-        };
-        let Ok(text) = cb.get_text() else {
+        let Some(text) = read_clipboard_text() else {
             return;
         };
         let Some(hit) = detect::detect_clipboard(&text) else {
@@ -335,11 +332,7 @@ impl Controller {
     }
 
     fn devtools_paste_clipboard(&self) {
-        let Ok(mut cb) = arboard::Clipboard::new() else {
-            self.set_devtools_status("Clipboard unavailable", true);
-            return;
-        };
-        let Ok(text) = cb.get_text() else {
+        let Some(text) = read_clipboard_text() else {
             self.set_devtools_status("Clipboard has no text", true);
             return;
         };
@@ -352,7 +345,7 @@ impl Controller {
         if text.is_empty() {
             return;
         }
-        match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(text.to_owned())) {
+        match toolbox_screenshot::copy_text_to_clipboard(text) {
             Ok(()) => {
                 let msg = messages::devtools_copied().render(self.locale());
                 self.set_devtools_status(msg, false);
@@ -931,12 +924,11 @@ impl Controller {
         let Some(qr) = self.state.borrow().devtools.last_qr.clone() else {
             return;
         };
-        let img = arboard::ImageData {
-            width: qr.width as usize,
-            height: qr.height as usize,
-            bytes: std::borrow::Cow::Owned(qr.rgba),
+        let Some(rgba) = image::RgbaImage::from_raw(qr.width, qr.height, qr.rgba) else {
+            self.set_devtools_status("Copy PNG failed: invalid image buffer", true);
+            return;
         };
-        match arboard::Clipboard::new().and_then(|mut cb| cb.set_image(img)) {
+        match toolbox_screenshot::copy_image_to_clipboard(&rgba) {
             Ok(()) => {
                 let msg = messages::devtools_copied().render(self.locale());
                 self.set_devtools_status(msg, false);
@@ -1065,6 +1057,30 @@ pub(crate) fn build_devtools_rows(query: &str, zh: bool) -> Vec<DevToolRow> {
         }
     }
     rows
+}
+
+fn read_clipboard_text() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let is_wayland = std::env::var("XDG_SESSION_TYPE")
+            .is_ok_and(|v| v.eq_ignore_ascii_case("wayland"))
+            || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        if is_wayland
+            && let Ok(out) = std::process::Command::new("wl-paste")
+                .arg("--no-newline")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .output()
+            && out.status.success()
+            && let Ok(text) = String::from_utf8(out.stdout)
+        {
+            return Some(text);
+        }
+    }
+    arboard::Clipboard::new()
+        .ok()
+        .and_then(|mut cb| cb.get_text().ok())
 }
 
 #[cfg(test)]
