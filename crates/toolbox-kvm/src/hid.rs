@@ -7,9 +7,13 @@ use toolbox_core::{ModifierKey, ModifierMap};
 pub const USAGE_PAGE_KEYBOARD: u8 = 0x07;
 pub const USAGE_PAGE_CONSUMER: u8 = 0x0C;
 
-// Standard USB HID Page 0x07 modifier usages.
+// Standard USB HID Page 0x07 modifier & special usages.
 pub const HID_KEY_ESCAPE: u16 = 0x29;
+pub const HID_KEY_CAPS_LOCK: u16 = 0x39;
+pub const HID_KEY_PRINT_SCREEN: u16 = 0x46;
 pub const HID_KEY_SCROLL_LOCK: u16 = 0x47;
+pub const HID_KEY_PAUSE: u16 = 0x48;
+pub const HID_KEY_NUM_LOCK: u16 = 0x53;
 pub const HID_KEY_LEFT_CTRL: u16 = 0xE0;
 pub const HID_KEY_LEFT_SHIFT: u16 = 0xE1;
 pub const HID_KEY_LEFT_ALT: u16 = 0xE2;
@@ -885,6 +889,37 @@ pub fn hid_to_win32_consumer_vk(page: u8, usage: u16) -> Option<u16> {
         .map(|e| e.win_vk)
 }
 
+/// Keys that require a Win32 Virtual-Key injection instead of `KEYEVENTF_SCANCODE`.
+///
+/// `Pause` (`0xE1 0x1D 0x45`) cannot be encoded via a single Set 1 scancode in
+/// `KEYBDINPUT`, so injecting `VK_PAUSE` (`0x13`) directly is required.
+pub const fn hid_to_win32_vk_override(page: u8, usage: u16) -> Option<u16> {
+    if page == USAGE_PAGE_KEYBOARD && usage == HID_KEY_PAUSE {
+        Some(0x13) // VK_PAUSE
+    } else {
+        None
+    }
+}
+
+/// Returns `true` when holding this HID key should trigger typematic key
+/// auto-repeat on OSes whose input injection APIs do not auto-repeat held keys
+/// (Windows `SendInput` and macOS `CGEventPost`).
+pub const fn is_repeatable_hid(page: u8, usage: u16) -> bool {
+    match page {
+        USAGE_PAGE_KEYBOARD => !matches!(
+            usage,
+            HID_KEY_CAPS_LOCK
+                | HID_KEY_PRINT_SCREEN
+                | HID_KEY_SCROLL_LOCK
+                | HID_KEY_PAUSE
+                | HID_KEY_NUM_LOCK
+                | HID_KEY_LEFT_CTRL..=HID_KEY_RIGHT_SUPER
+        ),
+        USAGE_PAGE_CONSUMER => matches!(usage, HID_CONSUMER_VOL_UP | HID_CONSUMER_VOL_DOWN),
+        _ => false,
+    }
+}
+
 pub fn macos_keycode_to_hid(keycode: u16) -> Option<(u8, u16)> {
     KEY_TABLE
         .iter()
@@ -939,17 +974,37 @@ pub const MOD_SHIFT: u8 = 0x02;
 pub const MOD_ALT: u8 = 0x04;
 pub const MOD_SUPER: u8 = 0x08;
 
+/// Individual bitmask for each of the 8 standard HID modifier keys (`0xE0..=0xE7`)
+/// so releasing Right Shift does not clear a simultaneously held Left Shift.
+pub const fn modifier_key_bit(page: u8, usage: u16) -> u8 {
+    if page == USAGE_PAGE_KEYBOARD && usage >= HID_KEY_LEFT_CTRL && usage <= HID_KEY_RIGHT_SUPER {
+        1u8 << (usage - HID_KEY_LEFT_CTRL)
+    } else {
+        0
+    }
+}
+
+/// Collapse an 8-bit per-key modifier mask (from [`modifier_key_bit`]) into
+/// `MOD_CTRL | MOD_SHIFT | MOD_ALT | MOD_SUPER`.
+pub const fn collapsed_modifiers(key_bits: u8) -> u8 {
+    let mut out = 0u8;
+    if (key_bits & (0x01 | 0x10)) != 0 {
+        out |= MOD_CTRL;
+    }
+    if (key_bits & (0x02 | 0x20)) != 0 {
+        out |= MOD_SHIFT;
+    }
+    if (key_bits & (0x04 | 0x40)) != 0 {
+        out |= MOD_ALT;
+    }
+    if (key_bits & (0x08 | 0x80)) != 0 {
+        out |= MOD_SUPER;
+    }
+    out
+}
+
 pub const fn modifier_bit(page: u8, usage: u16) -> u8 {
-    if page != USAGE_PAGE_KEYBOARD {
-        return 0;
-    }
-    match usage {
-        HID_KEY_LEFT_CTRL | HID_KEY_RIGHT_CTRL => MOD_CTRL,
-        HID_KEY_LEFT_SHIFT | HID_KEY_RIGHT_SHIFT => MOD_SHIFT,
-        HID_KEY_LEFT_ALT | HID_KEY_RIGHT_ALT => MOD_ALT,
-        HID_KEY_LEFT_SUPER | HID_KEY_RIGHT_SUPER => MOD_SUPER,
-        _ => 0,
-    }
+    collapsed_modifiers(modifier_key_bit(page, usage))
 }
 
 /// Parse a simple shortcut string (such as `Ctrl+Alt+Shift+Escape`, `ScrollLock`,
@@ -1110,5 +1165,41 @@ mod tests {
             Some((0, HID_KEY_SCROLL_LOCK))
         );
         assert_eq!(parse_hid_hotkey(""), None);
+    }
+
+    #[test]
+    fn repeatability_and_per_key_modifier_bits_behave_accurately() {
+        assert!(is_repeatable_hid(USAGE_PAGE_KEYBOARD, 0x2A)); // Backspace
+        assert!(is_repeatable_hid(USAGE_PAGE_KEYBOARD, 0x50)); // Left Arrow
+        assert!(is_repeatable_hid(USAGE_PAGE_KEYBOARD, 0x04)); // A
+        assert!(is_repeatable_hid(USAGE_PAGE_CONSUMER, HID_CONSUMER_VOL_UP));
+        assert!(is_repeatable_hid(
+            USAGE_PAGE_CONSUMER,
+            HID_CONSUMER_VOL_DOWN
+        ));
+        assert!(!is_repeatable_hid(USAGE_PAGE_KEYBOARD, HID_KEY_LEFT_SHIFT));
+        assert!(!is_repeatable_hid(USAGE_PAGE_KEYBOARD, HID_KEY_RIGHT_CTRL));
+        assert!(!is_repeatable_hid(USAGE_PAGE_KEYBOARD, HID_KEY_CAPS_LOCK));
+        assert!(!is_repeatable_hid(USAGE_PAGE_KEYBOARD, HID_KEY_NUM_LOCK));
+        assert!(!is_repeatable_hid(USAGE_PAGE_KEYBOARD, HID_KEY_SCROLL_LOCK));
+        assert!(!is_repeatable_hid(
+            USAGE_PAGE_KEYBOARD,
+            HID_KEY_PRINT_SCREEN
+        ));
+        assert!(!is_repeatable_hid(USAGE_PAGE_KEYBOARD, HID_KEY_PAUSE));
+        assert!(!is_repeatable_hid(USAGE_PAGE_CONSUMER, HID_CONSUMER_MUTE));
+
+        assert_eq!(
+            hid_to_win32_vk_override(USAGE_PAGE_KEYBOARD, HID_KEY_PAUSE),
+            Some(0x13)
+        );
+        assert_eq!(hid_to_win32_vk_override(USAGE_PAGE_KEYBOARD, 0x04), None);
+
+        let lshift = modifier_key_bit(USAGE_PAGE_KEYBOARD, HID_KEY_LEFT_SHIFT);
+        let rshift = modifier_key_bit(USAGE_PAGE_KEYBOARD, HID_KEY_RIGHT_SHIFT);
+        assert_ne!(lshift, rshift);
+        assert_eq!(collapsed_modifiers(lshift | rshift), MOD_SHIFT);
+        assert_eq!(collapsed_modifiers((lshift | rshift) & !rshift), MOD_SHIFT);
+        assert_eq!(collapsed_modifiers(0), 0);
     }
 }

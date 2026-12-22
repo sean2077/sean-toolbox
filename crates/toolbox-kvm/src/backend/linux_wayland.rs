@@ -15,7 +15,7 @@ use crate::backend::{
 use crate::hid::{evdev_to_hid, hid_to_evdev};
 use crate::protocol::{DisplayRect, Edge, MouseButton, f64_to_fp16, fp16_to_f64};
 use crate::topology::{
-    EdgeSegment, detect_exit_edges, norm_q16_to_position, position_to_norm_q16,
+    EdgeSegment, clamp_to_displays, detect_exit_edges, norm_q16_to_position, position_to_norm_q16,
     primary_display_center,
 };
 use reis::{
@@ -1087,6 +1087,10 @@ fn eis_receiver_loop(
         let mut drained_any = false;
         let mut batch_dx = 0.0f64;
         let mut batch_dy = 0.0f64;
+        let mut frame_disc_dx: i32 = 0;
+        let mut frame_disc_dy: i32 = 0;
+        let mut frame_delta_dx: f64 = 0.0;
+        let mut frame_delta_dy: f64 = 0.0;
         let flush_batch_motion = |dx: &mut f64, dy: &mut f64| {
             if *dx != 0.0 || *dy != 0.0 {
                 let _ = events.send(CaptureEvent::PointerMotionRel {
@@ -1095,6 +1099,46 @@ fn eis_receiver_loop(
                 });
                 *dx = 0.0;
                 *dy = 0.0;
+            }
+        };
+        // Deduplicate per-frame scroll events: compositors such as KWin may emit
+        // both `ScrollDiscrete` (v120 detents) and `ScrollDelta` (pixels) in the
+        // same `ei_device.frame` for a mouse wheel notch. Prefer exact discrete
+        // detents when present; otherwise accumulate smooth touchpad deltas.
+        let flush_frame_scroll = |disc_dx: &mut i32,
+                                  disc_dy: &mut i32,
+                                  delta_dx: &mut f64,
+                                  delta_dy: &mut f64,
+                                  acc_x: &mut f64,
+                                  acc_y: &mut f64| {
+            if *disc_dx != 0 || *disc_dy != 0 {
+                // Wayland/libei positive dy = scroll down; normalize to protocol
+                // convention (positive dy_v120 = scroll up, positive dx_v120 = right).
+                let _ = events.send(CaptureEvent::PointerScroll {
+                    dx_v120: *disc_dx,
+                    dy_v120: -*disc_dy,
+                });
+                *disc_dx = 0;
+                *disc_dy = 0;
+                *delta_dx = 0.0;
+                *delta_dy = 0.0;
+                *acc_x = 0.0;
+                *acc_y = 0.0;
+            } else if *delta_dx != 0.0 || *delta_dy != 0.0 {
+                *acc_x += *delta_dx * 8.0;
+                *acc_y += -*delta_dy * 8.0;
+                *delta_dx = 0.0;
+                *delta_dy = 0.0;
+                let dx = acc_x.trunc() as i32;
+                let dy = acc_y.trunc() as i32;
+                if dx != 0 || dy != 0 {
+                    *acc_x -= f64::from(dx);
+                    *acc_y -= f64::from(dy);
+                    let _ = events.send(CaptureEvent::PointerScroll {
+                        dx_v120: dx,
+                        dy_v120: dy,
+                    });
+                }
             }
         };
         while let Some(res) = context.pending_event() {
@@ -1138,6 +1182,14 @@ fn eis_receiver_loop(
                     }
                     EiEvent::Button(b) => {
                         flush_batch_motion(&mut batch_dx, &mut batch_dy);
+                        flush_frame_scroll(
+                            &mut frame_disc_dx,
+                            &mut frame_disc_dy,
+                            &mut frame_delta_dx,
+                            &mut frame_delta_dy,
+                            &mut scroll_acc_x,
+                            &mut scroll_acc_y,
+                        );
                         if let Some(btn) = evdev_button_to_mouse(b.button) {
                             let _ = events.send(CaptureEvent::PointerButton {
                                 button: btn,
@@ -1147,30 +1199,47 @@ fn eis_receiver_loop(
                     }
                     EiEvent::ScrollDiscrete(s) => {
                         flush_batch_motion(&mut batch_dx, &mut batch_dy);
-                        // Wayland/libei positive dy = scroll down; normalize to
-                        // protocol convention (positive dy_v120 = scroll up).
-                        let _ = events.send(CaptureEvent::PointerScroll {
-                            dx_v120: s.discrete_dx,
-                            dy_v120: -s.discrete_dy,
-                        });
+                        frame_disc_dx = frame_disc_dx.saturating_add(s.discrete_dx);
+                        frame_disc_dy = frame_disc_dy.saturating_add(s.discrete_dy);
                     }
                     EiEvent::ScrollDelta(s) => {
                         flush_batch_motion(&mut batch_dx, &mut batch_dy);
-                        scroll_acc_x += f64::from(s.dx) * 8.0;
-                        scroll_acc_y += f64::from(-s.dy) * 8.0;
-                        let dx = scroll_acc_x.trunc() as i32;
-                        let dy = scroll_acc_y.trunc() as i32;
-                        if dx != 0 || dy != 0 {
-                            scroll_acc_x -= f64::from(dx);
-                            scroll_acc_y -= f64::from(dy);
-                            let _ = events.send(CaptureEvent::PointerScroll {
-                                dx_v120: dx,
-                                dy_v120: dy,
-                            });
-                        }
+                        frame_delta_dx += f64::from(s.dx);
+                        frame_delta_dy += f64::from(s.dy);
+                    }
+                    EiEvent::ScrollStop(_) | EiEvent::ScrollCancel(_) => {
+                        flush_frame_scroll(
+                            &mut frame_disc_dx,
+                            &mut frame_disc_dy,
+                            &mut frame_delta_dx,
+                            &mut frame_delta_dy,
+                            &mut scroll_acc_x,
+                            &mut scroll_acc_y,
+                        );
+                        scroll_acc_x = 0.0;
+                        scroll_acc_y = 0.0;
+                    }
+                    EiEvent::Frame(_) => {
+                        flush_batch_motion(&mut batch_dx, &mut batch_dy);
+                        flush_frame_scroll(
+                            &mut frame_disc_dx,
+                            &mut frame_disc_dy,
+                            &mut frame_delta_dx,
+                            &mut frame_delta_dy,
+                            &mut scroll_acc_x,
+                            &mut scroll_acc_y,
+                        );
                     }
                     EiEvent::KeyboardKey(k) => {
                         flush_batch_motion(&mut batch_dx, &mut batch_dy);
+                        flush_frame_scroll(
+                            &mut frame_disc_dx,
+                            &mut frame_disc_dy,
+                            &mut frame_delta_dx,
+                            &mut frame_delta_dy,
+                            &mut scroll_acc_x,
+                            &mut scroll_acc_y,
+                        );
                         if let Some((page, usage)) = evdev_to_hid(k.key) {
                             let _ = events.send(CaptureEvent::KeyEvent {
                                 usage_page: page,
@@ -1181,6 +1250,14 @@ fn eis_receiver_loop(
                     }
                     EiEvent::Disconnected(_) => {
                         flush_batch_motion(&mut batch_dx, &mut batch_dy);
+                        flush_frame_scroll(
+                            &mut frame_disc_dx,
+                            &mut frame_disc_dy,
+                            &mut frame_delta_dx,
+                            &mut frame_delta_dy,
+                            &mut scroll_acc_x,
+                            &mut scroll_acc_y,
+                        );
                         disconnect_reason = Some("Wayland EIS 连接已断开，正在重连".into());
                         break;
                     }
@@ -1192,6 +1269,14 @@ fn eis_receiver_loop(
             }
         }
         flush_batch_motion(&mut batch_dx, &mut batch_dy);
+        flush_frame_scroll(
+            &mut frame_disc_dx,
+            &mut frame_disc_dy,
+            &mut frame_delta_dx,
+            &mut frame_delta_dy,
+            &mut scroll_acc_x,
+            &mut scroll_acc_y,
+        );
         if disconnect_reason.is_some() {
             break;
         }
@@ -1433,14 +1518,23 @@ impl EmulateBackend for WaylandEmulateBackend {
         if suppress.is_none() {
             self.entry_guard = None;
         }
-        let (exits, exit_count) = detect_exit_edges(nx, ny, bounds, suppress);
-        self.cursor_x = nx.clamp(f64::from(min_x), f64::from(max_x));
-        self.cursor_y = ny.clamp(f64::from(min_y), f64::from(max_y));
+        let (exits, exit_count) = if !self.pressed_buttons.is_empty() {
+            ([None, None], 0)
+        } else {
+            detect_exit_edges(nx, ny, bounds, suppress)
+        };
+        let displays = self.displays.lock().unwrap().clone();
+        let (cx, cy) = clamp_to_displays(
+            &displays,
+            nx.clamp(f64::from(min_x), f64::from(max_x)),
+            ny.clamp(f64::from(min_y), f64::from(max_y)),
+        );
+        self.cursor_x = cx;
+        self.cursor_y = cy;
 
         if exit_count > 0
             && let Some(tx) = &self.events
         {
-            let displays = self.displays.lock().unwrap().clone();
             for exit_edge in exits.into_iter().take(exit_count).flatten() {
                 let norm = position_to_norm_q16(
                     &displays,

@@ -6,13 +6,13 @@ use crate::backend::{
     CaptureBackend, CaptureEvent, EmulateBackend, EmulateEvent, PlatformCapabilities,
 };
 use crate::hid::{
-    hid_to_win32_consumer_vk, hid_to_win32_scancode, win32_scancode_to_hid,
-    win32_vk_to_consumer_hid,
+    HID_KEY_PAUSE, USAGE_PAGE_KEYBOARD, hid_to_win32_consumer_vk, hid_to_win32_scancode,
+    hid_to_win32_vk_override, win32_scancode_to_hid, win32_vk_to_consumer_hid,
 };
 use crate::protocol::{DisplayRect, Edge, MouseButton, f64_to_fp16, fp16_to_f64};
 use crate::topology::{
-    EdgeSegment, detect_exit_edges, norm_q16_to_position, pixel_to_virtual_desktop_abs,
-    position_to_norm_q16, primary_display_center,
+    EdgeSegment, clamp_to_displays, detect_exit_edges, norm_q16_to_position,
+    pixel_to_virtual_desktop_abs, position_to_norm_q16, primary_display_center,
 };
 use crate::win_ipc::{
     ElevatedCmd, ElevatedEvt, WINDOWS_KVM_CMD_PIPE, WINDOWS_KVM_EVT_PIPE, encode_cmd_into, read_evt,
@@ -52,24 +52,25 @@ use windows_sys::{
                 SetProcessDpiAwarenessContext,
             },
             Input::KeyboardAndMouse::{
-                INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-                KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
-                MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
-                MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-                MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP,
-                MOUSEINPUT, SendInput,
+                GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+                KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE,
+                MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+                MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
+                MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
+                MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, SendInput,
+                VK_LBUTTON, VK_MBUTTON, VK_PAUSE, VK_RBUTTON,
             },
             WindowsAndMessaging::{
                 CURSOR_SHOWING, CURSORINFO, CallNextHookEx, DispatchMessageW, GetCursorInfo,
                 GetCursorPos, GetMessageW, GetSystemMetrics, HHOOK, KBDLLHOOKSTRUCT,
                 LLKHF_EXTENDED, LLKHF_INJECTED, LLMHF_INJECTED, MONITORINFOF_PRIMARY, MSG,
                 MSLLHOOKSTRUCT, PostThreadMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SetCursorPos, SetProcessDPIAware,
-                SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-                WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-                WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN,
-                WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1,
-                XBUTTON2,
+                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPI_GETKEYBOARDDELAY, SPI_GETKEYBOARDSPEED,
+                SetCursorPos, SetProcessDPIAware, SetWindowsHookExW, SystemParametersInfoW,
+                TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
+                WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+                WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+                WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2,
             },
         },
     },
@@ -238,6 +239,24 @@ fn set_win_prevent_sleep(active: bool) {
     unsafe {
         SetThreadExecutionState(flags);
     }
+}
+
+/// Query the local Windows user's keyboard repeat delay and repeat interval
+/// (`SPI_GETKEYBOARDDELAY` = 250..1000ms, `SPI_GETKEYBOARDSPEED` = 2.5..30 Hz).
+fn query_windows_key_repeat() -> (Duration, Duration) {
+    let mut delay_code: u32 = 1; // default 500ms
+    let mut speed_code: u32 = 31; // default ~30 Hz (33ms)
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETKEYBOARDDELAY, 0, (&raw mut delay_code).cast(), 0);
+        let _ = SystemParametersInfoW(SPI_GETKEYBOARDSPEED, 0, (&raw mut speed_code).cast(), 0);
+    }
+    let delay_ms = u64::from(delay_code.min(3) + 1) * 250;
+    let hz = 2.5 + f64::from(speed_code.min(31)) * (27.5 / 31.0);
+    let interval_ms = (1000.0 / hz).round().clamp(30.0, 400.0) as u64;
+    (
+        Duration::from_millis(delay_ms),
+        Duration::from_millis(interval_ms),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -514,10 +533,16 @@ impl Win32Injector {
         if suppress.is_none() {
             self.entry_guard = None;
         }
-        let (exits, exit_count) = detect_exit_edges(nx, ny, bounds, suppress);
+        let dragging = !self.pressed_buttons.is_empty();
+        let (exits, exit_count) = if dragging {
+            ([None, None], 0)
+        } else {
+            detect_exit_edges(nx, ny, bounds, suppress)
+        };
 
         let clamped_x = nx.clamp(f64::from(min_x), f64::from(max_x));
         let clamped_y = ny.clamp(f64::from(min_y), f64::from(max_y));
+        let (clamped_x, clamped_y) = clamp_to_displays(&self.displays, clamped_x, clamped_y);
         let prev_ix = self.cursor_x.round() as i32;
         let prev_iy = self.cursor_y.round() as i32;
         self.cursor_x = clamped_x;
@@ -527,7 +552,6 @@ impl Win32Injector {
         let new_iy = clamped_y.round() as i32;
         let mut ok = true;
         if new_ix != prev_ix || new_iy != prev_iy {
-            let dragging = !self.pressed_buttons.is_empty();
             let need_wake = self.need_unvanish
                 || self.cursor_wake_needed
                 || (self.last_visibility_check.elapsed() >= CURSOR_VISIBILITY_CHECK_INTERVAL && {
@@ -633,7 +657,16 @@ impl Win32Injector {
         } else {
             self.pressed_keys.remove(&(usage_page, usage));
         }
-        if let Some((scan, extended)) = hid_to_win32_scancode(usage_page, usage) {
+        if let Some(vk) = hid_to_win32_vk_override(usage_page, usage) {
+            let flags = if pressed { 0 } else { KEYEVENTF_KEYUP };
+            send_key_input(KEYBDINPUT {
+                wVk: vk,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            })
+        } else if let Some((scan, extended)) = hid_to_win32_scancode(usage_page, usage) {
             let mut flags = KEYEVENTF_SCANCODE;
             if extended {
                 flags |= KEYEVENTF_EXTENDEDKEY;
@@ -985,6 +1018,14 @@ impl EmulateBackend for WindowsEmulateBackend {
         }
     }
 
+    fn needs_client_key_repeat(&self) -> bool {
+        true
+    }
+
+    fn key_repeat_params(&self) -> (Duration, Duration) {
+        query_windows_key_repeat()
+    }
+
     fn stop(&mut self) {
         let _ = self.release_all();
         self.set_prevent_sleep(false);
@@ -1122,6 +1163,16 @@ unsafe extern "system" fn ll_mouse_proc(code: i32, wparam: WPARAM, lparam: LPARA
             }
             return 1;
         } else if msg == WM_MOUSEMOVE {
+            // Do not hijack the cursor into a neighbor screen while the user is
+            // dragging a window, scrollbar, selection, or taskbar icon near the edge.
+            let dragging = unsafe {
+                GetAsyncKeyState(i32::from(VK_LBUTTON)) < 0
+                    || GetAsyncKeyState(i32::from(VK_RBUTTON)) < 0
+                    || GetAsyncKeyState(i32::from(VK_MBUTTON)) < 0
+            };
+            if dragging {
+                return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
+            }
             let hit = {
                 let barriers = state.barriers.lock().unwrap();
                 barriers
@@ -1178,9 +1229,19 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LP
                 let pressed = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let released = matches!(msg, WM_KEYUP | WM_SYSKEYUP);
                 if pressed || released {
-                    let extended = (info.flags & LLKHF_EXTENDED) != 0;
-                    let hid = win32_scancode_to_hid(info.scanCode as u16, extended)
-                        .or_else(|| win32_vk_to_consumer_hid(info.vkCode as u16));
+                    // Windows WH_KEYBOARD_LL sets LLKHF_EXTENDED on Right Shift (0x36)
+                    // even though Set 1 RShift is non-extended, and Pause arrives as VK_PAUSE.
+                    let hid = if info.vkCode == u32::from(VK_PAUSE) {
+                        Some((USAGE_PAGE_KEYBOARD, HID_KEY_PAUSE))
+                    } else {
+                        let extended = if info.scanCode == 0x36 {
+                            false
+                        } else {
+                            (info.flags & LLKHF_EXTENDED) != 0
+                        };
+                        win32_scancode_to_hid(info.scanCode as u16, extended)
+                            .or_else(|| win32_vk_to_consumer_hid(info.vkCode as u16))
+                    };
                     if let Some((page, usage)) = hid
                         && let Some(tx) = state.events.lock().unwrap().as_ref()
                     {

@@ -15,6 +15,7 @@ pub mod windows;
 use crate::protocol::{DisplayRect, Edge, MouseButton};
 use crate::topology::EdgeSegment;
 use std::sync::{Arc, Mutex, mpsc::Sender};
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlatformCapabilities {
@@ -110,6 +111,16 @@ pub trait EmulateBackend: Send {
     fn release_all(&mut self) -> Result<(), String>;
     fn wake_display(&mut self);
     fn set_prevent_sleep(&mut self, active: bool);
+    /// Whether the target OS does not auto-repeat held injected keys (true on
+    /// Windows `SendInput` and macOS `CGEventPost`; false on Linux Wayland/X11).
+    fn needs_client_key_repeat(&self) -> bool {
+        false
+    }
+    /// OS keyboard auto-repeat `(initial_delay, repeat_interval)` when
+    /// [`Self::needs_client_key_repeat`] is `true`.
+    fn key_repeat_params(&self) -> (Duration, Duration) {
+        (Duration::from_millis(500), Duration::from_millis(33))
+    }
     fn stop(&mut self);
 }
 
@@ -260,6 +271,7 @@ struct FakeEmulateState {
     tx: Option<Sender<EmulateEvent>>,
     ops: Vec<EmulatedOp>,
     prevent_sleep: bool,
+    client_key_repeat: Option<(Duration, Duration)>,
 }
 
 impl FakeEmulateBackend {
@@ -270,6 +282,10 @@ impl FakeEmulateBackend {
                 ..Default::default()
             })),
         }
+    }
+
+    pub fn set_client_key_repeat(&self, params: Option<(Duration, Duration)>) {
+        self.state.lock().unwrap().client_key_repeat = params;
     }
 
     pub fn emit(&self, event: EmulateEvent) {
@@ -361,6 +377,18 @@ impl EmulateBackend for FakeEmulateBackend {
 
     fn set_prevent_sleep(&mut self, active: bool) {
         self.state.lock().unwrap().prevent_sleep = active;
+    }
+
+    fn needs_client_key_repeat(&self) -> bool {
+        self.state.lock().unwrap().client_key_repeat.is_some()
+    }
+
+    fn key_repeat_params(&self) -> (Duration, Duration) {
+        self.state
+            .lock()
+            .unwrap()
+            .client_key_repeat
+            .unwrap_or((Duration::from_millis(500), Duration::from_millis(33)))
     }
 
     fn stop(&mut self) {

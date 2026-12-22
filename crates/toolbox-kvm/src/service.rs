@@ -11,11 +11,12 @@ use crate::backend::{
     CaptureBackend, CaptureEvent, EmulateBackend, EmulateEvent, PlatformCapabilities,
     platform_capture_backend, platform_emulate_backend,
 };
+use crate::hid::{is_repeatable_hid, modifier_key_bit};
 use crate::protocol::{KVM_PROTO_VERSION, KvmMessage};
 use crate::state::{HubRouter, RouterAction};
 use crate::topology::{SwitchGuard, outer_edge_segments};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::{BufReader, ErrorKind},
     net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs},
     path::PathBuf,
@@ -1261,6 +1262,14 @@ impl HubWorker {
 // ---------------------------------------------------------------------------
 // Client worker
 
+#[derive(Debug, Clone, Copy)]
+struct ActiveKeyRepeat {
+    usage_page: u8,
+    usage: u16,
+    next_fire: Instant,
+    interval: Duration,
+}
+
 struct ClientWorker {
     settings: KvmSettings,
     backend: Box<dyn EmulateBackend>,
@@ -1274,6 +1283,9 @@ struct ClientWorker {
     active_controlled: bool,
     current_seq: u32,
     last_leave_sent: [Option<Instant>; 4],
+    held_keys: HashSet<(u8, u16)>,
+    key_repeat: Option<ActiveKeyRepeat>,
+    repeat_params: (Duration, Duration),
     manual_suspend: bool,
     remote_suspend: Option<String>,
 }
@@ -1301,6 +1313,7 @@ impl ClientWorker {
         if settings.kvm.prevent_sleep {
             backend.set_prevent_sleep(true);
         }
+        let repeat_params = backend.key_repeat_params();
         Ok(Self {
             settings,
             backend,
@@ -1314,9 +1327,44 @@ impl ClientWorker {
             active_controlled: false,
             current_seq: 0,
             last_leave_sent: [None; 4],
+            held_keys: HashSet::new(),
+            key_repeat: None,
+            repeat_params,
             manual_suspend: false,
             remote_suspend: None,
         })
+    }
+
+    fn clear_key_repeat(&mut self) {
+        self.held_keys.clear();
+        self.key_repeat = None;
+    }
+
+    fn next_wait_timeout(&self, last_tick: Instant) -> Duration {
+        let tick_rem = TICK.saturating_sub(last_tick.elapsed());
+        if self.active_controlled
+            && let Some(rep) = self.key_repeat
+        {
+            let rep_rem = rep.next_fire.saturating_duration_since(Instant::now());
+            tick_rem.min(rep_rem)
+        } else {
+            tick_rem
+        }
+    }
+
+    fn poll_key_repeat(&mut self) {
+        if !self.active_controlled {
+            self.clear_key_repeat();
+            return;
+        }
+        let now = Instant::now();
+        if let Some(rep) = self.key_repeat.as_mut()
+            && now >= rep.next_fire
+        {
+            let (page, usage, interval) = (rep.usage_page, rep.usage, rep.interval);
+            rep.next_fire = now + interval;
+            let _ = self.backend.key(page, usage, true);
+        }
     }
 
     fn run(mut self, inbox: Receiver<Command>) {
@@ -1327,7 +1375,7 @@ impl ClientWorker {
             let next = if let Some(cmd) = pending.take() {
                 Ok(cmd)
             } else {
-                inbox.recv_timeout(TICK)
+                inbox.recv_timeout(self.next_wait_timeout(last_tick))
             };
             match next {
                 Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => break,
@@ -1364,11 +1412,13 @@ impl ClientWorker {
                 Ok(cmd) => self.handle(cmd),
                 Err(RecvTimeoutError::Timeout) => {}
             }
+            self.poll_key_repeat();
             if last_tick.elapsed() >= TICK {
                 last_tick = Instant::now();
                 self.timers();
             }
         }
+        self.clear_key_repeat();
         let _ = self.backend.release_all();
         if self.active_controlled {
             let _ = self.backend.leave();
@@ -1418,6 +1468,7 @@ impl ClientWorker {
     fn sync_suspend(&mut self) {
         let paused = self.is_suspended();
         if paused && self.active_controlled {
+            self.clear_key_repeat();
             let _ = self.backend.release_all();
             let _ = self.backend.leave();
             self.active_controlled = false;
@@ -1482,6 +1533,7 @@ impl ClientWorker {
         }
         self.active_streams.lock().unwrap().clear();
         if self.active_controlled {
+            self.clear_key_repeat();
             let _ = self.backend.release_all();
             let _ = self.backend.leave();
             self.active_controlled = false;
@@ -1551,10 +1603,15 @@ impl ClientWorker {
                 self.current_seq = seq;
                 self.active_controlled = true;
                 self.last_leave_sent = [None; 4];
+                self.clear_key_repeat();
+                if self.backend.needs_client_key_repeat() {
+                    self.repeat_params = self.backend.key_repeat_params();
+                }
                 let _ = self.backend.enter(entry_edge, norm_pos_q16, lock_state);
             }
             KvmMessage::Leave { seq } => {
                 self.current_seq = seq;
+                self.clear_key_repeat();
                 let _ = self.backend.release_all();
                 let _ = self.backend.leave();
                 self.active_controlled = false;
@@ -1573,9 +1630,43 @@ impl ClientWorker {
                 usage,
                 pressed,
             } if self.active_controlled => {
+                if pressed {
+                    let is_fresh = self.held_keys.insert((usage_page, usage));
+                    if !is_fresh {
+                        // Hub OS already delivers typematic repeats (e.g. X11/Windows Hub);
+                        // cancel any local synthetic repeat for this key to prevent 2x repeats.
+                        if self
+                            .key_repeat
+                            .is_some_and(|r| r.usage_page == usage_page && r.usage == usage)
+                        {
+                            self.key_repeat = None;
+                        }
+                    } else if self.backend.needs_client_key_repeat() {
+                        if is_repeatable_hid(usage_page, usage) {
+                            let (delay, interval) = self.repeat_params;
+                            self.key_repeat = Some(ActiveKeyRepeat {
+                                usage_page,
+                                usage,
+                                next_fire: Instant::now() + delay,
+                                interval,
+                            });
+                        } else if modifier_key_bit(usage_page, usage) == 0 {
+                            self.key_repeat = None;
+                        }
+                    }
+                } else {
+                    self.held_keys.remove(&(usage_page, usage));
+                    if self
+                        .key_repeat
+                        .is_some_and(|r| r.usage_page == usage_page && r.usage == usage)
+                    {
+                        self.key_repeat = None;
+                    }
+                }
                 let _ = self.backend.key(usage_page, usage, pressed);
             }
             KvmMessage::ReleaseAll => {
+                self.clear_key_repeat();
                 let _ = self.backend.release_all();
             }
             KvmMessage::Ping { ts_ms } => {
@@ -2121,5 +2212,147 @@ mod tests {
                     .iter()
                     .any(|op| matches!(op, EmulatedOp::Enter(..)))
         }));
+    }
+
+    #[test]
+    fn client_key_repeat_fires_for_held_keys_and_stops_on_release_or_hub_repeat() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("link.key");
+        write_key(&key_path, &generate_key()).unwrap();
+        let addr = format!("127.0.0.1:{}", free_port());
+
+        let display = vec![DisplayRect {
+            name: "DISPLAY1".into(),
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            scale_pct: 100,
+            primary: true,
+        }];
+        let hub_backend = FakeCaptureBackend::new(display.clone());
+        let w11_backend = FakeEmulateBackend::new(display);
+        w11_backend
+            .set_client_key_repeat(Some((Duration::from_millis(40), Duration::from_millis(20))));
+
+        let topo = LinkTopologyConfig {
+            hub_cell: GridCell::new(2, 2),
+            peers: vec![LinkPeerConfig {
+                device_id: "w11".into(),
+                device_name: "sean-win".into(),
+                cell: GridCell::new(2, 3),
+                ..Default::default()
+            }],
+        };
+
+        let _hub = start_hub_with_backend(
+            KvmSettings {
+                role: LinkRole::Hub,
+                listen_addr: addr.clone(),
+                hub_addr: String::new(),
+                key_path: key_path.clone(),
+                device_id: "u26".into(),
+                device_name: "sean-ubuntu".into(),
+                kvm: LinkKvmConfig::default(),
+                topology: topo,
+                peer_resolver: None,
+                silence_timeout: KVM_SILENCE_TIMEOUT,
+            },
+            Box::new(hub_backend.clone()),
+        )
+        .unwrap();
+
+        let _w11 = start_client_with_backend(
+            KvmSettings {
+                role: LinkRole::Client,
+                listen_addr: String::new(),
+                hub_addr: addr,
+                key_path,
+                device_id: "w11".into(),
+                device_name: "sean-win".into(),
+                kvm: LinkKvmConfig::default(),
+                topology: LinkTopologyConfig::default(),
+                peer_resolver: None,
+                silence_timeout: KVM_SILENCE_TIMEOUT,
+            },
+            Box::new(w11_backend.clone()),
+        )
+        .unwrap();
+
+        assert!(wait_until(Duration::from_secs(5), || {
+            _hub.status().peers.len() == 1
+        }));
+
+        hub_backend.emit(CaptureEvent::EdgeCrossed {
+            capture_id: 1,
+            edge: Edge::Bottom,
+            norm_pos_q16: 32768,
+            lock_state: 0,
+        });
+        assert!(wait_until(Duration::from_secs(5), || {
+            w11_backend
+                .ops()
+                .iter()
+                .any(|op| matches!(op, EmulatedOp::Enter(..)))
+        }));
+
+        // Hold Backspace (0x2A) with a single Press (as on Wayland libei):
+        // client must synthesize multiple repeats until Release arrives.
+        hub_backend.emit(CaptureEvent::KeyEvent {
+            usage_page: USAGE_PAGE_KEYBOARD,
+            usage: 0x2A,
+            pressed: true,
+        });
+        assert!(wait_until(Duration::from_secs(2), || {
+            w11_backend
+                .ops()
+                .iter()
+                .filter(|op| **op == EmulatedOp::Key(USAGE_PAGE_KEYBOARD, 0x2A, true))
+                .count()
+                >= 3
+        }));
+        hub_backend.emit(CaptureEvent::KeyEvent {
+            usage_page: USAGE_PAGE_KEYBOARD,
+            usage: 0x2A,
+            pressed: false,
+        });
+        assert!(wait_until(Duration::from_secs(2), || {
+            w11_backend
+                .ops()
+                .contains(&EmulatedOp::Key(USAGE_PAGE_KEYBOARD, 0x2A, false))
+        }));
+        let count_after_release = w11_backend
+            .ops()
+            .iter()
+            .filter(|op| **op == EmulatedOp::Key(USAGE_PAGE_KEYBOARD, 0x2A, true))
+            .count();
+        thread::sleep(Duration::from_millis(80));
+        let count_later = w11_backend
+            .ops()
+            .iter()
+            .filter(|op| **op == EmulatedOp::Key(USAGE_PAGE_KEYBOARD, 0x2A, true))
+            .count();
+        assert_eq!(count_after_release, count_later);
+
+        // Modifiers must never auto-repeat.
+        hub_backend.emit(CaptureEvent::KeyEvent {
+            usage_page: USAGE_PAGE_KEYBOARD,
+            usage: HID_KEY_LEFT_CTRL,
+            pressed: true,
+        });
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            w11_backend
+                .ops()
+                .iter()
+                .filter(|op| **op == EmulatedOp::Key(USAGE_PAGE_KEYBOARD, HID_KEY_LEFT_CTRL, true))
+                .count(),
+            1
+        );
+        hub_backend.emit(CaptureEvent::KeyEvent {
+            usage_page: USAGE_PAGE_KEYBOARD,
+            usage: HID_KEY_LEFT_CTRL,
+            pressed: false,
+        });
     }
 }
