@@ -683,6 +683,10 @@ impl App {
                 self.memos.submit(command, reply);
                 return;
             }
+            HostCommand::PasteText { text, auto_paste } => {
+                self.memos.paste_text(text, auto_paste, reply);
+                return;
+            }
             HostCommand::Link(command) => match command {
                 LinkCommand::Status => self.response("Link status", false),
                 LinkCommand::ClearCache => {

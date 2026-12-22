@@ -30,6 +30,11 @@ const POLL_TICK: Duration = Duration::from_secs(1);
 
 enum WorkerMsg {
     Command(MemoCommand, mpsc::Sender<Response>),
+    PasteText {
+        text: String,
+        auto_paste: bool,
+        reply: mpsc::Sender<Response>,
+    },
     Reconfigure(MemosConfig),
     Shutdown,
 }
@@ -104,6 +109,22 @@ impl MemosWorker {
             .is_err()
         {
             let _ = reply.send(Response::error("Memos worker is unavailable"));
+        }
+    }
+
+    /// Copy UTF-8 text via the resident host's clipboard helper (`wl-copy` on Wayland,
+    /// persistent clipboard on X11) and optionally auto-paste via the shared `AutoPaster`.
+    pub fn paste_text(&self, text: String, auto_paste: bool, reply: mpsc::Sender<Response>) {
+        if self
+            .tx
+            .send(WorkerMsg::PasteText {
+                text,
+                auto_paste,
+                reply: reply.clone(),
+            })
+            .is_err()
+        {
+            let _ = reply.send(Response::error("Auto-paste worker is unavailable"));
         }
     }
 }
@@ -637,6 +658,27 @@ fn run_worker(
                         Response {
                             memos: Some(snap),
                             ..Response::success(msg)
+                        }
+                    }
+                    Err(err) => Response::error(err),
+                };
+                let _ = reply.send(response);
+            }
+            Ok(WorkerMsg::PasteText {
+                text,
+                auto_paste,
+                reply,
+            }) => {
+                let response = match write_clipboard_text(&text) {
+                    Ok(()) => {
+                        if !auto_paste {
+                            Response::success("Copied")
+                        } else {
+                            thread::sleep(PASTE_FOCUS_DELAY);
+                            match state.paster.paste(false) {
+                                Ok(()) => Response::success("Pasted"),
+                                Err(_) => Response::success("CopiedFallback"),
+                            }
                         }
                     }
                     Err(err) => Response::error(err),

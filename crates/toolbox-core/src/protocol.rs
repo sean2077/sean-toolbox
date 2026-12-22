@@ -32,6 +32,12 @@ pub enum HostCommand {
     Skills(SkillsCommand),
     GetMemos,
     Memo(MemoCommand),
+    /// Copy UTF-8 text to the persistent system clipboard and optionally
+    /// auto-paste it into the previously focused window via the host's paster.
+    PasteText {
+        text: String,
+        auto_paste: bool,
+    },
     Link(LinkCommand),
     /// Temporarily route this toolbox's registered shortcuts to its recorder.
     /// A matching poll renews the short lease; no persistent setting changes.
