@@ -31,7 +31,7 @@ Sean Toolbox 使用 Rust + Slint，支持 Windows、macOS 和 Linux，优先面�
 - **Emoji 智能搜索**：独立无边框彩色网格浮窗（默认快捷键 `Ctrl+Alt+E`），支持 Unicode 全量 Emoji 与精选符号/颜文字、中英文/拼音（全拼与简拼）/口语别名/`:shortcode:`/Gitmoji 词法搜索，以及按需下载的纯 Rust 离线多语言语义搜索（`multilingual-e5-small` + RRF 混合重排）；支持系统原生彩色字体渲染、默认肤色、高频收藏与自定义别名，详见[使用指南](docs/USAGE.md#emoji-智能搜索)。
 - **备忘快贴**：单个全局快捷键唤出浮动快贴面板，收藏高频文本、语法高亮代码片段与图片；支持剪贴板新内容直录提示、中文拼音/首字母检索、多标签与置顶/Frecency 排序、敏感打码与跨机剪贴板隐私避让、动态模板变量（`{{date}}` / `{{time}}` / `{{datetime}}` / `{{clipboard}}`）、跨平台一键自动粘贴（含 Wayland `RemoteDesktop` Portal 持久授权与优雅降级）、软删除回收站、ZIP/JSON 备份以及 GitHub 私有仓库程序化无冲突同步，详见[使用指南](docs/USAGE.md#备忘快贴)。
 - **开发工具箱（DevTools）**：纯 Rust + Slint 离线高频开发工具独立窗口（支持全局快捷键、托盘和 `sean-toolbox devtools` 唤出，关闭后自动释放），内置 13 项工具：JSON/TOML 格式化与转换、Base64/URL/Unicode/HTML/Hex/Gzip 编解码与 URL 查询解析、MD5/SHA/BLAKE2b/CRC32/HMAC、JWT 解析与过期判断、Unix/ISO/RFC 时间戳、正则测试与替换、行级文本 Diff、UUID v4/v7 与强密码/Token 生成、命名风格与行处理、多进制互转、IPv4/IPv6 CIDR 计算、颜色与 WCAG 对比度、二维码生成与 PNG 导出；支持拼音秒搜与剪贴板智能探测，详见[使用指南](docs/USAGE.md#开发工具箱)。
-- **界面与配置**：中文或英文界面，跟随系统、浅色和深色主题；支持配置导入、导出和开机启动。
+- **界面与配置**：全套自研 Slint 设计系统，支持中文/英文界面、深炭暗色/霜白浅色/跟随系统主题、6 套强调色预设与舒适/紧凑双密度；默认进入「总览」首屏，内置 `Ctrl+K` 拼音命令面板、混合智能保存与透明圆角阴影浮窗；支持配置导入、导出和开机启动。
 
 关闭界面后，界面进程默认退出；托盘和全局快捷键继续运行。再次唤起时会重新打开界面。
 
@@ -52,7 +52,7 @@ Sean Toolbox 使用 Rust + Slint，支持 Windows、macOS 和 Linux，优先面�
 
 首次启动后：
 
-1. 点击应用图标进入主界面的“窗口切换”页，确认程序路径和快捷键；左键点击托盘图标也可唤起主界面。默认示例为 VS Code `F4`、Chrome `F5`；WezTerm 默认不绑定快捷键，由自带的 quake 下拉（Windows fork 或 Linux KWin 脚本）或托盘切换。
+1. 点击应用图标或左键点击托盘图标进入主界面「总览」页（`Ctrl+1`），可一键直达常用工具或按 `Ctrl+K` 搜索跳转；在「窗口切换」页（`Ctrl+3`）确认程序路径和快捷键。默认示例为 VS Code `F4`、Chrome `F5`；WezTerm 默认不绑定快捷键，由自带的 quake 下拉（Windows fork 或 Linux KWin 脚本）或托盘切换。
 2. 按 `Ctrl+Alt+Space` 打开最近项目，输入关键词搜索，按 `Enter` 打开。
 3. 在“设置”中选择主题、语言和开机启动。开机启动默认关闭。
 4. 从托盘或管理窗口打开“Skills 管理”，添加来源仓库、安装所需 Skill，再按需开启每日自动更新。宿主运行时执行更新，退出期间错过的更新在下次启动补跑。
@@ -82,6 +82,6 @@ macOS 和 Linux 的 Quake 窗口暂不支持失焦自动收起；最近项目面
 
 ## 来源与许可
 
-应用自有代码采用 [MIT](LICENSE)。项目历史读取和进程通信源自 [Recentry](https://github.com/sean2077/recentry)；窗口行为和配置导入参考 [WinGuake](https://github.com/sean2077/winguake)；Quake 停靠交互参考 [Windows Terminal Quake](https://github.com/flyingpie/windows-terminal-quake)。
+应用自有代码采用 [MIT](LICENSE)。项目历史读取和进程通信源自 [Recentry](https://github.com/sean2077/recentry)；窗口切换行为参考 [WinGuake](https://github.com/sean2077/winguake)；Quake 停靠交互参考 [Windows Terminal Quake](https://github.com/flyingpie/windows-terminal-quake)。
 
 Slint 按 Royalty-free Desktop, Mobile, and Web Applications License 2.0 使用。来源、版本和许可文本见 [第三方说明](THIRD_PARTY_NOTICES.md)。

@@ -1,12 +1,42 @@
 // Independent resizable Developer Tools window (DevTools).
-import { CheckBox, LineEdit, ScrollView, SpinBox, TextEdit } from "std-widgets.slint";
-import { ActionButton, Caption, Card, Divider, FieldLabel, Icon, SectionLabel, Theme } from "components.slint";
+// Preserves native OS titlebar, uses 4-group semantic sidebar with icons + Ctrl+K pinyin search,
+// streamlined action bars with ··· overflow menus, and styled code containers.
+import { ScrollView, TextEdit } from "std-widgets.slint";
+import {
+    Theme,
+    Metrics,
+    Icon,
+    Caption,
+    FieldLabel,
+    SectionLabel,
+    Divider,
+    Card,
+    Badge,
+    Keycap,
+    StatusDot,
+    ActionButton,
+    IconButton,
+    PillChip,
+    TextField,
+    SearchInput,
+    Checkbox,
+    SegmentedControl,
+    NumericStepper,
+    PopoverSurface,
+    MenuRow,
+} from "components.slint";
 import { SharedMessages } from "common-messages.slint";
 
 export struct DevToolRow {
     id: string,
     name: string,
     subtitle: string,
+    // Non-empty on the first item of each semantic group when browsing without a query.
+    group-header: string,
+    // 0=code(json), 1=codec(command), 2=hash(keyboard), 3=jwt(info),
+    // 4=time(activity), 5=regex(search), 6=diff(memo), 7=gen(plus),
+    // 8=text(edit), 9=radix(box), 10=net(external), 11=color(emoji), 12=qr(screenshot)
+    icon-kind: int,
 }
 
 export struct DevKvRow {
@@ -29,84 +59,109 @@ export struct DevRegexMatchRow {
     groups: string,
 }
 
-component ToolNavItem inherits Rectangle {
+component ToolNavItem inherits VerticalLayout {
     in property <DevToolRow> item;
     in property <bool> selected;
     callback clicked;
-    height: 52px;
-    border-radius: 6px;
-    background: root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
-    border-width: root.selected ? 1px : 0px;
-    border-color: Theme.accent-border;
-    accessible-role: list-item;
-    accessible-label: root.item.name + ". " + root.item.subtitle;
-    accessible-item-selectable: true;
-    accessible-item-selected: root.selected;
-    accessible-action-default => { root.clicked(); }
+
+    spacing: 4px;
+
+    if root.item.group-header != "": Rectangle {
+        height: 22px;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-top: 6px;
+            SectionLabel {
+                text: root.item.group-header;
+                overflow: elide;
+            }
+        }
+    }
 
     Rectangle {
-        x: 0px;
-        y: 12px;
-        width: 3px;
-        height: 28px;
-        border-radius: 1.5px;
-        background: root.selected ? Theme.accent : transparent;
-    }
+        height: Theme.compact ? 40px : 46px;
+        border-radius: Metrics.radius-md;
+        background: root.selected ? Theme.accent-soft : touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
+        border-width: root.selected ? 1px : 0px;
+        border-color: Theme.accent-border;
+        animate background { duration: 110ms; easing: ease-out; }
+        accessible-role: list-item;
+        accessible-label: root.item.name + ". " + root.item.subtitle;
+        accessible-item-selectable: true;
+        accessible-item-selected: root.selected;
+        accessible-action-default => { root.clicked(); }
 
-    VerticalLayout {
-        padding-left: 12px;
-        padding-right: 10px;
-        padding-top: 7px;
-        padding-bottom: 7px;
-        spacing: 2px;
-        alignment: center;
-        Text {
-            text: root.item.name;
-            font-size: 13px;
-            font-weight: root.selected ? 600 : 500;
-            color: root.selected ? Theme.accent : Theme.text;
-            overflow: elide;
+        if root.selected: Rectangle {
+            x: 0px;
+            y: (parent.height - self.height) / 2;
+            width: 3px;
+            height: 22px;
+            border-radius: 1.5px;
+            background: Theme.accent;
         }
-        Text {
-            text: root.item.subtitle;
-            font-size: 11px;
-            color: Theme.muted;
-            overflow: elide;
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 8px;
+            spacing: 9px;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: Metrics.radius-sm;
+                    background: root.selected ? Theme.surface : Theme.panel;
+                    border-width: 1px;
+                    border-color: root.selected ? Theme.accent-border : Theme.subtle-border;
+                    Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 14px;
+                        height: 14px;
+                        source: root.item.icon-kind == 0 ? @image-url("icons/code.svg")
+                            : root.item.icon-kind == 1 ? @image-url("icons/command.svg")
+                            : root.item.icon-kind == 2 ? @image-url("icons/keyboard.svg")
+                            : root.item.icon-kind == 3 ? @image-url("icons/info.svg")
+                            : root.item.icon-kind == 4 ? @image-url("icons/activity.svg")
+                            : root.item.icon-kind == 5 ? @image-url("icons/search.svg")
+                            : root.item.icon-kind == 6 ? @image-url("icons/memo.svg")
+                            : root.item.icon-kind == 7 ? @image-url("icons/plus.svg")
+                            : root.item.icon-kind == 8 ? @image-url("icons/edit.svg")
+                            : root.item.icon-kind == 9 ? @image-url("icons/box.svg")
+                            : root.item.icon-kind == 10 ? @image-url("icons/external.svg")
+                            : root.item.icon-kind == 11 ? @image-url("icons/emoji.svg")
+                            : @image-url("icons/screenshot.svg");
+                        colorize: root.selected ? Theme.accent : Theme.muted;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 1px;
+                alignment: center;
+                Text {
+                    text: root.item.name;
+                    font-size: 13px;
+                    font-weight: root.selected ? 600 : 500;
+                    color: root.selected ? Theme.accent : Theme.text;
+                    overflow: elide;
+                }
+                if !Theme.compact: Text {
+                    text: root.item.subtitle;
+                    font-size: 10.5px;
+                    color: Theme.muted;
+                    overflow: elide;
+                }
+            }
         }
-    }
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-component ModeChip inherits Rectangle {
-    in property <string> label;
-    in property <bool> active: false;
-    callback clicked;
-    height: 28px;
-    min-width: txt.preferred-width + 20px;
-    border-radius: 6px;
-    background: root.active ? Theme.button : touch.has-hover ? Theme.hover : Theme.surface;
-    border-width: 1px;
-    border-color: root.active ? Theme.button : Theme.border;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
-
-    txt := Text {
-        text: root.label;
-        color: root.active ? Theme.on-accent : Theme.text;
-        font-size: 12px;
-        font-weight: root.active ? 600 : 500;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
     }
 }
 
@@ -115,17 +170,18 @@ component KvRowCard inherits Rectangle {
     in property <string> value;
     in property <length> label-width: 128px;
     callback copy-value(string);
+
     min-height: 36px;
-    border-radius: 6px;
+    border-radius: Metrics.radius-md;
     background: Theme.surface;
     border-width: 1px;
     border-color: Theme.border;
 
     HorizontalLayout {
         padding-left: 12px;
-        padding-right: 8px;
-        padding-top: 6px;
-        padding-bottom: 6px;
+        padding-right: 7px;
+        padding-top: 5px;
+        padding-bottom: 5px;
         spacing: 10px;
         alignment: start;
 
@@ -150,10 +206,62 @@ component KvRowCard inherits Rectangle {
             wrap: word-wrap;
         }
 
-        ActionButton {
-            text: @tr("ui.devtools.copy" => "Copy");
-            subtle: true;
-            clicked => { root.copy-value(root.value); }
+        VerticalLayout {
+            alignment: center;
+            ActionButton {
+                small: true;
+                subtle: true;
+                text: @tr("ui.devtools.copy" => "Copy");
+                clicked => { root.copy-value(root.value); }
+            }
+        }
+    }
+}
+
+// Styled monospace editor/viewer surface with crisp top action header.
+component CodePanel inherits Rectangle {
+    in property <string> title;
+    in property <string> meta;
+    in-out property <string> text;
+    in property <bool> read-only: false;
+    in property <length> font-size: 12.5px;
+    callback edited(string);
+
+    border-radius: Metrics.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.input-bg;
+    clip: true;
+
+    VerticalLayout {
+        spacing: 0px;
+        Rectangle {
+            height: 34px;
+            background: Theme.panel;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 8px;
+                spacing: 6px;
+                SectionLabel { text: root.title; vertical-alignment: center; }
+                if root.meta != "": Text {
+                    text: root.meta;
+                    font-size: 11px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                @children
+            }
+        }
+        Divider { subtle: true; }
+        TextEdit {
+            vertical-stretch: 1;
+            text <=> root.text;
+            read-only: root.read-only;
+            font-size: root.font-size;
+            wrap: word-wrap;
+            edited(v) => { root.edited(v); }
         }
     }
 }
@@ -164,8 +272,8 @@ export component DevToolsWindow inherits Window {
     in property <string> platform-font-family: "";
     default-font-family: root.platform-font-family;
     background: Theme.canvas;
-    preferred-width: 1060px;
-    preferred-height: 700px;
+    preferred-width: 1080px;
+    preferred-height: 710px;
     min-width: 780px;
     min-height: 540px;
 
@@ -177,6 +285,13 @@ export component DevToolsWindow inherits Window {
     in property <string> active-subtitle;
     in property <string> status-message;
     in property <bool> status-is-error: false;
+
+    private property <bool> json-more-open: false;
+    private property <bool> text-more-open: false;
+    changed active-tool => {
+        root.json-more-open = false;
+        root.text-more-open = false;
+    }
 
     // Smart clipboard detection banner
     in property <bool> detect-visible: false;
@@ -309,12 +424,21 @@ export component DevToolsWindow inherits Window {
     }
 
     keys := FocusScope {
+        width: 100%;
+        height: 100%;
         key-pressed(event) => {
             if (event.modifiers.control || event.modifiers.meta) && (event.text == "k" || event.text == "K") {
+                root.json-more-open = false;
+                root.text-more-open = false;
                 search-box.focus();
                 return accept;
             }
             if event.text == Key.Escape {
+                if root.json-more-open || root.text-more-open {
+                    root.json-more-open = false;
+                    root.text-more-open = false;
+                    return accept;
+                }
                 if root.tool-query != "" {
                     root.tool-query = "";
                     root.search-changed("");
@@ -329,9 +453,9 @@ export component DevToolsWindow inherits Window {
         HorizontalLayout {
             spacing: 0px;
 
-            // Left sidebar: search + tool catalog
+            // Left 4-group semantic sidebar
             Rectangle {
-                width: 232px;
+                width: 244px;
                 background: Theme.sidebar;
 
                 VerticalLayout {
@@ -339,22 +463,47 @@ export component DevToolsWindow inherits Window {
                     spacing: 10px;
 
                     HorizontalLayout {
-                        spacing: 8px;
-                        Icon { source: @image-url("icons/devtools.svg"); colorize: Theme.accent; width: 20px; }
+                        spacing: 9px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 28px;
+                                height: 28px;
+                                border-radius: 7px;
+                                background: Theme.accent-soft;
+                                border-width: 1px;
+                                border-color: Theme.accent-border;
+                                Icon {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 16px;
+                                    height: 16px;
+                                    source: @image-url("icons/devtools.svg");
+                                    colorize: Theme.accent;
+                                }
+                            }
+                        }
                         Text {
                             text: SharedMessages.devtools;
-                            font-size: 15px;
+                            font-size: 14.5px;
                             font-weight: 700;
                             color: Theme.text;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Badge { text: "13"; }
                         }
                     }
 
-                    search-box := LineEdit {
+                    search-box := SearchInput {
                         height: 34px;
                         text <=> root.tool-query;
                         placeholder-text: @tr("ui.devtools.search_placeholder" => "Search tools (Ctrl+K)…");
+                        clear-label: @tr("ui.action.clear_search" => "Clear search");
+                        shortcut-hint: Theme.command-key + "K";
                         edited(text) => { root.search-changed(text); }
                     }
 
@@ -362,23 +511,29 @@ export component DevToolsWindow inherits Window {
                         vertical-stretch: 1;
                         horizontal-scrollbar-policy: always-off;
                         VerticalLayout {
-                            padding-right: 10px;
-                            spacing: 4px;
+                            padding-right: 6px;
+                            spacing: 2px;
                             alignment: start;
                             for tool in root.tools: ToolNavItem {
                                 item: tool;
                                 selected: tool.id == root.active-tool;
                                 clicked => { root.select-tool(tool.id); }
                             }
-                            if root.tools.length == 0: Caption {
-                                text: @tr("ui.devtools.no_tools" => "No matching tools");
+                            if root.tools.length == 0: VerticalLayout {
+                                padding: 14px;
+                                alignment: center;
+                                Caption {
+                                    text: @tr("ui.devtools.no_tools" => "No matching tools");
+                                    horizontal-alignment: center;
+                                }
                             }
                         }
                     }
 
-                    Divider {}
+                    Divider { subtle: true; }
 
                     ActionButton {
+                        small: true;
                         text: SharedMessages.settings;
                         icon: @image-url("icons/settings.svg");
                         with-icon: true;
@@ -390,214 +545,296 @@ export component DevToolsWindow inherits Window {
 
             Rectangle { width: 1px; background: Theme.border; }
 
-            // Right workspace
-            VerticalLayout {
+            // Right tool workspace
+            Rectangle {
                 horizontal-stretch: 1;
-                padding: 16px;
-                spacing: 12px;
+                background: Theme.canvas;
 
-                // Smart clipboard detection banner
-                if root.detect-visible: Rectangle {
-                    border-radius: 8px;
-                    background: Theme.accent-soft;
-                    border-width: 1px;
-                    border-color: Theme.accent-border;
+                VerticalLayout {
+                    padding: Metrics.space-lg;
+                    spacing: 12px;
+
+                    // Smart clipboard detection banner
+                    if root.detect-visible: Rectangle {
+                        border-radius: Metrics.radius-lg;
+                        background: Theme.accent-soft;
+                        border-width: 1px;
+                        border-color: Theme.accent-border;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 8px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    border-radius: 7px;
+                                    background: Theme.surface;
+                                    border-width: 1px;
+                                    border-color: Theme.accent-border;
+                                    Icon {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        width: 15px;
+                                        height: 15px;
+                                        source: @image-url("icons/clipboard.svg");
+                                        colorize: Theme.accent;
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                spacing: 2px;
+                                alignment: center;
+                                Text {
+                                    text: @tr("ui.devtools.detected_prefix" => "Clipboard detected:") + " " + root.detect-reason;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: Theme.accent;
+                                }
+                                Text {
+                                    text: root.detect-preview;
+                                    font-family: "monospace";
+                                    font-size: 11.5px;
+                                    color: Theme.secondary;
+                                    overflow: elide;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                ActionButton {
+                                    small: true;
+                                    text: @tr("ui.devtools.open_in" => "Use in") + " " + root.detect-target-name;
+                                    primary: true;
+                                    clicked => { root.accept-detected(); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    size: 26px;
+                                    icon: @image-url("icons/close.svg");
+                                    label: @tr("ui.devtools.dismiss" => "Dismiss");
+                                    clicked => { root.dismiss-detected(); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Tool header bar
                     HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 10px;
-                        padding-top: 8px;
-                        padding-bottom: 8px;
-                        spacing: 10px;
+                        spacing: 8px;
                         VerticalLayout {
                             horizontal-stretch: 1;
                             min-width: 0px;
                             spacing: 2px;
-                            alignment: center;
                             Text {
-                                text: @tr("ui.devtools.detected_prefix" => "Clipboard detected:") + " " + root.detect-reason;
-                                font-size: 12px;
-                                font-weight: 600;
-                                color: Theme.accent;
-                            }
-                            Text {
-                                text: root.detect-preview;
-                                font-family: "monospace";
-                                font-size: 11.5px;
-                                color: Theme.secondary;
+                                text: root.active-title;
+                                font-size: 18px;
+                                font-weight: 700;
+                                color: Theme.text;
                                 overflow: elide;
                             }
+                            Caption { text: root.active-subtitle; }
                         }
-                        ActionButton {
-                            text: @tr("ui.devtools.open_in" => "Use in") + " " + root.detect-target-name;
-                            primary: true;
-                            clicked => { root.accept-detected(); }
+                        VerticalLayout {
+                            alignment: center;
+                            ActionButton {
+                                small: true;
+                                text: @tr("ui.devtools.paste_clipboard" => "Paste");
+                                icon: @image-url("icons/clipboard.svg");
+                                with-icon: true;
+                                clicked => { root.paste-clipboard(); }
+                            }
                         }
-                        ActionButton {
-                            text: @tr("ui.devtools.dismiss" => "Dismiss");
-                            subtle: true;
-                            clicked => { root.dismiss-detected(); }
-                        }
-                    }
-                }
-
-                // Tool header bar
-                HorizontalLayout {
-                    spacing: 8px;
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 2px;
-                        Text {
-                            text: root.active-title;
-                            font-size: 18px;
-                            font-weight: 700;
-                            color: Theme.text;
-                        }
-                        Caption { text: root.active-subtitle; }
-                    }
-                    ActionButton {
-                        text: @tr("ui.devtools.paste_clipboard" => "Paste");
-                        icon: @image-url("icons/clipboard.svg");
-                        with-icon: true;
-                        subtle: true;
-                        clicked => { root.paste-clipboard(); }
-                    }
-                    ActionButton {
-                        text: @tr("ui.devtools.clear" => "Clear");
-                        subtle: true;
-                        clicked => { root.clear-active(); }
-                    }
-                }
-
-                // Inline status / error toast
-                if root.status-message != "": Rectangle {
-                    border-radius: 6px;
-                    background: root.status-is-error ? Theme.danger-soft : Theme.success-soft;
-                    border-width: 1px;
-                    border-color: root.status-is-error ? Theme.danger-border : Theme.border;
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        padding-top: 6px;
-                        padding-bottom: 6px;
-                        Text {
-                            text: root.status-message;
-                            font-size: 12px;
-                            color: root.status-is-error ? Theme.danger : Theme.success;
-                            wrap: word-wrap;
+                        VerticalLayout {
+                            alignment: center;
+                            ActionButton {
+                                small: true;
+                                subtle: true;
+                                text: @tr("ui.devtools.clear" => "Clear");
+                                clicked => { root.clear-active(); }
+                            }
                         }
                     }
-                }
 
-                // ==================== 1. JSON / TOML ====================
-                if root.active-tool == "json": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    HorizontalLayout {
-                        spacing: 6px;
-                        ActionButton { text: @tr("ui.devtools.json_format2" => "Format (2)"); primary: true; clicked => { root.json-action(0); } }
-                        ActionButton { text: @tr("ui.devtools.json_format4" => "Format (4)"); clicked => { root.json-action(1); } }
-                        ActionButton { text: @tr("ui.devtools.json_minify" => "Minify"); clicked => { root.json-action(2); } }
-                        ActionButton { text: @tr("ui.devtools.json_sort" => "Sort Keys"); clicked => { root.json-action(3); } }
-                        ActionButton { text: @tr("ui.devtools.json_escape" => "Escape"); subtle: true; clicked => { root.json-action(4); } }
-                        ActionButton { text: @tr("ui.devtools.json_unescape" => "Unescape"); subtle: true; clicked => { root.json-action(5); } }
-                        ActionButton { text: "JSON → TOML"; subtle: true; clicked => { root.json-action(6); } }
-                        ActionButton { text: "TOML → JSON"; subtle: true; clicked => { root.json-action(7); } }
-                        Rectangle { horizontal-stretch: 1; }
+                    // Semantic inline status banner
+                    if root.status-message != "": Rectangle {
+                        border-radius: Metrics.radius-md;
+                        background: root.status-is-error ? Theme.danger-soft : Theme.success-soft;
+                        border-width: 1px;
+                        border-color: root.status-is-error ? Theme.danger-border : Theme.success-border;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                StatusDot { tone: root.status-is-error ? 4 : 2; }
+                            }
+                            Text {
+                                text: root.status-message;
+                                font-size: 12px;
+                                font-weight: 500;
+                                color: root.status-is-error ? Theme.danger : Theme.success;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+                        }
                     }
 
-                    HorizontalLayout {
+                    // ==================== 1. JSON / TOML ====================
+                    if root.active-tool == "json": VerticalLayout {
                         vertical-stretch: 1;
                         spacing: 10px;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 4px;
-                            HorizontalLayout {
-                                height: 34px;
-                                SectionLabel { text: @tr("ui.devtools.input" => "Input"); vertical-alignment: center; }
+
+                        // Streamlined primary toolbar + ··· convert/escape overflow menu
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ActionButton { small: true; text: @tr("ui.devtools.json_format2" => "Format (2)"); primary: true; clicked => { root.json-more-open = false; root.json-action(0); } }
+                            ActionButton { small: true; text: @tr("ui.devtools.json_format4" => "Format (4)"); clicked => { root.json-more-open = false; root.json-action(1); } }
+                            ActionButton { small: true; text: @tr("ui.devtools.json_minify" => "Minify"); clicked => { root.json-more-open = false; root.json-action(2); } }
+                            ActionButton { small: true; text: @tr("ui.devtools.json_sort" => "Sort Keys"); clicked => { root.json-more-open = false; root.json-action(3); } }
+                            VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    size: 28px;
+                                    icon: @image-url("icons/more-horizontal.svg");
+                                    active: root.json-more-open;
+                                    label: @tr("ui.devtools.more_transforms" => "More transforms & TOML");
+                                    clicked => { root.json-more-open = !root.json-more-open; }
+                                }
                             }
-                            TextEdit {
-                                vertical-stretch: 1;
-                                text <=> root.json-input;
-                                font-size: 12.5px;
-                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.json-stats != "": Caption { text: root.json-stats; }
                         }
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 4px;
-                            HorizontalLayout {
-                                height: 34px;
-                                spacing: 6px;
-                                SectionLabel { text: @tr("ui.devtools.output" => "Output"); horizontal-stretch: 1; vertical-alignment: center; }
-                                ActionButton { text: @tr("ui.devtools.swap" => "Swap"); subtle: true; clicked => { root.json-action(8); } }
-                                ActionButton { text: @tr("ui.devtools.copy" => "Copy"); primary: true; clicked => { root.copy-text(root.json-output); } }
+
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            spacing: 10px;
+                            CodePanel {
+                                horizontal-stretch: 1;
+                                title: @tr("ui.devtools.input" => "Input");
+                                text <=> root.json-input;
                             }
-                            TextEdit {
-                                vertical-stretch: 1;
+                            CodePanel {
+                                horizontal-stretch: 1;
+                                title: @tr("ui.devtools.output" => "Output");
                                 text: root.json-output;
                                 read-only: true;
-                                font-size: 12.5px;
+                                ActionButton { small: true; subtle: true; text: @tr("ui.devtools.swap" => "Swap"); clicked => { root.json-action(8); } }
+                                ActionButton { small: true; primary: true; text: @tr("ui.devtools.copy" => "Copy"); clicked => { root.copy-text(root.json-output); } }
                             }
                         }
                     }
 
-                    if root.json-stats != "": Caption { text: root.json-stats; }
-                }
-
-                // ==================== 2. Encode / Decode ====================
-                if root.active-tool == "codec": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    HorizontalLayout {
-                        spacing: 6px;
-                        ModeChip { label: "Base64"; active: root.codec-kind == 0; clicked => { root.codec-kind = 0; } }
-                        ModeChip { label: "Base64URL"; active: root.codec-kind == 1; clicked => { root.codec-kind = 1; } }
-                        ModeChip { label: "URL"; active: root.codec-kind == 2; clicked => { root.codec-kind = 2; } }
-                        ModeChip { label: "Unicode"; active: root.codec-kind == 3; clicked => { root.codec-kind = 3; } }
-                        ModeChip { label: "HTML"; active: root.codec-kind == 4; clicked => { root.codec-kind = 4; } }
-                        ModeChip { label: "Hex"; active: root.codec-kind == 5; clicked => { root.codec-kind = 5; } }
-                        ModeChip { label: "Gzip+B64"; active: root.codec-kind == 6; clicked => { root.codec-kind = 6; } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-                        ActionButton { text: @tr("ui.devtools.encode" => "Encode"); primary: true; clicked => { root.codec-action(0); } }
-                        ActionButton { text: @tr("ui.devtools.decode" => "Decode"); clicked => { root.codec-action(1); } }
-                        ActionButton { text: @tr("ui.devtools.parse_url" => "Parse URL"); subtle: true; clicked => { root.codec-action(2); } }
-                        ActionButton { text: @tr("ui.devtools.swap" => "Swap"); subtle: true; clicked => { root.codec-action(3); } }
-                        Rectangle { horizontal-stretch: 1; }
-                        ActionButton { text: @tr("ui.devtools.copy_output" => "Copy output"); clicked => { root.copy-text(root.codec-output); } }
-                    }
-
-                    HorizontalLayout {
+                    // ==================== 2. Encode / Decode ====================
+                    if root.active-tool == "codec": VerticalLayout {
                         vertical-stretch: 1;
                         spacing: 10px;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 4px;
-                            SectionLabel { text: @tr("ui.devtools.input" => "Input"); }
-                            TextEdit { vertical-stretch: 1; text <=> root.codec-input; font-size: 12.5px; }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PillChip { text: "Base64"; selected: root.codec-kind == 0; clicked => { root.codec-kind = 0; } }
+                            PillChip { text: "Base64URL"; selected: root.codec-kind == 1; clicked => { root.codec-kind = 1; } }
+                            PillChip { text: "URL"; selected: root.codec-kind == 2; clicked => { root.codec-kind = 2; } }
+                            PillChip { text: "Unicode"; selected: root.codec-kind == 3; clicked => { root.codec-kind = 3; } }
+                            PillChip { text: "HTML"; selected: root.codec-kind == 4; clicked => { root.codec-kind = 4; } }
+                            PillChip { text: "Hex"; selected: root.codec-kind == 5; clicked => { root.codec-kind = 5; } }
+                            PillChip { text: "Gzip+B64"; selected: root.codec-kind == 6; clicked => { root.codec-kind = 6; } }
+                            Rectangle { horizontal-stretch: 1; }
                         }
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 4px;
-                            SectionLabel { text: @tr("ui.devtools.output" => "Output"); }
-                            TextEdit { vertical-stretch: 1; text: root.codec-output; read-only: true; font-size: 12.5px; }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ActionButton { small: true; text: @tr("ui.devtools.encode" => "Encode"); primary: true; clicked => { root.codec-action(0); } }
+                            ActionButton { small: true; text: @tr("ui.devtools.decode" => "Decode"); clicked => { root.codec-action(1); } }
+                            ActionButton { small: true; subtle: true; text: @tr("ui.devtools.parse_url" => "Parse URL"); clicked => { root.codec-action(2); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            spacing: 10px;
+                            CodePanel {
+                                horizontal-stretch: 1;
+                                title: @tr("ui.devtools.input" => "Input");
+                                text <=> root.codec-input;
+                            }
+                            CodePanel {
+                                horizontal-stretch: 1;
+                                title: @tr("ui.devtools.output" => "Output");
+                                text: root.codec-output;
+                                read-only: true;
+                                ActionButton { small: true; subtle: true; text: @tr("ui.devtools.swap" => "Swap"); clicked => { root.codec-action(3); } }
+                                ActionButton { small: true; primary: true; text: @tr("ui.devtools.copy" => "Copy"); clicked => { root.copy-text(root.codec-output); } }
+                            }
+                        }
+
+                        if root.codec-url-rows.length > 0: VerticalLayout {
+                            max-height: 200px;
+                            spacing: 5px;
+                            SectionLabel { text: @tr("ui.devtools.url_breakdown" => "URL components & query parameters"); }
+                            ScrollView {
+                                vertical-stretch: 1;
+                                horizontal-scrollbar-policy: always-off;
+                                VerticalLayout {
+                                    spacing: 5px;
+                                    for row in root.codec-url-rows: KvRowCard {
+                                        label: row.label;
+                                        value: row.value;
+                                        copy-value(v) => { root.copy-text(v); }
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    if root.codec-url-rows.length > 0: VerticalLayout {
-                        max-height: 210px;
-                        spacing: 4px;
-                        SectionLabel { text: @tr("ui.devtools.url_breakdown" => "URL components & query parameters"); }
+                    // ==================== 3. Hash & HMAC ====================
+                    if root.active-tool == "hash": VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+
+                        CodePanel {
+                            height: 132px;
+                            title: @tr("ui.devtools.input" => "Input");
+                            text <=> root.hash-input;
+                            edited => { root.hash-changed(); }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            FieldLabel { text: @tr("ui.devtools.hmac_key" => "HMAC key (optional)"); vertical-alignment: center; }
+                            TextField {
+                                horizontal-stretch: 1;
+                                monospace: true;
+                                text <=> root.hash-hmac-key;
+                                placeholder-text: @tr("ui.devtools.hmac_placeholder" => "Leave empty for plain digest");
+                                edited => { root.hash-changed(); }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Checkbox {
+                                    text: @tr("ui.devtools.uppercase" => "Uppercase");
+                                    checked <=> root.hash-uppercase;
+                                    toggled => { root.hash-changed(); }
+                                }
+                            }
+                        }
+
                         ScrollView {
                             vertical-stretch: 1;
                             horizontal-scrollbar-policy: always-off;
                             VerticalLayout {
-                                spacing: 5px;
-                                for row in root.codec-url-rows: KvRowCard {
+                                spacing: 6px;
+                                alignment: start;
+                                for row in root.hash-rows: KvRowCard {
                                     label: row.label;
                                     value: row.value;
                                     copy-value(v) => { root.copy-text(v); }
@@ -605,617 +842,650 @@ export component DevToolsWindow inherits Window {
                             }
                         }
                     }
-                }
 
-                // ==================== 3. Hash & HMAC ====================
-                if root.active-tool == "hash": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    TextEdit {
-                        height: 110px;
-                        text <=> root.hash-input;
-                        font-size: 12.5px;
-                        edited => { root.hash-changed(); }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 10px;
-                        FieldLabel { text: @tr("ui.devtools.hmac_key" => "HMAC key (optional)"); vertical-alignment: center; }
-                        LineEdit {
-                            horizontal-stretch: 1;
-                            height: 34px;
-                            text <=> root.hash-hmac-key;
-                            placeholder-text: @tr("ui.devtools.hmac_placeholder" => "Leave empty for plain digest");
-                            edited => { root.hash-changed(); }
-                        }
-                        CheckBox {
-                            text: @tr("ui.devtools.uppercase" => "Uppercase");
-                            checked <=> root.hash-uppercase;
-                            toggled => { root.hash-changed(); }
-                        }
-                    }
-
-                    ScrollView {
-                        vertical-stretch: 1;
-                        horizontal-scrollbar-policy: always-off;
-                        VerticalLayout {
-                            spacing: 6px;
-                            alignment: start;
-                            for row in root.hash-rows: KvRowCard {
-                                label: row.label;
-                                value: row.value;
-                                copy-value(v) => { root.copy-text(v); }
-                            }
-                        }
-                    }
-                }
-
-                // ==================== 4. JWT Inspector ====================
-                if root.active-tool == "jwt": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    TextEdit {
-                        height: 84px;
-                        text <=> root.jwt-input;
-                        font-size: 12px;
-                        edited => { root.jwt-changed(); }
-                    }
-
-                    if root.jwt-algorithm != "": HorizontalLayout {
-                        spacing: 8px;
-                        Rectangle {
-                            height: 26px;
-                            width: alg-txt.preferred-width + 18px;
-                            border-radius: 13px;
-                            background: Theme.accent-soft;
-                            border-width: 1px;
-                            border-color: Theme.accent-border;
-                            alg-txt := Text {
-                                text: "ALG: " + root.jwt-algorithm;
-                                font-size: 11.5px;
-                                font-weight: 600;
-                                color: Theme.accent;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-                        if root.jwt-status-label != "": Rectangle {
-                            height: 26px;
-                            width: st-txt.preferred-width + 18px;
-                            border-radius: 13px;
-                            background: root.jwt-status-kind == 1 ? Theme.success-soft : root.jwt-status-kind == 2 ? Theme.danger-soft : Theme.warning-soft;
-                            st-txt := Text {
-                                text: root.jwt-status-label;
-                                font-size: 11.5px;
-                                font-weight: 600;
-                                color: root.jwt-status-kind == 1 ? Theme.success : root.jwt-status-kind == 2 ? Theme.danger : Theme.warning;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-
-                    if root.jwt-claims.length > 0: VerticalLayout {
-                        spacing: 5px;
-                        for row in root.jwt-claims: KvRowCard {
-                            label: row.label;
-                            value: row.value;
-                            label-width: 72px;
-                            copy-value(v) => { root.copy-text(v); }
-                        }
-                    }
-
-                    HorizontalLayout {
+                    // ==================== 4. JWT Inspector ====================
+                    if root.active-tool == "jwt": VerticalLayout {
                         vertical-stretch: 1;
                         spacing: 10px;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 4px;
-                            HorizontalLayout {
-                                SectionLabel { text: "Header"; horizontal-stretch: 1; }
-                                ActionButton { text: @tr("ui.devtools.copy" => "Copy"); subtle: true; clicked => { root.copy-text(root.jwt-header); } }
+
+                        CodePanel {
+                            height: 106px;
+                            title: "JWT";
+                            text <=> root.jwt-input;
+                            font-size: 12px;
+                            edited => { root.jwt-changed(); }
+                            if root.jwt-algorithm != "": VerticalLayout {
+                                alignment: center;
+                                Badge { text: "ALG: " + root.jwt-algorithm; tone: 1; }
                             }
-                            TextEdit { vertical-stretch: 1; text: root.jwt-header; read-only: true; font-size: 12px; }
-                        }
-                        VerticalLayout {
-                            horizontal-stretch: 2;
-                            spacing: 4px;
-                            HorizontalLayout {
-                                SectionLabel { text: "Payload"; horizontal-stretch: 1; }
-                                ActionButton { text: @tr("ui.devtools.copy" => "Copy"); primary: true; clicked => { root.copy-text(root.jwt-payload); } }
-                            }
-                            TextEdit { vertical-stretch: 1; text: root.jwt-payload; read-only: true; font-size: 12px; }
-                        }
-                    }
-                }
-
-                // ==================== 5. Timestamp ====================
-                if root.active-tool == "time": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    Card {
-                        HorizontalLayout {
-                            padding: 10px;
-                            spacing: 10px;
-                            Text { text: @tr("ui.devtools.now" => "Now:"); font-size: 12.5px; font-weight: 600; color: Theme.secondary; vertical-alignment: center; }
-                            Text { text: root.time-now-seconds + " s"; font-family: "monospace"; font-size: 12.5px; color: Theme.text; vertical-alignment: center; }
-                            Text { text: "·"; color: Theme.muted; vertical-alignment: center; }
-                            Text { text: root.time-now-millis + " ms"; font-family: "monospace"; font-size: 12.5px; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
-                            ActionButton { text: @tr("ui.devtools.use_now" => "Use Now"); primary: true; clicked => { root.time-use-now(); } }
-                        }
-                    }
-
-                    LineEdit {
-                        height: 36px;
-                        text <=> root.time-input;
-                        placeholder-text: @tr("ui.devtools.time_placeholder" => "Unix s / ms / ns, ISO-8601, or YYYY-MM-DD HH:MM:SS");
-                        edited => { root.time-changed(); }
-                    }
-
-                    ScrollView {
-                        vertical-stretch: 1;
-                        horizontal-scrollbar-policy: always-off;
-                        VerticalLayout {
-                            spacing: 6px;
-                            alignment: start;
-                            for row in root.time-rows: KvRowCard {
-                                label: row.label;
-                                value: row.value;
-                                copy-value(v) => { root.copy-text(v); }
-                            }
-                        }
-                    }
-                }
-
-                // ==================== 6. Regex Tester ====================
-                if root.active-tool == "regex": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    HorizontalLayout {
-                        spacing: 8px;
-                        LineEdit {
-                            horizontal-stretch: 2;
-                            height: 34px;
-                            text <=> root.regex-pattern;
-                            placeholder-text: @tr("ui.devtools.regex_pattern" => "Regex pattern (e.g. (?P<k>[a-z]+)=(\\d+))");
-                            edited => { root.regex-changed(); }
-                        }
-                        CheckBox { text: "i"; checked <=> root.regex-flag-i; toggled => { root.regex-changed(); } }
-                        CheckBox { text: "m"; checked <=> root.regex-flag-m; toggled => { root.regex-changed(); } }
-                        CheckBox { text: "s"; checked <=> root.regex-flag-s; toggled => { root.regex-changed(); } }
-                        CheckBox { text: "g"; checked <=> root.regex-flag-g; toggled => { root.regex-changed(); } }
-                    }
-
-                    LineEdit {
-                        height: 34px;
-                        text <=> root.regex-replacement;
-                        placeholder-text: @tr("ui.devtools.regex_replace" => "Replacement template (optional, e.g. $k:$2)");
-                        edited => { root.regex-changed(); }
-                    }
-
-                    HorizontalLayout {
-                        vertical-stretch: 1;
-                        spacing: 10px;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 4px;
-                            SectionLabel { text: @tr("ui.devtools.test_text" => "Test text"); }
-                            TextEdit {
-                                vertical-stretch: 1;
-                                text <=> root.regex-input;
-                                font-size: 12.5px;
-                                edited => { root.regex-changed(); }
-                            }
-                        }
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 6px;
-                            SectionLabel { text: root.regex-summary; }
-                            ScrollView {
-                                vertical-stretch: 1;
-                                horizontal-scrollbar-policy: always-off;
-                                VerticalLayout {
-                                    spacing: 5px;
-                                    alignment: start;
-                                    for m in root.regex-matches: Card {
-                                        VerticalLayout {
-                                            padding: 8px;
-                                            spacing: 3px;
-                                            Text { text: m.header; font-size: 11px; font-weight: 600; color: Theme.accent; }
-                                            Text { text: m.matched; font-family: "monospace"; font-size: 12px; color: Theme.text; wrap: word-wrap; }
-                                            if m.groups != "": Text { text: m.groups; font-family: "monospace"; font-size: 11.5px; color: Theme.secondary; wrap: word-wrap; }
-                                        }
-                                    }
+                            if root.jwt-status-label != "": VerticalLayout {
+                                alignment: center;
+                                Badge {
+                                    text: root.jwt-status-label;
+                                    tone: root.jwt-status-kind == 1 ? 2 : root.jwt-status-kind == 2 ? 4 : 3;
                                 }
                             }
-                            HorizontalLayout {
-                                SectionLabel { text: @tr("ui.devtools.replaced_preview" => "Replacement preview"); horizontal-stretch: 1; }
-                                ActionButton { text: @tr("ui.devtools.copy" => "Copy"); subtle: true; clicked => { root.copy-text(root.regex-replaced); } }
+                        }
+
+                        if root.jwt-claims.length > 0: VerticalLayout {
+                            spacing: 5px;
+                            for row in root.jwt-claims: KvRowCard {
+                                label: row.label;
+                                value: row.value;
+                                label-width: 72px;
+                                copy-value(v) => { root.copy-text(v); }
                             }
-                            TextEdit {
-                                height: 110px;
-                                text: root.regex-replaced;
+                        }
+
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            spacing: 10px;
+                            CodePanel {
+                                horizontal-stretch: 1;
+                                title: "Header";
+                                text: root.jwt-header;
                                 read-only: true;
                                 font-size: 12px;
+                                ActionButton { small: true; subtle: true; text: @tr("ui.devtools.copy" => "Copy"); clicked => { root.copy-text(root.jwt-header); } }
+                            }
+                            CodePanel {
+                                horizontal-stretch: 2;
+                                title: "Payload";
+                                text: root.jwt-payload;
+                                read-only: true;
+                                font-size: 12px;
+                                ActionButton { small: true; primary: true; text: @tr("ui.devtools.copy" => "Copy"); clicked => { root.copy-text(root.jwt-payload); } }
                             }
                         }
                     }
-                }
 
-                // ==================== 7. Text Diff ====================
-                if root.active-tool == "diff": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    HorizontalLayout {
-                        height: 190px;
-                        spacing: 10px;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 4px;
-                            SectionLabel { text: @tr("ui.devtools.diff_original" => "Original"); }
-                            TextEdit { vertical-stretch: 1; text <=> root.diff-left; font-size: 12px; edited => { root.diff-changed(); } }
-                        }
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 4px;
-                            SectionLabel { text: @tr("ui.devtools.diff_modified" => "Modified"); }
-                            TextEdit { vertical-stretch: 1; text <=> root.diff-right; font-size: 12px; edited => { root.diff-changed(); } }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 10px;
-                        CheckBox {
-                            text: @tr("ui.devtools.diff_ignore_ws" => "Ignore whitespace");
-                            checked <=> root.diff-ignore-ws;
-                            toggled => { root.diff-changed(); }
-                        }
-                        Caption { text: root.diff-summary; horizontal-stretch: 1; }
-                        ActionButton {
-                            text: @tr("ui.devtools.diff_copy_unified" => "Copy Unified Diff");
-                            primary: true;
-                            clicked => { root.diff-copy-unified(); }
-                        }
-                    }
-
-                    Card {
+                    // ==================== 5. Timestamp ====================
+                    if root.active-tool == "time": VerticalLayout {
                         vertical-stretch: 1;
+                        spacing: 10px;
+
+                        Card {
+                            HorizontalLayout {
+                                padding: 10px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    StatusDot { tone: 2; halo: true; }
+                                }
+                                Text { text: @tr("ui.devtools.now" => "Now:"); font-size: 12.5px; font-weight: 600; color: Theme.secondary; vertical-alignment: center; }
+                                Text { text: root.time-now-seconds + " s"; font-family: "monospace"; font-size: 12.5px; color: Theme.text; vertical-alignment: center; }
+                                Text { text: "·"; color: Theme.muted; vertical-alignment: center; }
+                                Text { text: root.time-now-millis + " ms"; font-family: "monospace"; font-size: 12.5px; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                                ActionButton { small: true; text: @tr("ui.devtools.use_now" => "Use Now"); primary: true; clicked => { root.time-use-now(); } }
+                            }
+                        }
+
+                        TextField {
+                            monospace: true;
+                            text <=> root.time-input;
+                            placeholder-text: @tr("ui.devtools.time_placeholder" => "Unix s / ms / ns, ISO-8601, or YYYY-MM-DD HH:MM:SS");
+                            edited => { root.time-changed(); }
+                        }
+
                         ScrollView {
+                            vertical-stretch: 1;
+                            horizontal-scrollbar-policy: always-off;
                             VerticalLayout {
-                                padding: 6px;
-                                spacing: 1px;
+                                spacing: 6px;
                                 alignment: start;
-                                for line in root.diff-lines: Rectangle {
-                                    min-height: 22px;
-                                    border-radius: 3px;
-                                    background: line.kind == 1 ? Theme.success-soft : line.kind == 2 ? Theme.danger-soft : transparent;
-                                    HorizontalLayout {
-                                        padding-left: 6px;
-                                        padding-right: 6px;
-                                        spacing: 8px;
-                                        Text { width: 32px; text: line.old-line; font-family: "monospace"; font-size: 11px; color: Theme.muted; horizontal-alignment: right; vertical-alignment: center; }
-                                        Text { width: 32px; text: line.new-line; font-family: "monospace"; font-size: 11px; color: Theme.muted; horizontal-alignment: right; vertical-alignment: center; }
-                                        Text {
-                                            width: 14px;
-                                            text: line.prefix;
-                                            font-family: "monospace";
-                                            font-size: 12px;
-                                            font-weight: 700;
-                                            color: line.kind == 1 ? Theme.success : line.kind == 2 ? Theme.danger : Theme.muted;
-                                            vertical-alignment: center;
+                                for row in root.time-rows: KvRowCard {
+                                    label: row.label;
+                                    value: row.value;
+                                    copy-value(v) => { root.copy-text(v); }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==================== 6. Regex Tester ====================
+                    if root.active-tool == "regex": VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            TextField {
+                                horizontal-stretch: 1;
+                                monospace: true;
+                                text <=> root.regex-pattern;
+                                placeholder-text: @tr("ui.devtools.regex_pattern" => "Regex pattern (e.g. (?P<k>[a-z]+)=(\\d+))");
+                                edited => { root.regex-changed(); }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Checkbox { text: "i"; checked <=> root.regex-flag-i; toggled => { root.regex-changed(); } }
+                                    Checkbox { text: "m"; checked <=> root.regex-flag-m; toggled => { root.regex-changed(); } }
+                                    Checkbox { text: "s"; checked <=> root.regex-flag-s; toggled => { root.regex-changed(); } }
+                                    Checkbox { text: "g"; checked <=> root.regex-flag-g; toggled => { root.regex-changed(); } }
+                                }
+                            }
+                        }
+
+                        TextField {
+                            monospace: true;
+                            text <=> root.regex-replacement;
+                            placeholder-text: @tr("ui.devtools.regex_replace" => "Replacement template (optional, e.g. $k:$2)");
+                            edited => { root.regex-changed(); }
+                        }
+
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            spacing: 10px;
+                            CodePanel {
+                                horizontal-stretch: 1;
+                                title: @tr("ui.devtools.test_text" => "Test text");
+                                text <=> root.regex-input;
+                                edited => { root.regex-changed(); }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 8px;
+                                SectionLabel { text: root.regex-summary; }
+                                ScrollView {
+                                    vertical-stretch: 1;
+                                    horizontal-scrollbar-policy: always-off;
+                                    VerticalLayout {
+                                        spacing: 5px;
+                                        alignment: start;
+                                        for m in root.regex-matches: Card {
+                                            VerticalLayout {
+                                                padding: 8px;
+                                                spacing: 3px;
+                                                Text { text: m.header; font-size: 11px; font-weight: 600; color: Theme.accent; }
+                                                Text { text: m.matched; font-family: "monospace"; font-size: 12px; color: Theme.text; wrap: word-wrap; }
+                                                if m.groups != "": Text { text: m.groups; font-family: "monospace"; font-size: 11.5px; color: Theme.secondary; wrap: word-wrap; }
+                                            }
                                         }
-                                        Text {
-                                            horizontal-stretch: 1;
-                                            text: line.text;
-                                            font-family: "monospace";
-                                            font-size: 12px;
-                                            color: Theme.text;
-                                            wrap: word-wrap;
-                                            vertical-alignment: center;
+                                    }
+                                }
+                                CodePanel {
+                                    height: 132px;
+                                    title: @tr("ui.devtools.replaced_preview" => "Replacement preview");
+                                    text: root.regex-replaced;
+                                    read-only: true;
+                                    font-size: 12px;
+                                    ActionButton { small: true; subtle: true; text: @tr("ui.devtools.copy" => "Copy"); clicked => { root.copy-text(root.regex-replaced); } }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==================== 7. Text Diff ====================
+                    if root.active-tool == "diff": VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            height: 196px;
+                            spacing: 10px;
+                            CodePanel {
+                                horizontal-stretch: 1;
+                                title: @tr("ui.devtools.diff_original" => "Original");
+                                text <=> root.diff-left;
+                                font-size: 12px;
+                                edited => { root.diff-changed(); }
+                            }
+                            CodePanel {
+                                horizontal-stretch: 1;
+                                title: @tr("ui.devtools.diff_modified" => "Modified");
+                                text <=> root.diff-right;
+                                font-size: 12px;
+                                edited => { root.diff-changed(); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: center;
+                                Checkbox {
+                                    text: @tr("ui.devtools.diff_ignore_ws" => "Ignore whitespace");
+                                    checked <=> root.diff-ignore-ws;
+                                    toggled => { root.diff-changed(); }
+                                }
+                            }
+                            Caption { text: root.diff-summary; horizontal-stretch: 1; }
+                            ActionButton {
+                                small: true;
+                                text: @tr("ui.devtools.diff_copy_unified" => "Copy Unified Diff");
+                                primary: true;
+                                clicked => { root.diff-copy-unified(); }
+                            }
+                        }
+
+                        Card {
+                            vertical-stretch: 1;
+                            clip: true;
+                            ScrollView {
+                                VerticalLayout {
+                                    padding: 6px;
+                                    spacing: 1px;
+                                    alignment: start;
+                                    for line in root.diff-lines: Rectangle {
+                                        min-height: 22px;
+                                        border-radius: Metrics.radius-xs;
+                                        background: line.kind == 1 ? Theme.success-soft : line.kind == 2 ? Theme.danger-soft : transparent;
+                                        HorizontalLayout {
+                                            padding-left: 6px;
+                                            padding-right: 6px;
+                                            spacing: 8px;
+                                            Text { width: 32px; text: line.old-line; font-family: "monospace"; font-size: 11px; color: Theme.muted; horizontal-alignment: right; vertical-alignment: center; }
+                                            Text { width: 32px; text: line.new-line; font-family: "monospace"; font-size: 11px; color: Theme.muted; horizontal-alignment: right; vertical-alignment: center; }
+                                            Text {
+                                                width: 14px;
+                                                text: line.prefix;
+                                                font-family: "monospace";
+                                                font-size: 12px;
+                                                font-weight: 700;
+                                                color: line.kind == 1 ? Theme.success : line.kind == 2 ? Theme.danger : Theme.muted;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: line.text;
+                                                font-family: "monospace";
+                                                font-size: 12px;
+                                                color: Theme.text;
+                                                wrap: word-wrap;
+                                                vertical-alignment: center;
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                // ==================== 8. UUID & Random ====================
-                if root.active-tool == "generator": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    HorizontalLayout {
-                        spacing: 6px;
-                        ModeChip { label: "UUID v4"; active: root.gen-kind == 0; clicked => { root.gen-kind = 0; root.gen-run(); } }
-                        ModeChip { label: "UUID v7"; active: root.gen-kind == 1; clicked => { root.gen-kind = 1; root.gen-run(); } }
-                        ModeChip { label: @tr("ui.devtools.gen_password" => "Password"); active: root.gen-kind == 2; clicked => { root.gen-kind = 2; root.gen-run(); } }
-                        ModeChip { label: "Hex Token"; active: root.gen-kind == 3; clicked => { root.gen-kind = 3; root.gen-run(); } }
-                        ModeChip { label: "URL Token"; active: root.gen-kind == 4; clicked => { root.gen-kind = 4; root.gen-run(); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 12px;
-                        FieldLabel { text: @tr("ui.devtools.count" => "Count"); vertical-alignment: center; }
-                        SpinBox { minimum: 1; maximum: 50; value <=> root.gen-count; edited => { root.gen-run(); } }
-                        if root.gen-kind >= 2: HorizontalLayout {
-                            spacing: 8px;
-                            FieldLabel { text: @tr("ui.devtools.length" => "Length"); vertical-alignment: center; }
-                            SpinBox { minimum: 4; maximum: 128; value <=> root.gen-length; edited => { root.gen-run(); } }
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                        ActionButton { text: @tr("ui.devtools.generate" => "Generate"); primary: true; clicked => { root.gen-run(); } }
-                        ActionButton { text: @tr("ui.devtools.copy_all" => "Copy all"); clicked => { root.gen-copy-all(); } }
-                    }
-
-                    if root.gen-kind == 2: HorizontalLayout {
-                        spacing: 14px;
-                        CheckBox { text: "A-Z"; checked <=> root.gen-upper; toggled => { root.gen-run(); } }
-                        CheckBox { text: "a-z"; checked <=> root.gen-lower; toggled => { root.gen-run(); } }
-                        CheckBox { text: "0-9"; checked <=> root.gen-digits; toggled => { root.gen-run(); } }
-                        CheckBox { text: "!@#$"; checked <=> root.gen-symbols; toggled => { root.gen-run(); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-
-                    ScrollView {
+                    // ==================== 8. UUID & Random ====================
+                    if root.active-tool == "generator": VerticalLayout {
                         vertical-stretch: 1;
-                        horizontal-scrollbar-policy: always-off;
-                        VerticalLayout {
-                            spacing: 6px;
-                            alignment: start;
-                            for row in root.gen-rows: KvRowCard {
-                                label: row.label;
-                                value: row.value;
-                                label-width: 56px;
-                                copy-value(v) => { root.copy-text(v); }
-                            }
-                        }
-                    }
-                }
+                        spacing: 10px;
 
-                // ==================== 9. Text & Case ====================
-                if root.active-tool == "text": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    TextEdit {
-                        height: 135px;
-                        text <=> root.text-input;
-                        font-size: 12.5px;
-                        edited => { root.text-changed(); }
-                    }
-
-                    Caption { text: root.text-stats; }
-
-                    HorizontalLayout {
-                        spacing: 6px;
-                        ActionButton { text: @tr("ui.devtools.text_trim" => "Trim"); subtle: true; clicked => { root.text-line-op(0); } }
-                        ActionButton { text: @tr("ui.devtools.text_no_empty" => "No Empty"); subtle: true; clicked => { root.text-line-op(1); } }
-                        ActionButton { text: @tr("ui.devtools.text_dedup" => "Deduplicate"); subtle: true; clicked => { root.text-line-op(2); } }
-                        ActionButton { text: @tr("ui.devtools.text_sort_asc" => "Sort A→Z"); subtle: true; clicked => { root.text-line-op(3); } }
-                        ActionButton { text: @tr("ui.devtools.text_sort_desc" => "Sort Z→A"); subtle: true; clicked => { root.text-line-op(4); } }
-                        ActionButton { text: @tr("ui.devtools.text_reverse" => "Reverse"); subtle: true; clicked => { root.text-line-op(5); } }
-                        ActionButton { text: @tr("ui.devtools.text_join_comma" => "Join ,"); subtle: true; clicked => { root.text-line-op(6); } }
-                        ActionButton { text: @tr("ui.devtools.text_number" => "Number"); subtle: true; clicked => { root.text-line-op(8); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-
-                    ScrollView {
-                        vertical-stretch: 1;
-                        horizontal-scrollbar-policy: always-off;
-                        VerticalLayout {
-                            spacing: 6px;
-                            alignment: start;
-                            for row in root.text-case-rows: KvRowCard {
-                                label: row.label;
-                                value: row.value;
-                                label-width: 146px;
-                                copy-value(v) => { root.copy-text(v); }
-                            }
-                        }
-                    }
-                }
-
-                // ==================== 10. Number Base / Radix ====================
-                if root.active-tool == "radix": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    HorizontalLayout {
-                        spacing: 6px;
-                        ModeChip { label: @tr("ui.devtools.auto" => "Auto"); active: root.radix-base == 0; clicked => { root.radix-base = 0; root.radix-changed(); } }
-                        ModeChip { label: "Bin (2)"; active: root.radix-base == 2; clicked => { root.radix-base = 2; root.radix-changed(); } }
-                        ModeChip { label: "Oct (8)"; active: root.radix-base == 8; clicked => { root.radix-base = 8; root.radix-changed(); } }
-                        ModeChip { label: "Dec (10)"; active: root.radix-base == 10; clicked => { root.radix-base = 10; root.radix-changed(); } }
-                        ModeChip { label: "Hex (16)"; active: root.radix-base == 16; clicked => { root.radix-base = 16; root.radix-changed(); } }
-                        ModeChip { label: "Base36"; active: root.radix-base == 36; clicked => { root.radix-base = 36; root.radix-changed(); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-
-                    LineEdit {
-                        height: 36px;
-                        text <=> root.radix-input;
-                        placeholder-text: @tr("ui.devtools.radix_placeholder" => "Enter integer (e.g. 255, 0xFF, 0b1111_0000)");
-                        edited => { root.radix-changed(); }
-                    }
-
-                    ScrollView {
-                        vertical-stretch: 1;
-                        horizontal-scrollbar-policy: always-off;
-                        VerticalLayout {
-                            spacing: 6px;
-                            alignment: start;
-                            for row in root.radix-rows: KvRowCard {
-                                label: row.label;
-                                value: row.value;
-                                copy-value(v) => { root.copy-text(v); }
-                            }
-                        }
-                    }
-                }
-
-                // ==================== 11. IP / CIDR ====================
-                if root.active-tool == "network": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    LineEdit {
-                        height: 36px;
-                        text <=> root.net-input;
-                        placeholder-text: @tr("ui.devtools.net_placeholder" => "IPv4 or IPv6 CIDR (e.g. 192.168.1.42/24 or 2001:db8::1/64)");
-                        edited => { root.net-changed(); }
-                    }
-
-                    ScrollView {
-                        vertical-stretch: 1;
-                        horizontal-scrollbar-policy: always-off;
-                        VerticalLayout {
-                            spacing: 6px;
-                            alignment: start;
-                            for row in root.net-rows: KvRowCard {
-                                label: row.label;
-                                value: row.value;
-                                copy-value(v) => { root.copy-text(v); }
-                            }
-                        }
-                    }
-                }
-
-                // ==================== 12. Color Converter ====================
-                if root.active-tool == "color": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    LineEdit {
-                        height: 36px;
-                        text <=> root.color-input;
-                        placeholder-text: @tr("ui.devtools.color_placeholder" => "#315fcb, rgb(49, 95, 203), or hsl(222, 61%, 49%)");
-                        edited => { root.color-changed(); }
-                    }
-
-                    if root.color-valid: Rectangle {
-                        height: 84px;
-                        border-radius: 10px;
-                        background: root.color-preview;
-                        border-width: 1px;
-                        border-color: Theme.border;
                         HorizontalLayout {
-                            padding: 16px;
-                            spacing: 20px;
-                            alignment: space-between;
-                            VerticalLayout {
-                                alignment: center;
-                                spacing: 2px;
-                                Text { text: "Aa · White text"; color: #ffffff; font-size: 16px; font-weight: 700; }
-                                Text { text: root.color-contrast-white; color: #ffffffcc; font-size: 12px; }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                spacing: 2px;
-                                Text { text: "Aa · Black text"; color: #111318; font-size: 16px; font-weight: 700; horizontal-alignment: right; }
-                                Text { text: root.color-contrast-black; color: #111318cc; font-size: 12px; horizontal-alignment: right; }
-                            }
-                        }
-                    }
-
-                    ScrollView {
-                        vertical-stretch: 1;
-                        horizontal-scrollbar-policy: always-off;
-                        VerticalLayout {
                             spacing: 6px;
-                            alignment: start;
-                            for row in root.color-rows: KvRowCard {
-                                label: row.label;
-                                value: row.value;
-                                copy-value(v) => { root.copy-text(v); }
+                            SegmentedControl {
+                                options: [
+                                    "UUID v4",
+                                    "UUID v7",
+                                    @tr("ui.devtools.gen_password" => "Password"),
+                                    "Hex Token",
+                                    "URL Token",
+                                ];
+                                current-index <=> root.gen-kind;
+                                selected => { root.gen-run(); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            FieldLabel { text: @tr("ui.devtools.count" => "Count"); vertical-alignment: center; }
+                            NumericStepper { minimum: 1; maximum: 50; value <=> root.gen-count; edited => { root.gen-run(); } }
+                            if root.gen-kind >= 2: HorizontalLayout {
+                                spacing: 8px;
+                                FieldLabel { text: @tr("ui.devtools.length" => "Length"); vertical-alignment: center; }
+                                NumericStepper { minimum: 4; maximum: 128; value <=> root.gen-length; edited => { root.gen-run(); } }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            ActionButton { small: true; text: @tr("ui.devtools.generate" => "Generate"); primary: true; clicked => { root.gen-run(); } }
+                            ActionButton { small: true; text: @tr("ui.devtools.copy_all" => "Copy all"); clicked => { root.gen-copy-all(); } }
+                        }
+
+                        if root.gen-kind == 2: HorizontalLayout {
+                            spacing: 14px;
+                            Checkbox { text: "A-Z"; checked <=> root.gen-upper; toggled => { root.gen-run(); } }
+                            Checkbox { text: "a-z"; checked <=> root.gen-lower; toggled => { root.gen-run(); } }
+                            Checkbox { text: "0-9"; checked <=> root.gen-digits; toggled => { root.gen-run(); } }
+                            Checkbox { text: "!@#$"; checked <=> root.gen-symbols; toggled => { root.gen-run(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        ScrollView {
+                            vertical-stretch: 1;
+                            horizontal-scrollbar-policy: always-off;
+                            VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                for row in root.gen-rows: KvRowCard {
+                                    label: row.label;
+                                    value: row.value;
+                                    label-width: 56px;
+                                    copy-value(v) => { root.copy-text(v); }
+                                }
                             }
                         }
                     }
-                }
 
-                // ==================== 13. QR Code Generator ====================
-                if root.active-tool == "qrcode": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
+                    // ==================== 9. Text & Case ====================
+                    if root.active-tool == "text": VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
 
-                    HorizontalLayout {
-                        spacing: 6px;
-                        FieldLabel { text: @tr("ui.devtools.qr_ec" => "Error correction"); vertical-alignment: center; }
-                        ModeChip { label: "L (7%)"; active: root.qr-ec == 0; clicked => { root.qr-ec = 0; root.qr-changed(); } }
-                        ModeChip { label: "M (15%)"; active: root.qr-ec == 1; clicked => { root.qr-ec = 1; root.qr-changed(); } }
-                        ModeChip { label: "Q (25%)"; active: root.qr-ec == 2; clicked => { root.qr-ec = 2; root.qr-changed(); } }
-                        ModeChip { label: "H (30%)"; active: root.qr-ec == 3; clicked => { root.qr-ec = 3; root.qr-changed(); } }
-                        Rectangle { horizontal-stretch: 1; }
+                        CodePanel {
+                            height: 158px;
+                            title: @tr("ui.devtools.input" => "Input");
+                            meta: root.text-stats;
+                            text <=> root.text-input;
+                            edited => { root.text-changed(); }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ActionButton { small: true; text: @tr("ui.devtools.text_trim" => "Trim"); clicked => { root.text-more-open = false; root.text-line-op(0); } }
+                            ActionButton { small: true; text: @tr("ui.devtools.text_no_empty" => "No Empty"); clicked => { root.text-more-open = false; root.text-line-op(1); } }
+                            ActionButton { small: true; text: @tr("ui.devtools.text_dedup" => "Deduplicate"); clicked => { root.text-more-open = false; root.text-line-op(2); } }
+                            ActionButton { small: true; text: @tr("ui.devtools.text_sort_asc" => "Sort A→Z"); clicked => { root.text-more-open = false; root.text-line-op(3); } }
+                            VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    size: 28px;
+                                    icon: @image-url("icons/more-horizontal.svg");
+                                    active: root.text-more-open;
+                                    label: @tr("ui.devtools.more_line_ops" => "More line operations");
+                                    clicked => { root.text-more-open = !root.text-more-open; }
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        ScrollView {
+                            vertical-stretch: 1;
+                            horizontal-scrollbar-policy: always-off;
+                            VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                for row in root.text-case-rows: KvRowCard {
+                                    label: row.label;
+                                    value: row.value;
+                                    label-width: 146px;
+                                    copy-value(v) => { root.copy-text(v); }
+                                }
+                            }
+                        }
                     }
 
-                    HorizontalLayout {
+                    // ==================== 10. Number Base / Radix ====================
+                    if root.active-tool == "radix": VerticalLayout {
                         vertical-stretch: 1;
-                        spacing: 14px;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 4px;
-                            SectionLabel { text: @tr("ui.devtools.qr_content" => "Text or URL"); }
-                            TextEdit {
-                                vertical-stretch: 1;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PillChip { text: @tr("ui.devtools.auto" => "Auto"); selected: root.radix-base == 0; clicked => { root.radix-base = 0; root.radix-changed(); } }
+                            PillChip { text: "Bin (2)"; selected: root.radix-base == 2; clicked => { root.radix-base = 2; root.radix-changed(); } }
+                            PillChip { text: "Oct (8)"; selected: root.radix-base == 8; clicked => { root.radix-base = 8; root.radix-changed(); } }
+                            PillChip { text: "Dec (10)"; selected: root.radix-base == 10; clicked => { root.radix-base = 10; root.radix-changed(); } }
+                            PillChip { text: "Hex (16)"; selected: root.radix-base == 16; clicked => { root.radix-base = 16; root.radix-changed(); } }
+                            PillChip { text: "Base36"; selected: root.radix-base == 36; clicked => { root.radix-base = 36; root.radix-changed(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        TextField {
+                            monospace: true;
+                            text <=> root.radix-input;
+                            placeholder-text: @tr("ui.devtools.radix_placeholder" => "Enter integer (e.g. 255, 0xFF, 0b1111_0000)");
+                            edited => { root.radix-changed(); }
+                        }
+
+                        ScrollView {
+                            vertical-stretch: 1;
+                            horizontal-scrollbar-policy: always-off;
+                            VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                for row in root.radix-rows: KvRowCard {
+                                    label: row.label;
+                                    value: row.value;
+                                    copy-value(v) => { root.copy-text(v); }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==================== 11. IP / CIDR ====================
+                    if root.active-tool == "network": VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+
+                        TextField {
+                            monospace: true;
+                            text <=> root.net-input;
+                            placeholder-text: @tr("ui.devtools.net_placeholder" => "IPv4 or IPv6 CIDR (e.g. 192.168.1.42/24 or 2001:db8::1/64)");
+                            edited => { root.net-changed(); }
+                        }
+
+                        ScrollView {
+                            vertical-stretch: 1;
+                            horizontal-scrollbar-policy: always-off;
+                            VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                for row in root.net-rows: KvRowCard {
+                                    label: row.label;
+                                    value: row.value;
+                                    copy-value(v) => { root.copy-text(v); }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==================== 12. Color Converter ====================
+                    if root.active-tool == "color": VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+
+                        TextField {
+                            monospace: true;
+                            text <=> root.color-input;
+                            placeholder-text: @tr("ui.devtools.color_placeholder" => "#315fcb, rgb(49, 95, 203), or hsl(222, 61%, 49%)");
+                            edited => { root.color-changed(); }
+                        }
+
+                        if root.color-valid: Rectangle {
+                            height: 84px;
+                            border-radius: Metrics.radius-lg;
+                            background: root.color-preview;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            HorizontalLayout {
+                                padding: 16px;
+                                spacing: 20px;
+                                alignment: space-between;
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: "Aa · White text"; color: #ffffff; font-size: 16px; font-weight: 700; }
+                                    Text { text: root.color-contrast-white; color: #ffffffcc; font-size: 12px; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: "Aa · Black text"; color: #111318; font-size: 16px; font-weight: 700; horizontal-alignment: right; }
+                                    Text { text: root.color-contrast-black; color: #111318cc; font-size: 12px; horizontal-alignment: right; }
+                                }
+                            }
+                        }
+
+                        ScrollView {
+                            vertical-stretch: 1;
+                            horizontal-scrollbar-policy: always-off;
+                            VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                for row in root.color-rows: KvRowCard {
+                                    label: row.label;
+                                    value: row.value;
+                                    copy-value(v) => { root.copy-text(v); }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==================== 13. QR Code Generator ====================
+                    if root.active-tool == "qrcode": VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            FieldLabel { text: @tr("ui.devtools.qr_ec" => "Error correction"); vertical-alignment: center; }
+                            SegmentedControl {
+                                options: ["L (7%)", "M (15%)", "Q (25%)", "H (30%)"];
+                                current-index <=> root.qr-ec;
+                                selected => { root.qr-changed(); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            spacing: 14px;
+                            CodePanel {
+                                horizontal-stretch: 1;
+                                title: @tr("ui.devtools.qr_content" => "Text or URL");
                                 text <=> root.qr-input;
-                                font-size: 12.5px;
                                 edited => { root.qr-changed(); }
                             }
-                        }
-                        Card {
-                            width: 320px;
-                            VerticalLayout {
-                                padding: 16px;
-                                spacing: 12px;
-                                alignment: center;
-                                Rectangle {
-                                    width: 248px;
-                                    height: 248px;
-                                    border-radius: 8px;
-                                    background: #ffffff;
-                                    border-width: 1px;
-                                    border-color: Theme.border;
-                                    if root.qr-has-image: Image {
-                                        x: 8px;
-                                        y: 8px;
-                                        width: 232px;
-                                        height: 232px;
-                                        source: root.qr-image;
-                                        image-fit: contain;
-                                        image-rendering: pixelated;
-                                    }
-                                    if !root.qr-has-image: Text {
-                                        text: @tr("ui.devtools.qr_empty" => "Enter content to preview");
-                                        color: #606e82;
-                                        font-size: 12px;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                                if root.qr-meta != "": Caption { text: root.qr-meta; horizontal-alignment: center; }
-                                HorizontalLayout {
-                                    spacing: 8px;
+                            Card {
+                                width: 312px;
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 12px;
                                     alignment: center;
-                                    ActionButton {
-                                        text: @tr("ui.devtools.qr_copy_png" => "Copy PNG");
-                                        primary: true;
-                                        enabled: root.qr-has-image;
-                                        clicked => { root.qr-copy-png(); }
+                                    Rectangle {
+                                        width: 248px;
+                                        height: 248px;
+                                        border-radius: Metrics.radius-md;
+                                        background: #ffffff;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        if root.qr-has-image: Image {
+                                            x: 8px;
+                                            y: 8px;
+                                            width: 232px;
+                                            height: 232px;
+                                            source: root.qr-image;
+                                            image-fit: contain;
+                                            image-rendering: pixelated;
+                                        }
+                                        if !root.qr-has-image: Text {
+                                            text: @tr("ui.devtools.qr_empty" => "Enter content to preview");
+                                            color: #606e82;
+                                            font-size: 12px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
                                     }
-                                    ActionButton {
-                                        text: @tr("ui.devtools.qr_save_png" => "Save PNG…");
-                                        enabled: root.qr-has-image;
-                                        clicked => { root.qr-save-png(); }
+                                    if root.qr-meta != "": Caption { text: root.qr-meta; horizontal-alignment: center; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: center;
+                                        ActionButton {
+                                            small: true;
+                                            text: @tr("ui.devtools.qr_copy_png" => "Copy PNG");
+                                            primary: true;
+                                            enabled: root.qr-has-image;
+                                            clicked => { root.qr-copy-png(); }
+                                        }
+                                        ActionButton {
+                                            small: true;
+                                            text: @tr("ui.devtools.qr_save_png" => "Save PNG…");
+                                            enabled: root.qr-has-image;
+                                            clicked => { root.qr-save-png(); }
+                                        }
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Dismiss backdrop for DevTools ··· overflow menus
+                if root.json-more-open || root.text-more-open: TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    clicked => {
+                        root.json-more-open = false;
+                        root.text-more-open = false;
+                    }
+                }
+
+                // JSON ··· overflow menu (Escape / Unescape / TOML conversions)
+                if root.json-more-open && root.active-tool == "json": PopoverSurface {
+                    width: 196px;
+                    height: json-menu-col.preferred-height;
+                    x: min(296px, max(12px, parent.width - self.width - 12px));
+                    y: root.detect-visible ? 168px : 110px;
+                    json-menu-col := VerticalLayout {
+                        padding: 5px;
+                        spacing: 2px;
+                        MenuRow {
+                            with-icon: true;
+                            icon: @image-url("icons/code.svg");
+                            text: @tr("ui.devtools.json_escape" => "Escape");
+                            clicked => { root.json-more-open = false; root.json-action(4); }
+                        }
+                        MenuRow {
+                            with-icon: true;
+                            icon: @image-url("icons/code.svg");
+                            text: @tr("ui.devtools.json_unescape" => "Unescape");
+                            clicked => { root.json-more-open = false; root.json-action(5); }
+                        }
+                        Divider { subtle: true; }
+                        MenuRow {
+                            with-icon: true;
+                            icon: @image-url("icons/arrow-right.svg");
+                            text: "JSON → TOML";
+                            clicked => { root.json-more-open = false; root.json-action(6); }
+                        }
+                        MenuRow {
+                            with-icon: true;
+                            icon: @image-url("icons/arrow-right.svg");
+                            text: "TOML → JSON";
+                            clicked => { root.json-more-open = false; root.json-action(7); }
+                        }
+                    }
+                }
+
+                // Text Lab ··· overflow menu (Sort Z→A / Reverse / Join / Number)
+                if root.text-more-open && root.active-tool == "text": PopoverSurface {
+                    width: 186px;
+                    height: text-menu-col.preferred-height;
+                    x: min(286px, max(12px, parent.width - self.width - 12px));
+                    y: root.detect-visible ? 336px : 278px;
+                    text-menu-col := VerticalLayout {
+                        padding: 5px;
+                        spacing: 2px;
+                        MenuRow {
+                            with-icon: true;
+                            icon: @image-url("icons/edit.svg");
+                            text: @tr("ui.devtools.text_sort_desc" => "Sort Z→A");
+                            clicked => { root.text-more-open = false; root.text-line-op(4); }
+                        }
+                        MenuRow {
+                            with-icon: true;
+                            icon: @image-url("icons/refresh.svg");
+                            text: @tr("ui.devtools.text_reverse" => "Reverse");
+                            clicked => { root.text-more-open = false; root.text-line-op(5); }
+                        }
+                        MenuRow {
+                            with-icon: true;
+                            icon: @image-url("icons/minus.svg");
+                            text: @tr("ui.devtools.text_join_comma" => "Join ,");
+                            clicked => { root.text-more-open = false; root.text-line-op(6); }
+                        }
+                        MenuRow {
+                            with-icon: true;
+                            icon: @image-url("icons/plus.svg");
+                            text: @tr("ui.devtools.text_number" => "Number");
+                            clicked => { root.text-more-open = false; root.text-line-op(8); }
                         }
                     }
                 }

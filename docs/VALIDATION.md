@@ -1205,3 +1205,16 @@ Deskflow 切屏后粘贴和 Windows toast 外观。`wl-clipboard 2.2.1` 不能�
   - Linux：`cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace`、`python3 scripts/translations.py check`、`python3 -m unittest discover -s scripts -p 'test_*.py' -v` 及四目标 `scripts/collect_licenses.py` 全部通过。
   - Windows MSVC（w11）：`cargo clippy --locked --workspace --all-targets -- -D warnings`、workspace 单测（排除 SSH 非交互会话不适用的 GUI Quake 用例）及 `toolbox-host` / `toolbox-ui` / `toolbox-kvm-service` release 构建通过。
   - macOS：原生编译、Clippy、测试与打包由 GitHub Actions `macos-15`（ARM64）与 `macos-15-intel`（x86_64）验证；未在 macOS 实机交互验收。
+
+## 2026-12-22：全栈 UI/UX 深度重塑（M1–M4）
+
+- 环境：u26（Ubuntu 26.04.1 x86_64，KDE Plasma Wayland / KWin，Rust 1.99.1，Slint 1.19.1），分四个里程碑（`ac5cb8c` M1、`d54a4c0` M2、`b8745f8` M3、`be3e31e` 图标居中修复及本轮 M4）逐步交付并每阶段实机部署重启验证。
+- 变更覆盖：
+  - **M1 设计系统地基**：建立 `crates/toolbox-ui/ui/design/` 模块化自研控件库（Obsidian Dark / Alabaster Light、6 套强调色预设、舒适/紧凑双密度、微动效），并向 `GeneralConfig` 新增向后兼容字段 `accent` / `density` 及 `UiPage::Overview`。
+  - **M2 主壳与信息架构**：保留原生系统标题栏，移除顶栏冗余关闭按钮；新增「总览」默认首屏、语义分组侧栏与顺排快捷键（`Ctrl+1..9`、`Ctrl+,`、`Ctrl+0`）、双语/拼音 `Ctrl+K` 命令面板、3-Tab 精简设置页与全局快捷键总表、单源真值工作空间页、混合智能保存、底部悬浮 `DirtySaveBar` 与右上角 `ToastBanner`。
+  - **M3 浮窗家族与截图提示修复**：`LauncherWindow`、`EmojiWindow`、`MemoPanelWindow`、`OcrResultWindow` 统一接入 `FloatingShell`（Wayland/Win11/macOS 透明圆角阴影，无合成器 X11/Xvfb 自动扁平回退）；`MemoPreviewPane` / `MemosPage` 引入 `···` 溢出菜单；`EmojiWindow` 改为贴近格子的右键浮层；`ScreenshotOverlayWindow` 根治置顶透明全屏层工具栏悬停无文字提示缺陷（改为画布内零延迟自绘气泡，并通过真实 `PointerMoved` 事件端到端校验）；`PinWindow` 升级暗色毛玻璃右键菜单与透明度分段胶囊。
+  - **M4 DevTools、Skills 收官与实机修复**：`DevToolsWindow` 升级为 4 语义分组图标侧栏、`CodePanel` 代码容器及 `···` 溢出转换菜单；`SkillsPage` 100% 迁移至自研设计系统，全仓 `ui/*.slint` 零 Fluent 原生交互控件（`Switch`/`ComboBox`/`LineEdit`/`CheckBox`/`SpinBox`）残留；同步修复右上角 `ToastBanner` 高度被拉伸至整窗问题、打通 KDE Wayland 与备忘快贴/开发工具箱快捷键录制（并支持在设置页原地录制不跳页），并彻底清理废弃的 WinGuake INI 导入器（`toolbox-core::import`）、schema v1 `LegacyConfig` 及早期废弃的 `rust.clipboard_*` 翻译冗余；同步更新 `AGENTS.md`、`CONTEXT.md`、`README.md`、`docs/USAGE.md`、`docs/DEVELOPMENT.md`。
+- 自动化门禁与目检：
+  - `python scripts/translations.py check`、`cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace` 全通过。
+  - `python scripts/render_ui.py` 渲染并目检中英文、浅深色、`1120×780` 与 `800×580` 全部新增及改版场景，并通过 `--verify-appearance-controls` 指针命中回归校验。
+- 待后续双机验证项：Windows 11（`w11`）实机构建同步与高 DPI 透明浮窗/截图工具栏验收，以及 macOS 原生 CI 回归。

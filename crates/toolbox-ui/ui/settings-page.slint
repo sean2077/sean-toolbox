@@ -334,6 +334,8 @@ export component SettingsPage inherits Rectangle {
                             if root.focus-target == 0 { row-projects.focus-input(); }
                             else if root.focus-target == 6 { row-screenshot.focus-input(); }
                             else if root.focus-target == 8 { row-emoji.focus-input(); }
+                            else if root.focus-target == 11 { row-memos.focus-input(); }
+                            else if root.focus-target == 12 { row-devtools.focus-input(); }
                         }
                     }
                     init => { self.apply-focus(); }
@@ -388,7 +390,7 @@ export component SettingsPage inherits Rectangle {
                                 record => { root.start-shortcut(root.shortcut-recording == 4 || root.shortcut-pending == 4 ? 0 : 4); }
                             }
                             Divider {}
-                            GlobalShortcutRow {
+                            row-memos := GlobalShortcutRow {
                                 title: SharedMessages.memos;
                                 description: @tr("ui.settings.memos_enable_hint" => "Turning this off releases the global memo panel shortcut and pauses background Git sync.");
                                 module-enabled <=> root.setting-memos-enabled;
@@ -402,7 +404,7 @@ export component SettingsPage inherits Rectangle {
                                 record => { root.start-shortcut(root.shortcut-recording == 5 || root.shortcut-pending == 5 ? 0 : 5); }
                             }
                             Divider {}
-                            GlobalShortcutRow {
+                            row-devtools := GlobalShortcutRow {
                                 title: SharedMessages.devtools;
                                 description: @tr("ui.settings.devtools_enable_hint" => "Turning this off releases the global DevTools shortcut. You can still open DevTools from the tray or CLI.");
                                 module-enabled <=> root.setting-devtools-enabled;
@@ -466,14 +468,14 @@ export component SettingsPage inherits Rectangle {
                     spacing: 12px;
                     SettingsHeading {
                         title: @tr("ui.settings.category.configuration" => "Configuration file");
-                        description: @tr("ui.settings.import_export_hint" => "Import a WinGuake INI or Toolbox JSON with a preview. Export backs up the configuration currently in use.");
+                        description: @tr("ui.settings.import_export_hint" => "Import a Sean Toolbox JSON backup with a preview. Export backs up the configuration currently in use.");
                     }
                     Card {
                         VerticalLayout {
                             spacing: 0px;
                             SettingRow {
                                 title: @tr("ui.settings.import_title" => "Import configuration");
-                                description: @tr("ui.settings.import_desc" => "Preview and merge or replace from WinGuake INI or a Sean Toolbox JSON backup.");
+                                description: @tr("ui.settings.import_desc" => "Preview and merge apps or replace all settings from a Sean Toolbox JSON backup.");
                                 ActionButton { text: @tr("ui.main.import" => "Import…"); icon: @image-url("icons/download.svg"); with-icon: true; enabled: root.loaded && !root.saving; clicked => { root.import-config(); } }
                             }
                             Divider {}

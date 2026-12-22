@@ -714,12 +714,7 @@ impl App {
                 Err(error) => Response::error(error),
             },
             HostCommand::ShortcutCapture { token, action } => {
-                let state = if self.hotkeys.as_ref().is_some_and(Hotkeys::is_wayland) {
-                    // KWin owns Wayland shortcuts directly, so the host cannot intercept them.
-                    toolbox_core::ShortcutCaptureState::default()
-                } else {
-                    self.shortcut_capture.request(token, action, Instant::now())
-                };
+                let state = self.shortcut_capture.request(token, action, Instant::now());
                 Response {
                     shortcut_capture: Some(state),
                     ..Response::success("Shortcut capture")
@@ -738,10 +733,34 @@ impl App {
                     false,
                 )
             }
-            HostCommand::Show(page) => match self.show(page) {
-                Ok(()) => self.response("Opening Sean Toolbox", false),
-                Err(e) => Response::error(e),
-            },
+            HostCommand::Show(page) => {
+                if self.hotkeys.as_ref().is_some_and(Hotkeys::is_wayland) {
+                    let shortcut = match page {
+                        UiPage::Projects if self.config.projects.enabled => {
+                            Some(self.config.projects.hotkey.as_str())
+                        }
+                        UiPage::Emoji if self.config.emoji.enabled => {
+                            Some(self.config.emoji.hotkey.as_str())
+                        }
+                        UiPage::Memos if self.config.memos.enabled => {
+                            Some(self.config.memos.hotkey.as_str())
+                        }
+                        UiPage::DevTools if self.config.devtools.enabled => {
+                            Some(self.config.devtools.hotkey.as_str())
+                        }
+                        _ => None,
+                    }
+                    .filter(|s| !s.is_empty());
+                    if self.shortcut_capture.intercept(shortcut, Instant::now()) {
+                        let _ = reply.send(self.response("Shortcut captured", false));
+                        return;
+                    }
+                }
+                match self.show(page) {
+                    Ok(()) => self.response("Opening Sean Toolbox", false),
+                    Err(e) => Response::error(e),
+                }
+            }
             HostCommand::SaveConfig {
                 config,
                 expected_revision,
@@ -754,6 +773,22 @@ impl App {
                 return;
             }
             HostCommand::Launch { id } => {
+                if self.hotkeys.as_ref().is_some_and(Hotkeys::is_wayland)
+                    && self.config.windows.enabled
+                {
+                    let shortcut = self
+                        .config
+                        .windows
+                        .profiles
+                        .iter()
+                        .find(|profile| profile.id == id && profile.enabled)
+                        .map(|profile| profile.hotkey.as_str())
+                        .filter(|s| !s.is_empty());
+                    if self.shortcut_capture.intercept(shortcut, Instant::now()) {
+                        let _ = reply.send(self.response("Shortcut captured", false));
+                        return;
+                    }
+                }
                 self.launch(&id, Some(reply));
                 return;
             }
@@ -956,6 +991,15 @@ impl ApplicationHandler<Event> for App {
             }
             #[cfg(target_os = "linux")]
             Event::WaylandScreenshot => {
+                let shortcut = self
+                    .config
+                    .screenshot
+                    .enabled
+                    .then_some(self.config.screenshot.hotkey.as_str())
+                    .filter(|s| !s.is_empty());
+                if self.shortcut_capture.intercept(shortcut, Instant::now()) {
+                    return;
+                }
                 if let Err(e) = self.trigger_screenshot(false) {
                     self.status.last_action = e;
                 }

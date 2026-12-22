@@ -1,6 +1,6 @@
 //! Preserve application message identity across language previews and worker replies.
 //! External diagnostics and user-provided data are intentionally displayed verbatim.
-use toolbox_core::{ConfigError, import::ImportWarning};
+use toolbox_core::ConfigError;
 use toolbox_i18n::{Locale, Message, messages};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,49 +71,6 @@ impl From<ConfigError> for UiText {
     }
 }
 
-impl From<&ImportWarning> for UiText {
-    fn from(warning: &ImportWarning) -> Self {
-        match warning {
-            ImportWarning::DuplicateKey { section, key } => {
-                messages::import_warning_duplicate_key(key, section)
-            }
-            ImportWarning::UnknownKey { name, key } => {
-                messages::import_warning_unknown_key(key, name)
-            }
-            ImportWarning::LaunchCmdPriority { name } => {
-                messages::import_warning_launch_cmd_priority(name)
-            }
-            ImportWarning::LaunchCandidatesTruncated { name, total } => {
-                messages::import_warning_launch_candidates_truncated(name, total)
-            }
-            ImportWarning::UnsupportedShortcut { name, hotkey } => {
-                messages::import_warning_unsupported_shortcut(hotkey, name)
-            }
-            ImportWarning::DuplicateShortcut { name, hotkey } => {
-                messages::import_warning_duplicate_shortcut(hotkey, name)
-            }
-            ImportWarning::AhkExeConverted { name } => {
-                messages::import_warning_ahk_exe_converted(name)
-            }
-            ImportWarning::UnsupportedMatcher { name, matcher } => {
-                messages::import_warning_unsupported_matcher(matcher, name)
-            }
-            ImportWarning::ShellSyntax { name } => messages::import_warning_shell_syntax(name),
-            ImportWarning::ScriptLauncher { name } => {
-                messages::import_warning_script_launcher(name)
-            }
-            ImportWarning::AhkVariable { name } => messages::import_warning_ahk_variable(name),
-        }
-        .into()
-    }
-}
-
-impl From<ImportWarning> for UiText {
-    fn from(warning: ImportWarning) -> Self {
-        Self::from(&warning)
-    }
-}
-
 impl From<String> for UiText {
     fn from(text: String) -> Self {
         Self::Raw(text)
@@ -123,106 +80,5 @@ impl From<String> for UiText {
 impl From<&str> for UiText {
     fn from(text: &str) -> Self {
         Self::Raw(text.to_owned())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_import_warning_renders_localized_in_en_and_zh() {
-        let cases = [
-            (
-                ImportWarning::DuplicateKey {
-                    section: "Code".into(),
-                    key: "name".into(),
-                },
-                "Code: Duplicate key name; using the last value.",
-                "Code：重复配置项 name，采用最后一个值。",
-            ),
-            (
-                ImportWarning::UnknownKey {
-                    name: "Code".into(),
-                    key: "extra".into(),
-                },
-                "Code: Ignored unknown key extra.",
-                "Code：未识别的配置项 extra 已忽略。",
-            ),
-            (
-                ImportWarning::LaunchCmdPriority {
-                    name: "Code".into(),
-                },
-                "Code: Added launchCmd as the first candidate; verify command and path priority.",
-                "Code：已将 launchCmd 纳入候选；请确认命令与路径的优先级。",
-            ),
-            (
-                ImportWarning::LaunchCandidatesTruncated {
-                    name: "Code".into(),
-                    total: 10,
-                },
-                "Code: 10 launch candidates exceeded the limit of 8; kept the first 8.",
-                "Code：启动候选共 10 项，超过 8 项上限，已保留前 8 项。",
-            ),
-            (
-                ImportWarning::UnsupportedShortcut {
-                    name: "Code".into(),
-                    hotkey: "~F3".into(),
-                },
-                "Code: Could not convert shortcut ~F3; left blank for manual setup.",
-                "Code：无法转换原快捷键 ~F3，已留空，请手动设置。",
-            ),
-            (
-                ImportWarning::DuplicateShortcut {
-                    name: "Code".into(),
-                    hotkey: "F4".into(),
-                },
-                "Code: Shortcut F4 conflicts with another imported item; change it before saving.",
-                "Code：快捷键 F4 与其他导入项重复，保存前请修改。",
-            ),
-            (
-                ImportWarning::AhkExeConverted {
-                    name: "Code".into(),
-                },
-                "Code: Converted ahk_exe to an exact process name match.",
-                "Code：已将 ahk_exe 转换为精确进程名匹配。",
-            ),
-            (
-                ImportWarning::UnsupportedMatcher {
-                    name: "Code".into(),
-                    matcher: "ahk_class Chrome_WidgetWin_1".into(),
-                },
-                "Code: Window matcher ahk_class Chrome_WidgetWin_1 cannot be converted to an exact process name; disabled. Replace it with an executable name (for example Code.exe).",
-                "Code：窗口规则 ahk_class Chrome_WidgetWin_1 无法转换为精确进程名；此项已禁用，请改为实际进程名（例如 Code.exe）。",
-            ),
-            (
-                ImportWarning::ShellSyntax {
-                    name: "Code".into(),
-                },
-                "Code: Review this command containing shell syntax; importing only saves configuration and never runs commands.",
-                "Code：请核对包含 shell 语法的命令；导入只保存配置，不执行命令。",
-            ),
-            (
-                ImportWarning::ScriptLauncher {
-                    name: "Code".into(),
-                },
-                "Code: Replace this script launcher with an actual executable (for example Code.exe); the launcher does not invoke a script shell implicitly.",
-                "Code：请将脚本启动项改成实际 EXE（例如 Code.exe）；启动器不会隐式调用脚本 shell。",
-            ),
-            (
-                ImportWarning::AhkVariable {
-                    name: "Code".into(),
-                },
-                "Code: Replace legacy A_ variables and expressions with actual paths or supported environment variables.",
-                "Code：请将旧配置中的 A_ 变量和表达式替换成实际路径或受支持的环境变量。",
-            ),
-        ];
-
-        for (warning, expected_en, expected_zh) in cases {
-            let ui_text = UiText::from(warning);
-            assert!(matches!(ui_text, UiText::Localized(_)));
-            assert_eq!(ui_text.render(Locale::En), expected_en);
-            assert_eq!(ui_text.render(Locale::ZhCn), expected_zh);
-        }
     }
 }

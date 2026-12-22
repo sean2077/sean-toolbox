@@ -639,18 +639,24 @@ impl Controller {
             let emoji_hotkey = !ui.get_setting_emoji_hotkey_error().is_empty();
             let emoji_mirror = !ui.get_setting_emoji_semantic_mirror_error().is_empty();
             let emoji_idle = !ui.get_setting_emoji_idle_minutes_error().is_empty();
+            let memos_hotkey = !ui.get_setting_memos_hotkey_error().is_empty();
+            let devtools_hotkey = !ui.get_setting_devtools_hotkey_error().is_empty();
             if hotkey || idle {
                 if ui.get_page() != page_index(UiPage::Settings) {
                     ui.set_page(page_index(UiPage::Settings));
                 }
                 ui.invoke_focus_settings_problem(if hotkey { 0 } else { 1 });
             } else if ss_hotkey || ss_mirror {
-                if ui.get_page() != page_index(UiPage::Screenshot) {
+                if (!ss_hotkey || ui.get_page() != page_index(UiPage::Settings))
+                    && ui.get_page() != page_index(UiPage::Screenshot)
+                {
                     ui.set_page(page_index(UiPage::Screenshot));
                 }
                 ui.invoke_focus_settings_problem(if ss_hotkey { 6 } else { 7 });
             } else if emoji_hotkey || emoji_mirror || emoji_idle {
-                if ui.get_page() != page_index(UiPage::Emoji) {
+                if (!emoji_hotkey || ui.get_page() != page_index(UiPage::Settings))
+                    && ui.get_page() != page_index(UiPage::Emoji)
+                {
                     ui.set_page(page_index(UiPage::Emoji));
                 }
                 ui.invoke_focus_settings_problem(if emoji_hotkey {
@@ -660,6 +666,10 @@ impl Controller {
                 } else {
                     10
                 });
+            } else if memos_hotkey {
+                ui.invoke_focus_settings_problem(11);
+            } else if devtools_hotkey {
+                ui.invoke_focus_settings_problem(12);
             } else if let Some(link_error) = link_error {
                 ui.set_settings_error(ui.get_link_error());
                 ui.invoke_focus_settings_problem(2 + link_error.focus_field());
@@ -840,7 +850,7 @@ impl Controller {
                 DialogKind::Import => {
                     let selected = convert_dialog_path(
                         dialog
-                            .add_filter("Toolbox / WinGuake", &["json", "ini"])
+                            .add_filter("Sean Toolbox JSON", &["json"])
                             .pick_file()
                             .await,
                     );

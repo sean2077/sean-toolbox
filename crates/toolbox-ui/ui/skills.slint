@@ -1,35 +1,24 @@
-import { CheckBox, ComboBox, LineEdit, ScrollView, Spinner, Switch, TextEdit } from "std-widgets.slint";
-import { Theme, ActionButton, Caption, Card, Divider, FieldLabel, Hint, Icon, SearchInput } from "components.slint";
-
-component SkillTab inherits Rectangle {
-    in property <string> text;
-    in property <bool> selected;
-    callback clicked;
-    height: 36px;
-    min-width: label.preferred-width + 24px;
-    horizontal-stretch: 0;
-    border-radius: 6px;
-    border-width: keys.has-focus ? 2px : 0px;
-    border-color: Theme.focus;
-    background: root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
-    accessible-role: tab;
-    accessible-label: root.text;
-    accessible-item-selectable: true;
-    accessible-item-selected: root.selected;
-    accessible-action-default => { root.clicked(); }
-    forward-focus: keys;
-    label := Text { text: root.text; color: root.selected ? Theme.accent : Theme.secondary; font-size: 13px; font-weight: root.selected ? 600 : 400; horizontal-alignment: center; vertical-alignment: center; }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { keys.focus(); root.clicked(); } }
-    keys := FocusScope {
-        // Declared above the TouchArea: without this it takes the click to
-        // focus itself and the tab never switches.
-        focus-on-click: false;
-        key-pressed(event) => {
-            if event.text == Key.Return || event.text == Key.Space { if !event.repeat { root.clicked(); } return accept; }
-            reject
-        }
-    }
-}
+// Skills management workspace migrated 100% to the bespoke Sean Toolbox Design System.
+import { ScrollView, Spinner, TextEdit } from "std-widgets.slint";
+import {
+    Theme,
+    Metrics,
+    ActionButton,
+    IconButton,
+    Badge,
+    Caption,
+    Card,
+    Divider,
+    FieldLabel,
+    Hint,
+    Icon,
+    SearchInput,
+    TextField,
+    ToggleSwitch,
+    Checkbox,
+    SegmentedControl,
+    SelectBox,
+} from "components.slint";
 
 /// A small label beside a skill name. With `link` set it opens a repository
 /// page or folder on click.
@@ -41,15 +30,16 @@ component SkillChip inherits Rectangle {
     in property <string> link-hint;
     callback clicked;
     private property <bool> hovered: root.link != "" && touch.has-hover;
-    height: 20px;
+    height: 21px;
     max-width: 220px;
     min-width: root.keep-full-width ? label.preferred-width + 14px : 0px;
     preferred-width: label.preferred-width + 14px;
     horizontal-stretch: 0;
-    border-radius: 5px;
+    border-radius: Metrics.radius-xs;
     border-width: 1px;
     border-color: root.hovered ? Theme.accent : root.accent ? Theme.accent-border : Theme.border;
     background: root.hovered || root.accent ? Theme.accent-soft : Theme.panel;
+    animate background, border-color { duration: 110ms; easing: ease-out; }
     accessible-role: AccessibleRole.none;
     touch := TouchArea {
         enabled: root.link != "";
@@ -66,6 +56,7 @@ component SkillChip inherits Rectangle {
         text: root.text;
         color: root.hovered || root.accent ? Theme.accent : Theme.secondary;
         font-size: 11px;
+        font-weight: root.accent ? 600 : 500;
         overflow: elide;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -84,14 +75,21 @@ component AppToggle inherits Rectangle {
     in property <bool> enabled: true;
     callback toggled(bool);
     width: 30px;
-    height: 26px;
-    border-radius: 5px;
+    height: 28px;
+    border-radius: Metrics.radius-sm;
     border-width: keys.has-focus ? 2px : 1px;
-    border-color: keys.has-focus ? Theme.focus : root.checked ? Theme.accent-border : Theme.border;
-    background: root.checked ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
-    opacity: root.enabled ? 1 : 0.5;
+    border-color: keys.has-focus ? Theme.focus
+        : root.checked ? Theme.accent-border
+        : touch.has-hover ? Theme.strong-border
+        : Theme.border;
+    background: root.checked ? Theme.accent-soft
+        : touch.pressed ? Theme.pressed
+        : touch.has-hover ? Theme.hover
+        : Theme.panel;
+    opacity: root.enabled ? 1.0 : 0.45;
+    animate background, border-color { duration: 110ms; easing: ease-out; }
     if root.badge == "": Image {
-        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: 15px; height: self.width;
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: 15px; height: 15px;
         source: root.app-index == 0 ? @image-url("icons/apps/claude.svg")
             : root.app-index == 1 ? @image-url("icons/apps/codex.svg")
             : root.app-index == 2 ? @image-url("icons/apps/gemini.svg")
@@ -99,11 +97,11 @@ component AppToggle inherits Rectangle {
             : @image-url("icons/apps/grok.svg");
         image-fit: contain;
     }
-    if root.badge != "": Text { text: root.badge; color: Theme.text; font-size: 10px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; accessible-role: none; }
+    if root.badge != "": Text { text: root.badge; color: root.checked ? Theme.accent : Theme.text; font-size: 10px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; accessible-role: none; }
     if root.checked: Rectangle {
         x: parent.width - 10px; y: parent.height - 10px; width: 10px; height: 10px;
-        border-radius: 5px; background: Theme.accent; border-width: 1px; border-color: Theme.surface;
-        Image { x: 2px; y: 2px; width: 6px; height: 6px; source: @image-url("icons/check.svg"); colorize: Theme.surface; }
+        border-radius: 5px; background: Theme.button; border-width: 1px; border-color: Theme.surface;
+        Image { x: 2px; y: 2px; width: 6px; height: 6px; source: @image-url("icons/check.svg"); colorize: Theme.on-accent; }
     }
     if root.partial && !root.checked: Rectangle {
         x: parent.width - 10px; y: parent.height - 10px; width: 10px; height: 10px;
@@ -137,9 +135,12 @@ component SkillMenuItem inherits Rectangle {
     in property <bool> danger: false;
     in property <bool> enabled: true;
     callback activated;
-    height: 36px;
-    border-radius: 5px;
-    background: root.selected || touch.has-hover ? Theme.hover : transparent;
+    height: 32px;
+    border-radius: Metrics.radius-sm;
+    background: !root.enabled ? transparent
+        : root.selected || touch.has-hover ? (root.danger ? Theme.danger-soft : Theme.hover)
+        : transparent;
+    animate background { duration: 100ms; easing: ease-out; }
     accessible-role: list-item;
     accessible-label: root.text;
     accessible-item-index: root.index;
@@ -148,9 +149,9 @@ component SkillMenuItem inherits Rectangle {
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.activated(); } }
     HorizontalLayout {
-        padding-left: 10px; padding-right: 10px; spacing: 10px;
-        Icon { source: root.icon; width: 16px; colorize: !root.enabled ? Theme.disabled : root.danger ? Theme.danger : Theme.secondary; }
-        Text { text: root.text; color: !root.enabled ? Theme.disabled : root.danger ? Theme.danger : Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+        padding-left: 10px; padding-right: 10px; spacing: 9px;
+        Icon { source: root.icon; width: 15px; min-height: 15px; colorize: !root.enabled ? Theme.disabled : root.danger ? Theme.danger : Theme.secondary; }
+        Text { text: root.text; color: !root.enabled ? Theme.disabled : root.danger ? Theme.danger : Theme.text; font-size: 12.5px; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
     }
     touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.activated(); } }
 }
@@ -262,17 +263,17 @@ component DeploymentSettings inherits Card {
     in property <bool> enabled: true;
     forward-focus: mode-select;
     VerticalLayout {
-        padding: 14px; spacing: 8px;
+        padding: Metrics.space-md; spacing: 8px;
         HorizontalLayout {
             spacing: 12px;
-            FieldLabel { text: @tr("ui.skills.default_deploy_mode" => "Default deployment mode"); horizontal-stretch: 1; }
-            mode-select := ComboBox {
-                width: 180px; height: 34px;
+            FieldLabel { text: @tr("ui.skills.default_deploy_mode" => "Default deployment mode"); horizontal-stretch: 1; vertical-alignment: center; }
+            mode-select := SelectBox {
+                width: 180px;
                 model: [@tr("ui.skills.deploy_symlink" => "Symbolic link"), @tr("ui.skills.deploy_copy" => "Copy")];
                 current-index <=> SkillsState.deploy-mode;
                 enabled: root.enabled;
                 accessible-label: @tr("ui.skills.default_deploy_mode" => "Default deployment mode");
-                selected => { SkillsState.set-deploy-mode(self.current-index); }
+                selected(idx) => { SkillsState.set-deploy-mode(idx); }
             }
         }
         Caption { text: @tr("ui.skills.deploy_mode_hint" => "Changes save immediately. Only new deployments use this mode. To change an existing deployment, turn that skill's app switch off and on."); }
@@ -291,7 +292,7 @@ export component SkillsPage inherits Rectangle {
     in property <bool> wide-layout: true;
     private property <bool> wide: root.wide-layout;
     // Installed rows have two lines; the other views add a detail line.
-    private property <length> row-height: SkillsState.view == 0 ? 60px : 76px;
+    private property <length> row-height: SkillsState.view == 0 ? (Theme.compact ? 56px : 62px) : (Theme.compact ? 70px : 76px);
     // Keep the deployment columns aligned with the current app model.
     private property <length> app-column-width: 30px * SkillsState.apps.length + 4px * max(0, SkillsState.apps.length - 1);
     private property <bool> detail-open: SkillsState.details-visible;
@@ -391,24 +392,43 @@ export component SkillsPage inherits Rectangle {
         visible: !SkillsState.details-visible && !SkillsState.activity-visible;
         spacing: 10px;
         HorizontalLayout {
-            height: 36px; spacing: 4px;
-            accessible-role: tab-list;
-            accessible-label: @tr("ui.skills.views" => "Skill views");
-            SkillTab { text: @tr("ui.skills.installed" => "Installed"); selected: SkillsState.view == 0; clicked => { SkillsState.change-view(0); } }
-            SkillTab { text: @tr("ui.skills.discover" => "Discover"); selected: SkillsState.view == 1; clicked => { SkillsState.change-view(1); } }
-            SkillTab { text: @tr("ui.skills.local" => "On this device"); selected: SkillsState.view == 2; clicked => { SkillsState.change-view(2); } }
-            SkillTab { text: @tr("ui.skills.repositories" => "Repositories"); selected: SkillsState.view == 3; clicked => { SkillsState.change-view(3); } }
+            spacing: 8px;
+            SegmentedControl {
+                options: [
+                    @tr("ui.skills.installed" => "Installed"),
+                    @tr("ui.skills.discover" => "Discover"),
+                    @tr("ui.skills.local" => "On this device"),
+                    @tr("ui.skills.repositories" => "Repositories"),
+                ];
+                current-index: SkillsState.view;
+                selected(idx) => { SkillsState.change-view(idx); }
+            }
             Rectangle { horizontal-stretch: 1; }
         }
         if SkillsState.view == 0: Card {
             VerticalLayout {
-                padding: 12px; spacing: 7px;
+                padding: Metrics.space-md; spacing: 6px;
                 HorizontalLayout {
-                    spacing: 12px;
+                    spacing: 10px;
                     Text { text: SkillsState.result-summary; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                     Text { text: @tr("ui.skills.daily_update" => "Daily update"); color: Theme.secondary; font-size: 12px; vertical-alignment: center; }
-                    Switch { checked <=> SkillsState.daily-update; enabled: root.editable; accessible-label: @tr("ui.skills.daily_update" => "Daily update"); toggled => { SkillsState.set-daily(self.checked); } }
-                    ActionButton { text: @tr("ui.skills.update_all" => "Update all"); with-icon: true; icon: @image-url("icons/refresh.svg"); enabled: root.editable && SkillsState.installed-count > 0; clicked => { SkillsState.update-all(); } }
+                    VerticalLayout {
+                        alignment: center;
+                        ToggleSwitch {
+                            checked <=> SkillsState.daily-update;
+                            enabled: root.editable;
+                            accessible-label: @tr("ui.skills.daily_update" => "Daily update");
+                            toggled(val) => { SkillsState.set-daily(val); }
+                        }
+                    }
+                    ActionButton {
+                        small: true;
+                        text: @tr("ui.skills.update_all" => "Update all");
+                        with-icon: true;
+                        icon: @image-url("icons/refresh.svg");
+                        enabled: root.editable && SkillsState.installed-count > 0;
+                        clicked => { SkillsState.update-all(); }
+                    }
                 }
                 Caption { text: SkillsState.schedule-text; }
             }
@@ -423,7 +443,7 @@ export component SkillsPage inherits Rectangle {
                 spacing: 10px;
                 vertical-stretch: 1;
                 HorizontalLayout {
-                    height: 40px; spacing: 8px;
+                    spacing: 8px;
                     search := SearchInput {
                         text <=> SkillsState.query;
                         placeholder-text: @tr("ui.skills.search_skills_or_repositories" => "Search skills or repositories…");
@@ -432,30 +452,47 @@ export component SkillsPage inherits Rectangle {
                         horizontal-stretch: 1;
                         edited(value) => { SkillsState.search(value); }
                     }
-                    ActionButton {
-                        text: SkillsState.view == 1 ? @tr("ui.skills.reload_repositories" => "Reload repositories") : SkillsState.view == 2 ? @tr("ui.skills.scan_this_device" => "Scan this device") : @tr("ui.action.refresh" => "Refresh");
-                        with-icon: true; icon: @image-url("icons/refresh.svg");
-                        enabled: root.enabled && !SkillsState.loading && !SkillsState.submitting && (SkillsState.view == 0 || (SkillsState.loaded && !SkillsState.busy));
-                        clicked => { SkillsState.refresh(); }
+                    VerticalLayout {
+                        alignment: center;
+                        ActionButton {
+                            text: SkillsState.view == 1 ? @tr("ui.skills.reload_repositories" => "Reload repositories") : SkillsState.view == 2 ? @tr("ui.skills.scan_this_device" => "Scan this device") : @tr("ui.action.refresh" => "Refresh");
+                            with-icon: true; icon: @image-url("icons/refresh.svg");
+                            enabled: root.enabled && !SkillsState.loading && !SkillsState.submitting && (SkillsState.view == 0 || (SkillsState.loaded && !SkillsState.busy));
+                            clicked => { SkillsState.refresh(); }
+                        }
                     }
                 }
                 if SkillsState.view == 2: HorizontalLayout {
                     spacing: 8px;
                     Caption { text: @tr("ui.skills.local_intro" => "Import an existing skill, then choose how to manage and deploy it."); horizontal-stretch: 1; }
-                    ActionButton { text: @tr("ui.skills.import_folder" => "Import folder"); with-icon: true; icon: @image-url("icons/folder.svg"); enabled: root.editable; clicked => { SkillsState.import-folder(); } }
+                    ActionButton { small: true; text: @tr("ui.skills.import_folder" => "Import folder"); with-icon: true; icon: @image-url("icons/folder.svg"); enabled: root.editable; clicked => { SkillsState.import-folder(); } }
                 }
                 if SkillsState.view == 0: HorizontalLayout {
-                    height: 34px; spacing: 10px;
-                    CheckBox { text: @tr("ui.skills.select_visible" => "Select visible"); checked <=> SkillsState.all-selected; enabled: root.editable && SkillsState.rows.length > 0; toggled => { SkillsState.toggle-select-all(self.checked); } }
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Checkbox {
+                            text: @tr("ui.skills.select_visible" => "Select visible");
+                            checked <=> SkillsState.all-selected;
+                            enabled: root.editable && SkillsState.rows.length > 0;
+                            toggled(val) => { SkillsState.toggle-select-all(val); }
+                        }
+                    }
                     Rectangle { horizontal-stretch: 1; }
-                    ComboBox {
-                        width: 156px; height: 34px;
+                    SelectBox {
+                        width: 148px;
                         accessible-label: @tr("ui.skills.status" => "Status");
                         model: [@tr("ui.skills.status_filter.all_deployments" => "All deployments"), @tr("ui.skills.status_filter.deployed" => "Deployed"), @tr("ui.skills.status_filter.not_deployed" => "Not deployed"), @tr("ui.skills.status_filter.attention" => "Needs attention")];
                         current-index <=> SkillsState.status-filter;
                         selected => { SkillsState.filter-changed(); }
                     }
-                    ComboBox { width: 180px; height: 34px; accessible-label: @tr("ui.skills.source" => "Source"); model: SkillsState.source-options; current-index <=> SkillsState.source-filter; selected => { SkillsState.filter-changed(); } }
+                    SelectBox {
+                        width: 168px;
+                        accessible-label: @tr("ui.skills.source" => "Source");
+                        model: SkillsState.source-options;
+                        current-index <=> SkillsState.source-filter;
+                        selected => { SkillsState.filter-changed(); }
+                    }
                 }
                 if SkillsState.view == 0 && SkillsState.selected-count > 0: Card {
                     background: Theme.accent-soft; border-color: Theme.accent-border;
@@ -464,7 +501,7 @@ export component SkillsPage inherits Rectangle {
                         HorizontalLayout {
                             spacing: 8px;
                             Caption { text: SkillsState.selection-text; color: SkillsState.hidden-selected-count > 0 ? Theme.warning : Theme.text; horizontal-stretch: 1; }
-                            ActionButton { text: @tr("ui.skills.clear_selection" => "Clear selection"); subtle: true; enabled: root.editable; clicked => { SkillsState.clear-selection(); } }
+                            ActionButton { small: true; text: @tr("ui.skills.clear_selection" => "Clear selection"); subtle: true; enabled: root.editable; clicked => { SkillsState.clear-selection(); } }
                         }
                         HorizontalLayout {
                             spacing: 10px;
@@ -483,7 +520,7 @@ export component SkillsPage inherits Rectangle {
                                     toggled(value) => { SkillsState.batch-app(app.index, value); }
                                 }
                             }
-                            Rectangle { width: 38px; }
+                            Rectangle { width: 34px; }
                         }
                     }
                 }
@@ -492,12 +529,17 @@ export component SkillsPage inherits Rectangle {
                     clip: true;
                     VerticalLayout {
                         spacing: 0px;
-                        if root.wide && SkillsState.view == 0: HorizontalLayout {
-                            height: 28px; padding-left: 14px; padding-right: 12px; spacing: 10px;
-                            Text { text: @tr("ui.skills.skill_column" => "Skill"); color: Theme.muted; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
-                            Text { width: root.app-column-width; text: @tr("ui.skills.deploy_column" => "Deployed to"); color: Theme.muted; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
-                            Rectangle { width: 34px; }
+                        if root.wide && SkillsState.view == 0: Rectangle {
+                            height: 30px;
+                            background: Theme.panel;
+                            HorizontalLayout {
+                                padding-left: 14px; padding-right: 12px; spacing: 10px;
+                                Text { text: @tr("ui.skills.skill_column" => "Skill"); color: Theme.muted; font-size: 11.5px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                                Text { width: root.app-column-width; text: @tr("ui.skills.deploy_column" => "Deployed to"); color: Theme.muted; font-size: 11.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                                Rectangle { width: 30px; }
+                            }
                         }
+                        if root.wide && SkillsState.view == 0: Divider { subtle: true; }
                         Rectangle {
                             vertical-stretch: 1; min-height: 0px;
                             skill-scroll := ScrollView {
@@ -514,13 +556,14 @@ export component SkillsPage inherits Rectangle {
                                     accessible-item-count: SkillsState.rows.length;
                                     accessible-delegate-focus: SkillsState.selected-index;
                                     skill-list-layout := VerticalLayout {
-                                        padding: 4px; spacing: 0px;
+                                        padding: 5px; spacing: 2px;
                                         for item[index] in SkillsState.rows: Rectangle {
                                             height: root.row-height;
-                                            border-radius: 6px;
+                                            border-radius: Metrics.radius-md;
                                             background: SkillsState.selected-id == item.id ? Theme.accent-soft : row-touch.has-hover ? Theme.hover : transparent;
-                                            border-width: list-keys.has-focus && SkillsState.selected-id == item.id ? 2px : 0px;
-                                            border-color: Theme.focus;
+                                            border-width: list-keys.has-focus && SkillsState.selected-id == item.id ? 2px : SkillsState.selected-id == item.id ? 1px : 0px;
+                                            border-color: list-keys.has-focus && SkillsState.selected-id == item.id ? Theme.focus : Theme.accent-border;
+                                            animate background { duration: 100ms; easing: ease-out; }
                                             accessible-role: list-item;
                                             accessible-label: item.name + " " + item.detail;
                                             accessible-item-index: index;
@@ -529,52 +572,85 @@ export component SkillsPage inherits Rectangle {
                                             accessible-action-default => { SkillsState.open-details(item.id); }
                                             row-touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { SkillsState.open-details(item.id); } }
                                             HorizontalLayout {
-                                                padding: 10px; spacing: 10px;
-                                                if SkillsState.view == 0: CheckBox { width: 22px; checked: item.selected; enabled: root.editable; accessible-label: @tr("ui.skills.select_named" => "Select {0}", item.name); toggled => { SkillsState.toggle-select(item.id, self.checked); } }
+                                                padding-left: 10px; padding-right: 8px; padding-top: 8px; padding-bottom: 8px; spacing: 10px;
+                                                if SkillsState.view == 0: VerticalLayout {
+                                                    alignment: center;
+                                                    Checkbox {
+                                                        width: 20px;
+                                                        checked: item.selected;
+                                                        enabled: root.editable;
+                                                        accessible-label: @tr("ui.skills.select_named" => "Select {0}", item.name);
+                                                        toggled(val) => { SkillsState.toggle-select(item.id, val); }
+                                                    }
+                                                }
                                                 VerticalLayout {
-                                                    spacing: 4px;
+                                                    spacing: 3px;
+                                                    alignment: center;
                                                     horizontal-stretch: 1;
+                                                    min-width: 0px;
                                                     HorizontalLayout {
-                                                        spacing: 7px;
+                                                        spacing: 6px;
                                                         // Installed rows keep source and status beside the name.
-                                                        Text { text: item.name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; min-width: 0px; horizontal-stretch: SkillsState.view == 0 ? 0 : 1; vertical-alignment: center; }
-                                                        if SkillsState.view == 0 && item.source != "": SkillChip {
-                                                            text: item.source;
-                                                            link: item.source-target;
-                                                            link-hint: item.source-target.starts-with("https://") ? @tr("ui.skills.open_repository" => "Open repository: {0}", item.source-target) : @tr("ui.skills.open_folder" => "Open folder: {0}", item.source-target);
-                                                            clicked => { SkillsState.open-source(item.source-target); }
+                                                        Text { text: item.name; color: Theme.text; font-size: 13.5px; font-weight: 600; overflow: elide; min-width: 0px; horizontal-stretch: SkillsState.view == 0 ? 0 : 1; vertical-alignment: center; }
+                                                        if SkillsState.view == 0 && item.source != "": VerticalLayout {
+                                                            alignment: center;
+                                                            SkillChip {
+                                                                text: item.source;
+                                                                link: item.source-target;
+                                                                link-hint: item.source-target.starts-with("https://") ? @tr("ui.skills.open_repository" => "Open repository: {0}", item.source-target) : @tr("ui.skills.open_folder" => "Open folder: {0}", item.source-target);
+                                                                clicked => { SkillsState.open-source(item.source-target); }
+                                                            }
                                                         }
-                                                        if SkillsState.view == 0: SkillChip { text: item.status; accent: item.enabled; keep-full-width: true; }
-                                                        if item.problem: Icon { source: @image-url("icons/warning.svg"); width: 14px; colorize: Theme.warning; Tooltip { Hint { text: @tr("ui.skills.attention_details" => "Needs attention. Open details for the reason and recovery actions."); } } }
-                                                        if item.installed && SkillsState.view != 0: Icon { source: @image-url("icons/check.svg"); width: 14px; colorize: Theme.success; }
+                                                        if SkillsState.view == 0: VerticalLayout {
+                                                            alignment: center;
+                                                            SkillChip { text: item.status; accent: item.enabled; keep-full-width: true; }
+                                                        }
+                                                        if item.problem: VerticalLayout {
+                                                            alignment: center;
+                                                            Icon { source: @image-url("icons/warning.svg"); width: 14px; min-height: 14px; colorize: Theme.warning; Tooltip { Hint { text: @tr("ui.skills.attention_details" => "Needs attention. Open details for the reason and recovery actions."); } } }
+                                                        }
+                                                        if item.installed && SkillsState.view != 0: VerticalLayout {
+                                                            alignment: center;
+                                                            Icon { source: @image-url("icons/check.svg"); width: 14px; min-height: 14px; colorize: Theme.success; }
+                                                        }
                                                         if SkillsState.view == 0: Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text { text: item.description; color: Theme.secondary; font-size: 12px; overflow: elide; min-width: 0px; Tooltip { Hint { text: item.description; } } }
-                                                    if SkillsState.view != 0: Text { text: item.detail; color: Theme.muted; font-size: 12px; overflow: elide; min-width: 0px; }
+                                                    if SkillsState.view != 0: Text { text: item.detail; color: Theme.muted; font-size: 11.5px; overflow: elide; min-width: 0px; }
                                                 }
-                                                if SkillsState.view == 0: HorizontalLayout {
-                                                    width: root.app-column-width; spacing: 4px; alignment: center;
-                                                    for app[index] in SkillsState.apps: AppToggle {
-                                                        app-index: app.index;
-                                                        badge: app.badge;
-                                                        name: app.name;
-                                                        hint: item.app-hints[index];
-                                                        checked: item.app-states[index];
-                                                        enabled: root.editable;
-                                                        toggled(value) => { SkillsState.toggle-row-app(item.id, app.index, value); }
+                                                if SkillsState.view == 0: VerticalLayout {
+                                                    alignment: center;
+                                                    HorizontalLayout {
+                                                        width: root.app-column-width; spacing: 4px; alignment: center;
+                                                        for app[index] in SkillsState.apps: AppToggle {
+                                                            app-index: app.index;
+                                                            badge: app.badge;
+                                                            name: app.name;
+                                                            hint: item.app-hints[index];
+                                                            checked: item.app-states[index];
+                                                            enabled: root.editable;
+                                                            toggled(value) => { SkillsState.toggle-row-app(item.id, app.index, value); }
+                                                        }
                                                     }
                                                 }
-                                                if SkillsState.view == 0: ActionButton {
-                                                    width: 34px; text: @tr("ui.skills.more_actions_for" => "Actions for {0}", item.name); icon-only: true; with-icon: false; subtle: true;
-                                                    Text { text: "···"; color: Theme.secondary; font-size: 17px; horizontal-alignment: center; vertical-alignment: center; }
-                                                    clicked => {
-                                                        SkillsState.select(item.id);
-                                                        root.menu-index = 0;
-                                                        root.menu-y = min(root.height - 124px, self.absolute-position.y - root.absolute-position.y + self.height);
-                                                        action-menu.show();
+                                                if SkillsState.view == 0: VerticalLayout {
+                                                    alignment: center;
+                                                    IconButton {
+                                                        size: 30px;
+                                                        icon: @image-url("icons/more-horizontal.svg");
+                                                        label: @tr("ui.skills.more_actions_for" => "Actions for {0}", item.name);
+                                                        clicked => {
+                                                            SkillsState.select(item.id);
+                                                            root.menu-index = 0;
+                                                            root.menu-y = min(root.height - 124px, self.absolute-position.y - root.absolute-position.y + self.height);
+                                                            action-menu.show();
+                                                        }
                                                     }
                                                 }
-                                                if SkillsState.view != 0: ActionButton { text: @tr("ui.action.details" => "Details"); subtle: true; clicked => { SkillsState.open-details(item.id); } }
+                                                if SkillsState.view != 0: VerticalLayout {
+                                                    alignment: center;
+                                                    ActionButton { small: true; text: @tr("ui.action.details" => "Details"); subtle: true; clicked => { SkillsState.open-details(item.id); } }
+                                                }
                                             }
                                         }
                                     }
@@ -583,15 +659,28 @@ export component SkillsPage inherits Rectangle {
                             if SkillsState.rows.length == 0: VerticalLayout {
                                 width: parent.width; height: parent.height;
                                 vertical-stretch: 1; padding: 24px; spacing: 14px; alignment: center;
-                                HorizontalLayout { alignment: center; Icon { source: @image-url("icons/box.svg"); width: 28px; colorize: Theme.muted; } }
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 48px; height: 48px; border-radius: 14px;
+                                        background: Theme.panel; border-width: 1px; border-color: Theme.border;
+                                        Icon {
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            width: 22px; height: 22px;
+                                            source: @image-url("icons/box.svg");
+                                            colorize: Theme.muted;
+                                        }
+                                    }
+                                }
                                 Caption { text: SkillsState.empty-text; horizontal-alignment: center; }
                                 HorizontalLayout {
                                     alignment: center; spacing: 8px;
-                                    if SkillsState.filtered: ActionButton { text: @tr("ui.skills.clear_filters" => "Clear filters"); clicked => { SkillsState.clear-filters(); } }
-                                    if !SkillsState.filtered && SkillsState.view == 0: ActionButton { text: @tr("ui.skills.find_skills" => "Discover skills"); primary: true; clicked => { SkillsState.change-view(1); } }
-                                    if !SkillsState.filtered && SkillsState.view == 1 && SkillsState.repositories.length == 0: ActionButton { text: @tr("ui.skills.add_source" => "Add a repository"); primary: true; clicked => { SkillsState.change-view(3); repository-url.focus(); } }
-                                    if !SkillsState.filtered && SkillsState.view == 1 && SkillsState.repositories.length > 0: ActionButton { text: @tr("ui.skills.reload_repositories" => "Reload repositories"); primary: true; enabled: root.editable; clicked => { SkillsState.refresh(); } }
-                                    if !SkillsState.filtered && SkillsState.view == 2: ActionButton { text: @tr("ui.skills.scan_this_device" => "Scan this device"); primary: true; enabled: root.editable; clicked => { SkillsState.refresh(); } }
+                                    if SkillsState.filtered: ActionButton { small: true; text: @tr("ui.skills.clear_filters" => "Clear filters"); clicked => { SkillsState.clear-filters(); } }
+                                    if !SkillsState.filtered && SkillsState.view == 0: ActionButton { small: true; text: @tr("ui.skills.find_skills" => "Discover skills"); primary: true; clicked => { SkillsState.change-view(1); } }
+                                    if !SkillsState.filtered && SkillsState.view == 1 && SkillsState.repositories.length == 0: ActionButton { small: true; text: @tr("ui.skills.add_source" => "Add a repository"); primary: true; clicked => { SkillsState.change-view(3); repository-url.focus(); } }
+                                    if !SkillsState.filtered && SkillsState.view == 1 && SkillsState.repositories.length > 0: ActionButton { small: true; text: @tr("ui.skills.reload_repositories" => "Reload repositories"); primary: true; enabled: root.editable; clicked => { SkillsState.refresh(); } }
+                                    if !SkillsState.filtered && SkillsState.view == 2: ActionButton { small: true; text: @tr("ui.skills.scan_this_device" => "Scan this device"); primary: true; enabled: root.editable; clicked => { SkillsState.refresh(); } }
                                 }
                             }
                         }
@@ -603,24 +692,46 @@ export component SkillsPage inherits Rectangle {
                 width: parent.width; height: parent.height;
                 horizontal-scrollbar-policy: always-off;
                 VerticalLayout {
+                    padding-right: 6px;
                     spacing: 12px;
                     deployment-settings := DeploymentSettings { enabled: root.editable; }
                     Card {
                         VerticalLayout {
-                            padding: 16px; spacing: 10px;
+                            padding: Metrics.space-md; spacing: 10px;
                             FieldLabel { text: @tr("ui.skills.github_skill_repository" => "GitHub skill repository"); }
-                            repository-url := LineEdit { text <=> SkillsState.repository-url; placeholder-text: "owner/repo · https://github.com/owner/repo"; accessible-label: @tr("ui.skills.github_skill_repository" => "GitHub skill repository"); enabled: root.editable; height: 34px; }
+                            repository-url := TextField {
+                                text <=> SkillsState.repository-url;
+                                placeholder-text: "owner/repo · https://github.com/owner/repo";
+                                label: @tr("ui.skills.github_skill_repository" => "GitHub skill repository");
+                                monospace: true;
+                                enabled: root.editable;
+                            }
                             HorizontalLayout {
                                 spacing: 8px;
-                                LineEdit { text <=> SkillsState.repository-branch; placeholder-text: @tr("ui.skills.branch_blank_default" => "Branch (blank = default)"); accessible-label: @tr("ui.skills.branch_blank_default" => "Branch (blank = default)"); enabled: root.editable; height: 34px; }
-                                ActionButton { text: @tr("ui.skills.add_and_discover" => "Add and discover"); primary: true; enabled: root.editable && SkillsState.repository-url != ""; clicked => { SkillsState.add-repository(); } }
+                                TextField {
+                                    horizontal-stretch: 1;
+                                    text <=> SkillsState.repository-branch;
+                                    placeholder-text: @tr("ui.skills.branch_blank_default" => "Branch (blank = default)");
+                                    label: @tr("ui.skills.branch_blank_default" => "Branch (blank = default)");
+                                    monospace: true;
+                                    enabled: root.editable;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    ActionButton {
+                                        text: @tr("ui.skills.add_and_discover" => "Add and discover");
+                                        primary: true;
+                                        enabled: root.editable && SkillsState.repository-url != "";
+                                        clicked => { SkillsState.add-repository(); }
+                                    }
+                                }
                             }
                             Caption { text: @tr("ui.skills.repository_flow_hint" => "Git is required. After adding the source, its skills open in Discover."); }
                         }
                     }
                     Card {
                         VerticalLayout {
-                            padding: 14px; spacing: 12px;
+                            padding: Metrics.space-md; spacing: 12px;
                             if SkillsState.repositories.length == 0: Caption { text: @tr("ui.skills.no_repository_hint" => "Add a repository above to discover its skills."); }
                             for repo in SkillsState.repositories: VerticalLayout {
                                 spacing: 8px;
@@ -629,13 +740,13 @@ export component SkillsPage inherits Rectangle {
                                 if repo.error != "": Caption { text: repo.error; color: Theme.danger; }
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    ActionButton { text: @tr("ui.skills.browse_source" => "Browse skills"); enabled: root.editable; clicked => { SkillsState.browse-repository(repo.id); } }
-                                    ActionButton { text: @tr("ui.skills.open_source" => "Open source"); subtle: true; clicked => { SkillsState.open-source(repo.url); } }
+                                    ActionButton { small: true; text: @tr("ui.skills.browse_source" => "Browse skills"); enabled: root.editable; clicked => { SkillsState.browse-repository(repo.id); } }
+                                    ActionButton { small: true; text: @tr("ui.skills.open_source" => "Open source"); subtle: true; clicked => { SkillsState.open-source(repo.url); } }
                                     Rectangle { horizontal-stretch: 1; }
-                                    ActionButton { text: @tr("ui.action.remove" => "Remove"); subtle: true; danger: true; enabled: root.editable && repo.removable; clicked => { SkillsState.remove-repository(repo.id); } }
+                                    ActionButton { small: true; text: @tr("ui.action.remove" => "Remove"); subtle: true; danger: true; enabled: root.editable && repo.removable; clicked => { SkillsState.remove-repository(repo.id); } }
                                 }
                                 if !repo.removable: Caption { text: @tr("ui.skills.source_in_use" => "This source is used by installed skills. Uninstall those skills before removing it."); }
-                                Divider {}
+                                Divider { subtle: true; }
                             }
                         }
                     }
@@ -643,12 +754,15 @@ export component SkillsPage inherits Rectangle {
             }
         }
         HorizontalLayout {
-            height: 34px; spacing: 8px;
-            if SkillsState.busy || SkillsState.submitting || SkillsState.loading: Spinner { width: 16px; height: 16px; }
+            height: 32px; spacing: 8px;
+            if SkillsState.busy || SkillsState.submitting || SkillsState.loading: VerticalLayout {
+                alignment: center;
+                Spinner { width: 16px; height: 16px; }
+            }
             Caption { text: SkillsState.result-title; color: SkillsState.error-text != "" || SkillsState.problem-count > 0 ? Theme.warning : Theme.muted; horizontal-stretch: 1; accessible-live-region: polite; }
             if SkillsState.notice-text != "": Caption { text: SkillsState.notice-text; color: Theme.warning; }
-            if SkillsState.view != 3: ActionButton { text: @tr("ui.skills.deployment_settings" => "Deployment settings"); subtle: true; clicked => { root.open-deployment-settings(); } }
-            ActionButton { text: @tr("ui.skills.activity" => "Activity"); subtle: true; clicked => { SkillsState.show-details(); } }
+            if SkillsState.view != 3: ActionButton { small: true; text: @tr("ui.skills.deployment_settings" => "Deployment settings"); subtle: true; clicked => { root.open-deployment-settings(); } }
+            ActionButton { small: true; text: @tr("ui.skills.activity" => "Activity"); subtle: true; clicked => { SkillsState.show-details(); } }
         }
     }
 
@@ -658,8 +772,8 @@ export component SkillsPage inherits Rectangle {
         visible: SkillsState.details-visible && !SkillsState.activity-visible;
         spacing: 12px;
         HorizontalLayout {
-            height: 36px; spacing: 10px;
-            detail-back := ActionButton { text: @tr("ui.skills.back_to_list" => "Back to list"); subtle: true; clicked => { SkillsState.close-details(); root.restore-list-focus(); } }
+            height: 34px; spacing: 10px;
+            detail-back := ActionButton { small: true; text: @tr("ui.skills.back_to_list" => "Back to list"); subtle: true; clicked => { SkillsState.close-details(); root.restore-list-focus(); } }
             Rectangle { horizontal-stretch: 1; }
             Caption { text: SkillsState.view == 0 ? @tr("ui.skills.deployment_saved_immediately" => "Deployment changes apply immediately") : SkillsState.selected-installed ? @tr("ui.skills.already_installed" => "Already installed") : @tr("ui.skills.review_before_install" => "Review before installing"); }
         }
@@ -675,14 +789,19 @@ export component SkillsPage inherits Rectangle {
                     if SkillsState.selected-summary != "": Caption { text: SkillsState.selected-summary; }
                     HorizontalLayout {
                         spacing: 8px;
-                        ActionButton { text: @tr("ui.skills.open_source" => "Open source"); with-icon: true; icon: @image-url("icons/external.svg"); enabled: SkillsState.selected-source-target != ""; clicked => { SkillsState.open-source(SkillsState.selected-source-target); } }
-                        if SkillsState.view == 0 && SkillsState.selected-master-path != "" && SkillsState.selected-master-path != SkillsState.selected-source-target: ActionButton { text: @tr("ui.skills.open_managed_folder" => "Open managed folder"); with-icon: true; icon: @image-url("icons/folder.svg"); clicked => { SkillsState.open-source(SkillsState.selected-master-path); } }
+                        ActionButton { small: true; text: @tr("ui.skills.open_source" => "Open source"); with-icon: true; icon: @image-url("icons/external.svg"); enabled: SkillsState.selected-source-target != ""; clicked => { SkillsState.open-source(SkillsState.selected-source-target); } }
+                        if SkillsState.view == 0 && SkillsState.selected-master-path != "" && SkillsState.selected-master-path != SkillsState.selected-source-target: ActionButton { small: true; text: @tr("ui.skills.open_managed_folder" => "Open managed folder"); with-icon: true; icon: @image-url("icons/folder.svg"); clicked => { SkillsState.open-source(SkillsState.selected-master-path); } }
                         Rectangle { horizontal-stretch: 1; }
                     }
                     if SkillsState.selected-master-path != "": VerticalLayout {
-                        spacing: 7px;
+                        spacing: 6px;
                         FieldLabel { text: SkillsState.view == 0 && !SkillsState.selected-linked ? @tr("ui.skills.managed_folder" => "Managed folder") : @tr("ui.skills.source_folder" => "Source folder"); }
-                        LineEdit { text: SkillsState.selected-master-path; read-only: true; height: 34px; accessible-label: @tr("ui.skills.skill_folder_path" => "Skill folder path"); }
+                        TextField {
+                            text: SkillsState.selected-master-path;
+                            read-only: true;
+                            monospace: true;
+                            label: @tr("ui.skills.skill_folder_path" => "Skill folder path");
+                        }
                     }
                     if SkillsState.selected-error != "": Card {
                         background: Theme.warning-soft; border-color: Theme.warning-border;
@@ -698,7 +817,7 @@ export component SkillsPage inherits Rectangle {
                     if SkillsState.view != 0 && SkillsState.selected-installed: Caption { text: @tr("ui.skills.directory_already_managed" => "A skill with this directory name is already managed. Open the installed item to review its source and deployments."); }
                     if SkillsState.view == 0 || !SkillsState.selected-installed: VerticalLayout {
                         spacing: 10px;
-                        Divider {}
+                        Divider { subtle: true; }
                         FieldLabel { text: @tr("ui.skills.deployment_targets" => "Application deployments"); }
                         if SkillsState.view == 0 && SkillsState.selected-linked: Caption { text: @tr("ui.skills.link_source_deployment_hint" => "Applications always link to this original source, regardless of the default deployment mode. Windows needs Developer Mode or symbolic-link permission."); }
                         if !(SkillsState.view == 0 && SkillsState.selected-linked): HorizontalLayout {
@@ -715,6 +834,7 @@ export component SkillsPage inherits Rectangle {
                                 vertical-alignment: center;
                             }
                             ActionButton {
+                                small: true;
                                 text: @tr("ui.skills.deployment_settings" => "Deployment settings");
                                 subtle: true;
                                 clicked => { root.open-deployment-settings(); }
@@ -722,11 +842,44 @@ export component SkillsPage inherits Rectangle {
                         }
                         Caption { text: SkillsState.view == 0 ? @tr("ui.skills.deployment_scope_hint" => "These switches manage Toolbox deployments. Applications may also read skills from shared or project directories.") : @tr("ui.skills.install_targets_hint" => "Choose applications to deploy to. Leaving all unchecked adds the skill to Toolbox only."); }
                         for app in SkillsState.apps: Rectangle {
-                            min-height: 62px;
+                            border-radius: Metrics.radius-md;
+                            background: Theme.panel;
+                            border-width: 1px;
+                            border-color: app.enabled ? Theme.accent-border : Theme.subtle-border;
                             VerticalLayout {
-                                spacing: 5px; padding-top: 4px; padding-bottom: 4px;
-                                CheckBox { text: app.name; checked <=> app.enabled; enabled: root.editable; toggled => { SkillsState.toggle-app(app.index, self.checked); } }
-                                LineEdit { text: app.path; read-only: true; height: 30px; accessible-label: @tr("ui.skills.application_directory" => "{0} deployment directory", app.name); }
+                                padding: 10px; spacing: 7px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    if app.badge == "": VerticalLayout {
+                                        alignment: center;
+                                        Image {
+                                            width: 16px; height: 16px;
+                                            source: app.index == 0 ? @image-url("icons/apps/claude.svg")
+                                                : app.index == 1 ? @image-url("icons/apps/codex.svg")
+                                                : app.index == 2 ? @image-url("icons/apps/gemini.svg")
+                                                : app.index == 3 ? @image-url("icons/apps/opencode.svg")
+                                                : @image-url("icons/apps/grok.svg");
+                                            image-fit: contain;
+                                        }
+                                    }
+                                    if app.badge != "": VerticalLayout {
+                                        alignment: center;
+                                        Badge { text: app.badge; tone: app.enabled ? 1 : 0; }
+                                    }
+                                    Checkbox {
+                                        text: app.name;
+                                        checked <=> app.enabled;
+                                        enabled: root.editable;
+                                        toggled(val) => { SkillsState.toggle-app(app.index, val); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                TextField {
+                                    text: app.path;
+                                    read-only: true;
+                                    monospace: true;
+                                    label: @tr("ui.skills.application_directory" => "{0} deployment directory", app.name);
+                                }
                             }
                         }
                     }
@@ -737,7 +890,10 @@ export component SkillsPage inherits Rectangle {
         }
         HorizontalLayout {
             height: 36px; spacing: 10px;
-            if SkillsState.busy || SkillsState.submitting: Spinner { width: 16px; height: 16px; }
+            if SkillsState.busy || SkillsState.submitting: VerticalLayout {
+                alignment: center;
+                Spinner { width: 16px; height: 16px; }
+            }
             Caption { text: SkillsState.busy || SkillsState.submitting ? SkillsState.result-title : ""; horizontal-stretch: 1; }
             if SkillsState.view == 0: ActionButton { text: @tr("ui.action.uninstall" => "Uninstall"); danger: true; enabled: root.editable; clicked => { SkillsState.uninstall(); } }
             if SkillsState.view == 0 && SkillsState.selected-updatable: ActionButton { text: @tr("ui.action.update" => "Update"); primary: true; enabled: root.editable; clicked => { SkillsState.update-selected(); } }
@@ -770,48 +926,63 @@ export component SkillsPage inherits Rectangle {
         visible: SkillsState.activity-visible;
         spacing: 12px;
         HorizontalLayout {
-            height: 36px; spacing: 10px;
-            activity-back := ActionButton { text: @tr("ui.skills.back" => "Back"); subtle: true; clicked => { SkillsState.activity-visible = false; root.focus-search(); } }
+            height: 34px; spacing: 10px;
+            activity-back := ActionButton { small: true; text: @tr("ui.skills.back" => "Back"); subtle: true; clicked => { SkillsState.activity-visible = false; root.focus-search(); } }
             Text { text: @tr("ui.skills.activity" => "Activity"); color: Theme.text; font-size: 18px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
         }
         Card {
             VerticalLayout {
-                padding: 16px; spacing: 8px;
+                padding: Metrics.space-md; spacing: 8px;
                 FieldLabel { text: SkillsState.result-title; color: SkillsState.error-text != "" || SkillsState.problem-count > 0 ? Theme.warning : Theme.text; }
                 Caption { text: SkillsState.result-summary; }
                 Caption { text: SkillsState.schedule-text; }
                 if SkillsState.busy: Caption { text: @tr("ui.skills.background_hint" => "Work continues while the toolbox is running in the tray. You can return to the list."); }
             }
         }
-        TextEdit { text: SkillsState.activity-detail; read-only: true; vertical-stretch: 1; accessible-label: @tr("ui.skills.operation_details" => "Operation results and individual skill errors"); }
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: Metrics.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.input-bg;
+            clip: true;
+            TextEdit {
+                width: 100%;
+                height: 100%;
+                text: SkillsState.activity-detail;
+                read-only: true;
+                font-size: 12.5px;
+                accessible-label: @tr("ui.skills.operation_details" => "Operation results and individual skill errors");
+            }
+        }
         HorizontalLayout {
             height: 36px; spacing: 8px;
-            if SkillsState.affected-skill-count > 0: ActionButton { text: @tr("ui.skills.show_affected" => "Show affected skills"); clicked => { SkillsState.show-problems(); } }
-            ActionButton { text: @tr("ui.skills.repositories" => "Repositories"); subtle: true; clicked => { SkillsState.activity-visible = false; SkillsState.change-view(3); } }
+            if SkillsState.affected-skill-count > 0: ActionButton { small: true; text: @tr("ui.skills.show_affected" => "Show affected skills"); clicked => { SkillsState.show-problems(); } }
+            ActionButton { small: true; text: @tr("ui.skills.repositories" => "Repositories"); subtle: true; clicked => { SkillsState.activity-visible = false; SkillsState.change-view(3); } }
             Rectangle { horizontal-stretch: 1; }
-            ActionButton { text: @tr("ui.skills.update_all" => "Update all"); enabled: root.editable && SkillsState.installed-count > 0; clicked => { SkillsState.update-all(); } }
+            ActionButton { small: true; text: @tr("ui.skills.update_all" => "Update all"); enabled: root.editable && SkillsState.installed-count > 0; clicked => { SkillsState.update-all(); } }
         }
     }
 
     action-menu := PopupWindow {
         x: max(0px, root.width - self.width - 12px);
         y: max(0px, root.menu-y);
-        width: 220px;
-        height: 120px;
+        width: 212px;
+        height: 112px;
         close-policy: close-on-click-outside;
         forward-focus: menu-keys;
         menu-keys := FocusScope {
             key-pressed(event) => { if root.menu-key(event) { return accept; } reject }
             Rectangle {
-                background: Theme.surface;
-                border-color: Theme.strong-border; border-width: 1px; border-radius: 8px;
-                drop-shadow-blur: 14px; drop-shadow-offset-y: 4px; drop-shadow-color: #0000003d;
+                background: Theme.surface-elevated;
+                border-color: Theme.strong-border; border-width: 1px; border-radius: Metrics.radius-lg;
+                drop-shadow-blur: 18px; drop-shadow-offset-y: 6px; drop-shadow-color: Theme.shadow-strong;
                 accessible-role: list;
                 accessible-label: @tr("ui.skills.more_actions_for" => "Actions for {0}", SkillsState.selected-name);
                 accessible-item-count: 3;
                 accessible-delegate-focus: root.menu-index;
                 VerticalLayout {
-                    padding: 6px; spacing: 0px;
+                    padding: 6px; spacing: 2px;
                     SkillMenuItem { index: 0; text: @tr("ui.action.details" => "Details"); icon: @image-url("icons/info.svg"); selected: root.menu-index == 0; activated => { root.menu-index = 0; root.activate-menu(); } }
                     SkillMenuItem { index: 1; text: @tr("ui.action.update" => "Update"); icon: @image-url("icons/refresh.svg"); selected: root.menu-index == 1; enabled: root.editable && SkillsState.selected-updatable; activated => { root.menu-index = 1; root.activate-menu(); } }
                     SkillMenuItem { index: 2; text: @tr("ui.action.confirm_uninstall" => "Uninstall..."); icon: @image-url("icons/trash.svg"); selected: root.menu-index == 2; danger: true; enabled: root.editable; activated => { root.menu-index = 2; root.activate-menu(); } }

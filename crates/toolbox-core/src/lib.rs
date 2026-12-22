@@ -1,6 +1,5 @@
 //! UI-independent configuration and versioned desktop commands.
 pub mod config;
-pub mod import;
 pub mod link;
 pub mod memos;
 pub mod protocol;

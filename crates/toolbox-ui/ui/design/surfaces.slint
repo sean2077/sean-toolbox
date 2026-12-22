@@ -421,7 +421,7 @@ export component ToastBanner inherits Rectangle {
     callback action-clicked;
     callback dismissed;
 
-    min-height: 40px;
+    height: max(42px, toast-row.preferred-height);
     border-radius: Metrics.radius-lg;
     background: Theme.surface-elevated;
     border-width: 1px;
@@ -433,11 +433,11 @@ export component ToastBanner inherits Rectangle {
     drop-shadow-offset-y: 6px;
     drop-shadow-color: Theme.shadow-strong;
 
-    HorizontalLayout {
+    toast-row := HorizontalLayout {
         padding-left: 12px;
         padding-right: 8px;
-        padding-top: 7px;
-        padding-bottom: 7px;
+        padding-top: 8px;
+        padding-bottom: 8px;
         spacing: 10px;
         VerticalLayout {
             alignment: center;
@@ -454,6 +454,7 @@ export component ToastBanner inherits Rectangle {
             wrap: word-wrap;
             vertical-alignment: center;
             horizontal-stretch: 1;
+            min-width: 0px;
         }
         if root.action-label != "": VerticalLayout {
             alignment: center;

@@ -73,10 +73,10 @@ python scripts/render_ui.py --scenes skills settings launcher --languages en zh-
 python scripts/render_ui.py --scenes apps settings --languages en --sizes 1120x780 --verify-appearance-controls --offline
 ```
 
-默认覆盖管理窗口各页、项目面板及导入/确认弹窗，中英文、浅深色、1120×780 与 800×580。
+默认覆盖管理窗口各页（含 `overview`、`palette`、`link`、`settings-shortcuts`、`devtools-page`、`memos-page`、`design-showcase`）、浮窗家族（`launcher`、`launcher-details`、`emoji`、`emoji-popover`、`memo-panel`、`ocr-popup`、`screenshot-overlay`、`pin-menu`）、独立开发工具箱（`devtools`）及导入/确认弹窗，中英文、浅深色、1120×780 与 800×580。其中 `screenshot-overlay` 预览会真实派发 `PointerMoved` 事件以端到端验证画布内自绘悬浮工具栏提示气泡。
 Skills 场景包括详情、问题恢复、本机导入、链接来源、带隐藏选择的批量操作和操作状态，
 其中示例部署数量与应用勾选保持一致。`apps-advanced` 与 `quake` 展示已展开或滚动到对应内容的状态。
-项目面板预览最大为 760×432，`launcher-details` 展开完整路径。可用 `--scenes`、`--languages`、`--themes`、`--sizes` 和
+项目面板预览最大为 760×432，`launcher-details` 展开完整路径；Emoji 浮窗为 604×500。可用 `--scenes`、`--languages`、`--themes`、`--sizes` 和
 `--scales` 缩小检查范围。系统缺少中文字形时，使用 `--font-family` 选择已安装的 CJK 字体，
 或结合 `--font-file` 仅为本次预览注册一个本地字体；工具不会下载或修改系统字体。
 对比旧版未支持的尺寸时才使用 `--allow-unsupported-size`；清单会明确记录该尺寸是否超出组件约束，
@@ -154,7 +154,7 @@ tag、版本号和 Release 仍按发布流程单独授权。
 | [toolbox-memos](../crates/toolbox-memos/README.md) | 备忘快贴存储、中文拼音与 Frecency 检索、动态模板展开、纯 Rust 语法高亮、ZIP/JSON 备份与 GitHub 私有仓库程序化同步 |
 | [toolbox-devtools](../crates/toolbox-devtools/README.md) | 纯 Rust 离线开发工具箱算子（JSON/TOML、编解码、哈希/HMAC、JWT、时间戳、正则、Diff、UUID/随机、文本/命名、进制、IP/CIDR、颜色、二维码）与剪贴板智能探测 |
 | `toolbox-host` | 单实例、全局快捷键、托盘、配置保存、窗口 worker、Skills worker、剪贴板 worker、备忘 worker（含跨平台自动粘贴与 Wayland RemoteDesktop Portal）和界面进程管理；Linux Wayland 的 KWin 脚本后端位于 `src/wayland.rs` |
-| [toolbox-ui](../crates/toolbox-ui/README.md) | Slint 项目面板与管理窗口、编辑状态、项目查询和文件选择 |
+| [toolbox-ui](../crates/toolbox-ui/README.md) | Slint 全套自研设计系统（`ui/design/`）、主管理窗口（总览、`Ctrl+K` 命令面板与各工作空间页）、统一圆角阴影浮窗、截图/贴图/OCR 与独立 DevTools 窗口 |
 
 `sean-toolbox` 是常驻宿主，`sean-toolbox-ui` 是按需启动的界面进程。Slint、SQLite 和项目查询位于界面一侧，宿主负责快捷键、托盘及窗口控制。窗口 worker 接到请求后执行操作，宿主主循环等待事件。
 
@@ -216,7 +216,7 @@ Slint 使用 `{0}`、`{1}` 等参数和原生复数语法。整句话属于同�
    - 若功能需要常驻后台线程（如同步/监听），放在 `toolbox-host` 的独立 worker 中，禁止宿主链接 Slint 或 SQLite。
 
 2. **配置模型与热键冲突校验（`toolbox-core` & `toolbox-ui`）**
-   - 在 `crates/toolbox-core/src/config.rs` 新增 `<Feature>Config`（使用 `#[serde(default, deny_unknown_fields)]`，确保旧 `config.json` 无痛加载；新功能默认热键一般留空，除非明确需要且不与已有默认热键冲突），同步接入 `Config`、`GroupedConfig`、`LegacyConfig`、`ConfigError` 与 `Config::check()`。
+   - 在 `crates/toolbox-core/src/config.rs` 新增 `<Feature>Config`（使用 `#[serde(default, deny_unknown_fields)]`，确保旧 v2 `config.json` 缺少新模块段时平滑回退默认值；新功能默认热键一般留空，除非明确需要且不与已有默认热键冲突），同步接入 `Config`、`ConfigError` 与 `Config::check()`。
    - 在 `crates/toolbox-core/src/protocol.rs` 新增 `UiPage` 变体。
    - 在 `crates/toolbox-ui/src/model.rs` 补充 `<feature>_shortcut_problem`，并在所有既有热键校验函数之间做双向冲突检查；在 `crates/toolbox-ui/src/shortcut.rs`、`settings.rs`、`i18n.rs` 接入热键录制与错误本地化。
 
@@ -226,12 +226,14 @@ Slint 使用 `{0}`、`{1}` 等参数和原生复数语法。整句话属于同�
    - `runtime.rs`：接入热键触发、托盘菜单项及菜单事件路由。
    - `main.rs` & `ui_process.rs`：接入 CLI 快捷子命令、`show <page>`、`--help` 文案以及启动 `sean-toolbox-ui --page <page>` 参数。
 
-4. **主界面工作空间入口与独立窗口（`toolbox-ui`）**
-   - **主界面左侧「工作空间（WORKSPACE）」一级入口（硬性要求）**：在 `crates/toolbox-ui/ui/icons/` 添加专属 SVG 图标（`24×24`、`stroke="#17243b"`、`stroke-width="1.7"`，不与已有模块共用图标）；在 `main.slint` 左侧工作空间 `ScrollView` 中添加一级 `NavButton` 与快捷键，更新 `page-title`、`page-description`、`Ctrl+F`、`Ctrl+S` 及 `model.rs` 的 `page_index` / `page_from_index`，并实现对应专属页（顶部快捷触发按钮与热键状态 + 配置卡片 + 简要功能说明 + 保存/放弃栏）。
-   - **设置页同步入口**：在 `main.slint` 的「设置」分类栏与搜索关键词中增加同源配置卡片，并提供跳往独立窗口与专属工作空间页的按钮。
+4. **主界面单源入口、设计系统与独立窗口（`toolbox-ui`）**
+   - **统一自研设计系统**：所有交互控件必须复用 `crates/toolbox-ui/ui/design/`（`tokens`/`primitives`/`buttons`/`inputs`/`controls`/`surfaces`），不得引入 Fluent 原生 `Switch`/`ComboBox`/`LineEdit`/`CheckBox`/`SpinBox`；保留原生 `TextInput`/`TextEdit` 以保障 CJK IME。固定尺寸圆角容器内的 `Icon` 必须显式指定 `width` 与 `height` 并使用 `(parent - self) / 2` 居中。
+   - **主界面左侧语义分组导航必有一级入口（硬性要求）**：在 `crates/toolbox-ui/ui/icons/` 添加专属 SVG 图标（`24×24`、`stroke="#17243b"`、`stroke-width="1.7"`，不与已有模块共用图标）；在 `main.slint` 左侧语义分组侧栏添加一级 `NavButton` 与顺排快捷键，更新 `page-title`、`page-description`、`command_palette.rs` 检索条目及 `model.rs` 映射，并实现单源专属页（顶部快捷触发与热键状态 + 配置页签 + 简要说明）。
+   - **全局快捷键总表接入**：模块的全局热键同步接入 `settings-page.slint` 的「全局快捷键总表」Tab，无需再在「设置」页重复镜像模块专属表单；单点偏好接入 `instant_setting_changed()` 混合智能保存，多字段编辑复用底部悬浮 `DirtySaveBar`。
    - **独立窗口（若适用）**：
-     - 瞬时浮窗（如最近项目、Emoji、备忘快贴）使用 `Sean Toolbox · ` 标题前缀，让 KWin 规则将其排除出任务栏和窗口切换器；长期操作型工具窗口（如开发工具箱）使用 `Sean Toolbox — ` 前缀，保留任务栏与 Alt+Tab。
-     - 在 `main.rs` 和 `lifecycle.rs` 中完整接入窗口创建、Windows 字体回退、macOS `⌘` 提示、`apply_theme`、`apply_native_theme`、`apply_language`、`UnloadGuard`、`compute_unload_delay` 与 `close_manager` 的 `last_surface` 判定，确保最后一个窗口关闭后正常空闲释放。
+     - 瞬时浮窗（如最近项目、Emoji、备忘快贴、OCR 弹窗）使用 `Sean Toolbox · ` 标题前缀并统一套用 `FloatingShell`（合成桌面呈透明 14px 圆角阴影，无合成器 X11/Xvfb 由 `Theme.floating-flat` 自动回退扁平满铺）；长期操作型工具窗口（如开发工具箱）保留系统原生标题栏并使用 `Sean Toolbox — ` 前缀。
+     - 全屏置顶透明覆盖层（如截图工具栏）不得依赖内置 `Tooltip`（Wayland / 置顶透明层下可能失效），须使用画布内自绘悬浮提示气泡。
+     - 在 `main.rs` 和 `lifecycle.rs` 中完整接入窗口创建、Windows 字体回退、macOS `⌘` 提示、`apply_theme`（含主题/强调色/密度/扁平回退广播）、`apply_native_theme`、`apply_language`、`UnloadGuard`、`compute_unload_delay` 与 `close_manager` 的 `last_surface` 判定。
 
 5. **国际化、视觉预览与文档**
    - 界面静态文本全部使用 `@tr("ui.<feature>.*")`；Rust 与 Slint 共用的无参数名称放入 `common-messages.slint`（`ui.common.*`）；Rust 专属提示写入 `locales/rust.pot`。
