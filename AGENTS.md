@@ -39,7 +39,7 @@ cargo test --locked --workspace
 向 Sean Toolbox 新增用户可见的功能模块时，必须按以下规范一次性补齐全部入口与门禁，详细文件清单见 [开发指南 · 新增功能接入清单](docs/DEVELOPMENT.md#新增功能接入清单)：
 
 - **独立 crate 与轻宿主**：核心业务逻辑放独立纯 Rust crate（`crates/toolbox-<name>`，零 UI 依赖，附英文 `README.md` 与单元测试）；`toolbox-host` 不得链接 Slint 或重型 UI 依赖。优先复用 `Cargo.lock` 已有纯 Rust 依赖，新增依赖须许可兼容并通过 `python scripts/collect_licenses.py`。
-- **主界面左侧「工作空间」必有入口（硬性要求）**：无论功能是否有独立浮窗或独立窗口，都**必须**在主界面左侧「工作空间（WORKSPACE）」增加一级导航项（配独立 SVG 图标，不与已有模块复用）及对应专属页（顶部快捷启动/打开按钮、当前热键状态、配置卡片、简要用法说明与保存/放弃栏），并在「设置」页同步提供同源配置分类；主窗口在 `1120×780` 与 `800×580` 下均不得裁切或溢出。
+- **主界面左侧导航单源入口（硬性要求）**：无论功能是否有独立浮窗或独立窗口，都**必须**在主界面左侧语义分组侧栏增加一级导航项（配独立 SVG 图标，不与已有模块复用）及对应专属页（顶部快捷启动/打开按钮、当前热键状态、配置页签与简要用法说明）；全局热键同步接入「设置 → 全局快捷键总表」而不重复镜像整页模块表单；所有交互控件一律复用 `crates/toolbox-ui/ui/design/` 自研设计系统，不引入 Fluent 原生交互控件；主窗口在 `1120×780` 与 `800×580` 下均不得裁切或溢出。
 - **跨平台入口与生命周期**：在 `toolbox-core` 新增向后兼容的 `#[serde(default, deny_unknown_fields)]` 配置块（默认热键避免与现有热键冲突）与 `UiPage` 变体，并做双向热键冲突校验；在 `toolbox-host` 同步接入全局热键、KDE Wayland KWin 脚本与 `desired_bindings`、托盘菜单、CLI 子命令及 `--help`；在 `toolbox-ui` 登记主题/语言切换与 `UnloadGuard` 空闲释放。瞬时浮窗使用标题前缀 `Sean Toolbox · `（KWin 隐藏任务栏）；需保留任务栏/窗口切换的独立工具窗使用 `Sean Toolbox — `。
 - **翻译、渲染验收与文档**：所有 UI 文案走 `@tr`（Rust/Slint 共用无参数标签放 `common-messages.slint` 的 `ui.common.*`），运行 `python scripts/translations.py update` 补齐中文 PO 并通过 `check`；在 `render_ui.rs` / `scripts/render_ui.py` 增加预览场景并目检浅/深色中英文渲染图；同步更新 `CONTEXT.md`、`README.md`、`docs/USAGE.md`、`docs/DEVELOPMENT.md`。
 

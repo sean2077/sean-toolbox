@@ -481,8 +481,7 @@ pub fn devtools_shortcut_problem(
 #[derive(Clone, Debug)]
 pub struct ImportedConfig {
     pub profiles: Vec<AppProfile>,
-    pub config: Option<Config>,
-    pub warnings: Vec<toolbox_core::import::ImportWarning>,
+    pub config: Config,
     pub filename: String,
 }
 
@@ -492,38 +491,22 @@ impl ImportedConfig {
             return Err(messages::config_too_large().into());
         }
         let text = text.trim_start_matches('\u{feff}');
-        if filename.to_ascii_lowercase().ends_with(".json") || text.trim_start().starts_with('{') {
-            let config: Config =
-                serde_json::from_str(text).map_err(messages::config_invalid_json)?;
-            config.check()?;
-            Ok(Self {
-                profiles: config.windows.profiles.clone(),
-                config: Some(config),
-                warnings: vec![],
-                filename,
-            })
-        } else {
-            let preview = toolbox_core::import::parse_ini_detailed(text)?;
-            Ok(Self {
-                profiles: preview.profiles,
-                config: None,
-                warnings: preview.warnings,
-                filename,
-            })
-        }
+        let config: Config = serde_json::from_str(text).map_err(messages::config_invalid_json)?;
+        config.check()?;
+        Ok(Self {
+            profiles: config.windows.profiles.clone(),
+            config,
+            filename,
+        })
     }
 
     pub fn apply(&self, current: &Config, replace: bool) -> Result<Config, UiText> {
-        let mut next = if replace {
-            self.config.clone().unwrap_or_else(|| current.clone())
+        let next = if replace {
+            self.config.clone()
         } else {
-            current.clone()
-        };
-        if replace {
-            next.windows.profiles.clone_from(&self.profiles);
-        } else {
+            let mut merged = current.clone();
             for imported in &self.profiles {
-                if let Some(existing) = next
+                if let Some(existing) = merged
                     .windows
                     .profiles
                     .iter_mut()
@@ -531,10 +514,11 @@ impl ImportedConfig {
                 {
                     *existing = imported.clone();
                 } else {
-                    next.windows.profiles.push(imported.clone());
+                    merged.windows.profiles.push(imported.clone());
                 }
             }
-        }
+            merged
+        };
         next.check()?;
         Ok(next)
     }
@@ -603,31 +587,23 @@ impl ImportedConfig {
                 }
             }
         }
-        if let Some(config) = &self.config {
-            let theme = match config.general.theme {
-                ThemePreference::System => messages::common_system(),
-                ThemePreference::Light => messages::common_light(),
-                ThemePreference::Dark => messages::common_dark(),
-            };
-            out.push_str(
-                &messages::import_settings(messages::ImportSettingsArgs {
-                    autostart: boolean(config.general.autostart),
-                    idle: config.ui.idle_seconds.to_string(),
-                    language: config.general.language.clone(),
-                    projects: boolean(config.projects.enabled),
-                    shortcut: config.projects.hotkey.clone(),
-                    theme: theme.render(locale),
-                    windows: boolean(config.windows.enabled),
-                })
-                .render(locale),
-            );
-        }
-        if !self.warnings.is_empty() {
-            out.push_str(&messages::import_notes().render(locale));
-            for warning in &self.warnings {
-                out.push_str(&format!("• {}\n", UiText::from(warning).render(locale)));
-            }
-        }
+        let theme = match self.config.general.theme {
+            ThemePreference::System => messages::common_system(),
+            ThemePreference::Light => messages::common_light(),
+            ThemePreference::Dark => messages::common_dark(),
+        };
+        out.push_str(
+            &messages::import_settings(messages::ImportSettingsArgs {
+                autostart: boolean(self.config.general.autostart),
+                idle: self.config.ui.idle_seconds.to_string(),
+                language: self.config.general.language.clone(),
+                projects: boolean(self.config.projects.enabled),
+                shortcut: self.config.projects.hotkey.clone(),
+                theme: theme.render(locale),
+                windows: boolean(self.config.windows.enabled),
+            })
+            .render(locale),
+        );
         out
     }
 }
@@ -646,7 +622,7 @@ pub fn launch_command(
 }
 
 pub fn next_profile_id(profiles: &[AppProfile]) -> String {
-    // Config identity is case-insensitive, including IDs imported from INI/JSON.
+    // Config identity is case-insensitive, including IDs imported from JSON.
     let mut serial = 1;
     loop {
         let id = format!("app-{serial}");
@@ -1001,11 +977,12 @@ mod tests {
         let mut profile = current.windows.profiles[0].clone();
         profile.id = profile.id.to_ascii_uppercase();
         profile.name = "Changed terminal".into();
+        let mut incoming = current.clone();
+        incoming.windows.profiles = vec![profile.clone()];
         let imported = ImportedConfig {
             profiles: vec![profile],
-            config: None,
-            warnings: vec![],
-            filename: "test.ini".into(),
+            config: incoming,
+            filename: "test.json".into(),
         };
         let merged = imported.apply(&current, false).unwrap();
         assert_eq!(
@@ -1027,9 +1004,8 @@ mod tests {
         profile.hotkey = current.projects.hotkey.clone();
         let imported = ImportedConfig {
             profiles: vec![profile],
-            config: None,
-            warnings: vec![],
-            filename: "test.ini".into(),
+            config: current.clone(),
+            filename: "test.json".into(),
         };
         let error = imported.apply(&current, false).unwrap_err();
         assert!(matches!(error, UiText::Localized(_)));
@@ -1093,7 +1069,7 @@ mod tests {
         profile.quake.hide_on_focus_loss = false;
         let imported = ImportedConfig {
             profiles: vec![profile],
-            config: Some(Config {
+            config: Config {
                 general: GeneralConfig {
                     language: "en".into(),
                     theme: ThemePreference::Dark,
@@ -1111,8 +1087,7 @@ mod tests {
                 },
                 ui: UiConfig { idle_seconds: 120 },
                 ..Config::default()
-            }),
-            warnings: Vec::new(),
+            },
             filename: "backup.json".into(),
         };
         let english = imported.summary(Locale::En);
@@ -1135,29 +1110,13 @@ mod tests {
     }
 
     #[test]
-    fn import_rejects_oversize_and_unknown_configuration_fields() {
-        assert!(ImportedConfig::parse(&"x".repeat(MAX_IMPORT_BYTES + 1), "a.ini".into()).is_err());
+    fn import_rejects_oversize_invalid_and_unknown_configuration_fields() {
+        assert!(ImportedConfig::parse(&"x".repeat(MAX_IMPORT_BYTES + 1), "a.json".into()).is_err());
+        assert!(ImportedConfig::parse("[Code]\nexe=Code.exe\n", "legacy.ini".into()).is_err());
         assert!(
-            ImportedConfig::parse(r#"{"schema_version":1,"unexpected":"no"}"#, "a.json".into())
+            ImportedConfig::parse(r#"{"schema_version":2,"unexpected":"no"}"#, "a.json".into())
                 .is_err()
         );
-    }
-
-    #[test]
-    fn ini_import_warnings_render_in_selected_locale() {
-        let imported = ImportedConfig::parse(
-            "[Code]\nexe=ahk_exe Code.exe\nlaunchCmd=Code.exe\nunknown=1\n",
-            "legacy.ini".into(),
-        )
-        .unwrap();
-        let en = imported.summary(Locale::En);
-        assert!(en.contains("• Code: Ignored unknown key unknown.\n"));
-        assert!(en.contains("• Code: Converted ahk_exe to an exact process name match.\n"));
-        assert!(!en.contains("未识别"));
-        let zh = imported.summary(Locale::ZhCn);
-        assert!(zh.contains("• Code：未识别的配置项 unknown 已忽略。\n"));
-        assert!(zh.contains("• Code：已将 ahk_exe 转换为精确进程名匹配。\n"));
-        assert!(!zh.contains("Ignored unknown key"));
     }
 
     #[test]

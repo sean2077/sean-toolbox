@@ -52,7 +52,7 @@ impl Controller {
         win.on_clear_active(|| with_controller(Controller::devtools_clear_active));
         win.on_open_settings(|| {
             with_controller(|c| {
-                let _ = c.show(UiPage::Settings, false);
+                let _ = c.show(UiPage::DevTools, false);
             });
         });
         win.on_json_action(|action| with_controller(|c| c.devtools_json_action(action)));
@@ -178,20 +178,7 @@ impl Controller {
     }
 
     fn refresh_devtools_catalog(&self, query: &str) {
-        let zh = self.is_zh();
-        let items: Vec<DevToolRow> = toolbox_devtools::filter_tools(query)
-            .into_iter()
-            .map(|spec| DevToolRow {
-                id: spec.id.as_str().into(),
-                name: if zh { spec.name_zh } else { spec.name_en }.into(),
-                subtitle: if zh {
-                    spec.subtitle_zh
-                } else {
-                    spec.subtitle_en
-                }
-                .into(),
-            })
-            .collect();
+        let items = build_devtools_rows(query, self.is_zh());
         self.devtools_window()
             .set_tools(ModelRc::from(Rc::new(VecModel::from(items))));
     }
@@ -993,4 +980,116 @@ fn kv_model(rows: Vec<(String, String)>) -> ModelRc<DevKvRow> {
         })
         .collect();
     ModelRc::from(Rc::new(VecModel::from(items)))
+}
+
+fn devtools_icon_kind(id: ToolId) -> i32 {
+    match id {
+        ToolId::Json => 0,
+        ToolId::Codec => 1,
+        ToolId::Hash => 2,
+        ToolId::Jwt => 3,
+        ToolId::Time => 4,
+        ToolId::Regex => 5,
+        ToolId::Diff => 6,
+        ToolId::Generator => 7,
+        ToolId::Text => 8,
+        ToolId::Radix => 9,
+        ToolId::Network => 10,
+        ToolId::Color => 11,
+        ToolId::QrCode => 12,
+    }
+}
+
+pub(crate) fn build_devtools_rows(query: &str, zh: bool) -> Vec<DevToolRow> {
+    if !query.trim().is_empty() {
+        return toolbox_devtools::filter_tools(query)
+            .into_iter()
+            .map(|spec| DevToolRow {
+                id: spec.id.as_str().into(),
+                name: if zh { spec.name_zh } else { spec.name_en }.into(),
+                subtitle: if zh {
+                    spec.subtitle_zh
+                } else {
+                    spec.subtitle_en
+                }
+                .into(),
+                group_header: "".into(),
+                icon_kind: devtools_icon_kind(spec.id),
+            })
+            .collect();
+    }
+
+    const GROUPS: &[(&str, &str, &[ToolId])] = &[
+        (
+            "FORMAT & TEXT",
+            "格式与文本",
+            &[ToolId::Json, ToolId::Diff, ToolId::Regex, ToolId::Text],
+        ),
+        (
+            "ENCODING & CRYPTO",
+            "编码与安全",
+            &[ToolId::Codec, ToolId::Hash, ToolId::Jwt],
+        ),
+        (
+            "TIME, NETWORK & VISUAL",
+            "时间、网络与视觉",
+            &[ToolId::Time, ToolId::Network, ToolId::Color, ToolId::QrCode],
+        ),
+        (
+            "GENERATORS & RADIX",
+            "生成与进制",
+            &[ToolId::Generator, ToolId::Radix],
+        ),
+    ];
+
+    let mut rows = Vec::with_capacity(toolbox_devtools::TOOL_CATALOG.len());
+    for &(en_group, zh_group, ids) in GROUPS {
+        for (idx, &id) in ids.iter().enumerate() {
+            let spec = toolbox_devtools::tool_spec(id);
+            rows.push(DevToolRow {
+                id: spec.id.as_str().into(),
+                name: if zh { spec.name_zh } else { spec.name_en }.into(),
+                subtitle: if zh {
+                    spec.subtitle_zh
+                } else {
+                    spec.subtitle_en
+                }
+                .into(),
+                group_header: if idx == 0 {
+                    if zh { zh_group } else { en_group }.into()
+                } else {
+                    "".into()
+                },
+                icon_kind: devtools_icon_kind(id),
+            });
+        }
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grouped_devtools_catalog_contains_every_tool_with_four_headers() {
+        let rows = build_devtools_rows("", true);
+        assert_eq!(rows.len(), toolbox_devtools::TOOL_CATALOG.len());
+        let headers = rows.iter().filter(|r| !r.group_header.is_empty()).count();
+        assert_eq!(headers, 4);
+        for spec in toolbox_devtools::TOOL_CATALOG {
+            assert!(
+                rows.iter().any(|r| r.id.as_str() == spec.id.as_str()),
+                "missing tool {} from grouped sidebar",
+                spec.id.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn filtered_devtools_catalog_flattens_group_headers() {
+        let rows = build_devtools_rows("jwt", false);
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|r| r.group_header.is_empty()));
+    }
 }

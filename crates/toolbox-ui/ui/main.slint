@@ -360,7 +360,6 @@ export component AppWindow inherits Window {
 
     // Import, Confirmation & Diagnostics
     in-out property <bool> import-visible: false;
-    in-out property <bool> import-is-json: false;
     in-out property <string> import-summary;
     in-out property <string> diagnostics;
     in-out property <bool> confirm-visible: false;
@@ -507,6 +506,19 @@ export component AppWindow inherits Window {
     public function focus-shortcut-recorder() { keys.focus(); }
     public function focus-settings-problem(field: int) {
         root.settings-query = "";
+        if root.page == 2 && (field == 0 || field == 6 || field == 8 || field == 11 || field == 12) {
+            settings-page.focus-problem(field);
+            return;
+        }
+        if field == 11 {
+            root.page = 8;
+            return;
+        }
+        if field == 12 {
+            root.page = 9;
+            devtools-page.focus-shortcut();
+            return;
+        }
         if field == 8 || field == 9 || field == 10 {
             if root.page == 7 {
                 if field == 8 { emoji-page.focus-shortcut(); }
@@ -1646,13 +1658,13 @@ export component AppWindow inherits Window {
                     Caption { text: @tr("ui.import.review_hint" => "Review the applications below before applying changes."); }
                     TextEdit { text: root.import-summary; read-only: true; vertical-stretch: 1; }
                     if root.status-error: Caption { text: root.status-message; color: Theme.danger; }
-                    Caption { text: @tr("ui.import.merge_hint" => "Merge replaces matching app IDs. Replace removes the existing app list; JSON also replaces settings. No application is launched."); }
+                    Caption { text: @tr("ui.import.merge_hint" => "Merge replaces matching app IDs and keeps current settings. Replace all applies both apps and settings from this JSON backup. No application is launched."); }
                     Divider {}
                     HorizontalLayout {
                         spacing: 8px;
                         import-cancel := ActionButton { text: @tr("ui.action.cancel" => "Cancel"); enabled: !root.saving; clicked => { root.cancel-import(); } }
                         Rectangle { horizontal-stretch: 1; }
-                        import-replace := ActionButton { text: root.import-is-json ? (@tr("ui.main.replace_all" => "Replace all")) : (@tr("ui.main.replace_app_list" => "Replace app list")); danger: true; enabled: !root.saving; clicked => { root.apply-import(true); } }
+                        import-replace := ActionButton { text: @tr("ui.main.replace_all" => "Replace all"); danger: true; enabled: !root.saving; clicked => { root.apply-import(true); } }
                         import-merge := ActionButton { text: @tr("ui.main.merge_apps" => "Merge apps"); primary: true; enabled: !root.saving; clicked => { root.apply-import(false); } }
                     }
                 }

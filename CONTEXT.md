@@ -93,10 +93,22 @@ _Equivalent (en)_: pin window, pinned screenshot
 _Equivalent (en)_: memo quick-paste, memo panel
 
 **开发工具箱（DevTools）**：
-纯 Rust + Slint 实现的离线开发者高频工具集（`toolbox-devtools` + `DevToolsWindow`）。以独立可调整大小窗口（标题 `Sean Toolbox — DevTools` / `Sean Toolbox — 开发工具箱`）按需启动，关闭后参与空闲释放；涵盖 JSON/TOML、编解码与 URL 解析、哈希与 HMAC、JWT 解析、时间戳、正则测试、文本对比、UUID/随机生成、命名与文本处理、进制转换、IP/CIDR 子网计算、颜色与对比度、二维码生成 13 项工具，支持中英文/拼音搜索与剪贴板智能探测。
+纯 Rust + Slint 实现的离线开发者高频工具集（`toolbox-devtools` + `DevToolsWindow`）。以独立可调整大小窗口（标题 `Sean Toolbox — DevTools` / `Sean Toolbox — 开发工具箱`）按需启动，关闭后参与空闲释放；涵盖 JSON/TOML、编解码与 URL 解析、哈希与 HMAC、JWT 解析、时间戳、正则测试、文本对比、UUID/随机生成、命名与文本处理、进制转换、IP/CIDR 子网计算、颜色与对比度、二维码生成 13 项工具，支持 4 分组侧栏、中英文/拼音搜索与剪贴板智能探测。
+_Equivalent (en)_: DevTools, developer tools
 
 **跨机协同（Link）**：
 统一的跨机鼠键共享（KVM）与星型多端剪贴板同步模块（`toolbox-link-net` + `toolbox-kvm` + `toolbox-clipboard` + 可选 Windows 提权服务 `toolbox-kvm-service`）。基于 Noise NNpsk0（`link.key`）与双独立 TCP 通道（默认 `24802` 剪贴板 / `24803` 鼠键，`24804/udp` 可选局域网自动发现），支持 Linux Wayland/X11、Windows（用户态零 UAC + 可选系统服务）与 macOS 全双向控制端（Hub）/被控端（Client）、5×5 二维屏幕拓扑网格、USB HID Usage 物理键码与修饰键重映射。
 _Equivalent (en)_: link, cross-machine link
 _Avoid_: 剪贴板同步（仅指子能力，不再作为顶层入口）
-_Equivalent (en)_: DevTools, developer tools
+
+**总览（overview）**：
+管理窗口默认首屏（`UiPage::Overview`，`Ctrl+1`），集中展示常驻宿主/跨机协同/Skills 实时状态卡片、常用功能快捷启动、全局快捷键速览与开发工具直达入口。
+_Equivalent (en)_: overview, home hub
+
+**命令面板（command palette）**：
+管理窗口内通过 `Ctrl+K`（macOS `⌘K`）唤出的快捷跳转浮层，支持中英文、全拼与拼音首字母模糊检索全部页面、13 项开发工具及常用即时操作。
+_Equivalent (en)_: command palette
+
+**混合智能保存（hybrid smart save）**：
+界面设置提交策略：单点外观与功能偏好（语言、主题、强调色、界面密度、开机自启、截图格式、OCR 模型、Emoji 输出/肤色、开发工具自动探测等）在无未保存草稿时立即提交保存；多字段或会重启宿主 worker 的配置（应用配置、跨机协同网络与拓扑、热键编辑等）保留草稿并通过底部悬浮脏状态保存条（`Ctrl+S` / 放弃）统一提交。
+_Equivalent (en)_: hybrid smart save

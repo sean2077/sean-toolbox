@@ -481,19 +481,29 @@ pub struct UiConfig {
     pub idle_seconds: u64,
 }
 
-/// Configuration grouped by the component that owns each setting. Version 1
-/// files stored these settings as top-level fields; they are migrated on load.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// Configuration grouped by the component that owns each setting (schema v2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default)]
     pub schema_version: u32,
+    #[serde(default)]
     pub general: GeneralConfig,
+    #[serde(default)]
     pub projects: ProjectsConfig,
+    #[serde(default)]
     pub windows: WindowsConfig,
+    #[serde(default)]
     pub ui: UiConfig,
+    #[serde(default)]
     pub link: LinkConfig,
+    #[serde(default)]
     pub screenshot: ScreenshotConfig,
+    #[serde(default)]
     pub emoji: EmojiConfig,
+    #[serde(default)]
     pub memos: MemosConfig,
+    #[serde(default)]
     pub devtools: DevToolsConfig,
 }
 
@@ -511,163 +521,6 @@ impl Default for Config {
             memos: MemosConfig::default(),
             devtools: DevToolsConfig::default(),
         }
-    }
-}
-
-impl<'de> Deserialize<'de> for Config {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        let version = value
-            .get("schema_version")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0);
-        let grouped = version >= 2
-            || ["general", "projects", "windows", "ui"]
-                .iter()
-                .any(|key| value.get(*key).is_some());
-        if grouped {
-            let mut config: GroupedConfig =
-                serde_json::from_value(value).map_err(serde::de::Error::custom)?;
-            if config.schema_version == 0 {
-                config.schema_version = 2;
-            }
-            Ok(config.into())
-        } else {
-            let legacy: LegacyConfig =
-                serde_json::from_value(value).map_err(serde::de::Error::custom)?;
-            Ok(legacy.into())
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GroupedConfig {
-    #[serde(default)]
-    schema_version: u32,
-    #[serde(default)]
-    general: GeneralConfig,
-    #[serde(default)]
-    projects: ProjectsConfig,
-    #[serde(default)]
-    windows: WindowsConfig,
-    #[serde(default)]
-    ui: UiConfig,
-    #[serde(default)]
-    link: LinkConfig,
-    #[serde(default)]
-    screenshot: ScreenshotConfig,
-    #[serde(default)]
-    emoji: EmojiConfig,
-    #[serde(default)]
-    memos: MemosConfig,
-    #[serde(default)]
-    devtools: DevToolsConfig,
-}
-
-impl From<GroupedConfig> for Config {
-    fn from(config: GroupedConfig) -> Self {
-        Self {
-            schema_version: config.schema_version,
-            general: config.general,
-            projects: config.projects,
-            windows: config.windows,
-            ui: config.ui,
-            link: config.link,
-            screenshot: config.screenshot,
-            emoji: config.emoji,
-            memos: config.memos,
-            devtools: config.devtools,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct LegacyConfig {
-    schema_version: u32,
-    language: String,
-    theme: ThemePreference,
-    launcher_hotkey: String,
-    autostart: bool,
-    projects_enabled: bool,
-    windows_enabled: bool,
-    ui_idle_seconds: u64,
-    vscode_path_override: Option<String>,
-    profiles: Vec<AppProfile>,
-    #[serde(default)]
-    link: LinkConfig,
-    #[serde(default)]
-    screenshot: ScreenshotConfig,
-    #[serde(default)]
-    emoji: EmojiConfig,
-    #[serde(default)]
-    memos: MemosConfig,
-    #[serde(default)]
-    devtools: DevToolsConfig,
-}
-
-impl Default for LegacyConfig {
-    fn default() -> Self {
-        let config = Config::default();
-        Self {
-            schema_version: 0,
-            language: config.general.language,
-            theme: config.general.theme,
-            launcher_hotkey: config.projects.hotkey,
-            autostart: config.general.autostart,
-            projects_enabled: config.projects.enabled,
-            windows_enabled: config.windows.enabled,
-            ui_idle_seconds: config.ui.idle_seconds,
-            vscode_path_override: config.projects.vscode_path,
-            profiles: config.windows.profiles,
-            link: config.link,
-            screenshot: config.screenshot,
-            emoji: config.emoji,
-            memos: config.memos,
-            devtools: config.devtools,
-        }
-    }
-}
-
-impl From<LegacyConfig> for Config {
-    fn from(config: LegacyConfig) -> Self {
-        let mut next = Self {
-            schema_version: config.schema_version,
-            general: GeneralConfig {
-                language: config.language,
-                theme: config.theme,
-                accent: AccentPreference::default(),
-                density: UiDensity::default(),
-                autostart: config.autostart,
-            },
-            projects: ProjectsConfig {
-                enabled: config.projects_enabled,
-                hotkey: config.launcher_hotkey,
-                vscode_path: config.vscode_path_override,
-            },
-            windows: WindowsConfig {
-                enabled: config.windows_enabled,
-                profiles: config.profiles,
-            },
-            ui: UiConfig {
-                idle_seconds: config.ui_idle_seconds,
-            },
-            link: config.link,
-            screenshot: config.screenshot,
-            emoji: config.emoji,
-            memos: config.memos,
-            devtools: config.devtools,
-        };
-        // Version 1 files are the last flat layout; a missing version stays
-        // invalid instead of being silently adopted.
-        if next.schema_version == 1 {
-            next.schema_version = 2;
-        }
-        next
     }
 }
 
@@ -1150,43 +1003,8 @@ mod tests {
         assert!(config.validate().is_err());
     }
 
-    fn legacy_value() -> serde_json::Value {
-        let mut value = serde_json::json!({
-            "schema_version": 1,
-            "language": "zh-CN",
-            "theme": "system",
-            "launcher_hotkey": "Ctrl+Alt+Space",
-            "autostart": false,
-            "projects_enabled": true,
-            "windows_enabled": true,
-            "ui_idle_seconds": 0,
-            "vscode_path_override": null,
-            "profiles": serde_json::to_value(Config::default().windows.profiles).unwrap(),
-        });
-        value.as_object_mut().unwrap().remove("theme");
-        for profile in value["profiles"].as_array_mut().unwrap() {
-            profile.as_object_mut().unwrap().remove("quake");
-        }
-        value
-    }
-
     #[test]
-    fn legacy_configuration_keeps_normal_windows_and_migrates_to_grouped_schema() {
-        let config: Config = serde_json::from_value(legacy_value()).unwrap();
-        config.validate().unwrap();
-        assert_eq!(config.schema_version, 2);
-        assert_eq!(config.general.theme, ThemePreference::System);
-        assert!(
-            config
-                .windows
-                .profiles
-                .iter()
-                .all(|p| p.quake == QuakeConfig::default())
-        );
-        let encoded = serde_json::to_value(&config).unwrap();
-        assert_eq!(encoded["schema_version"], 2);
-        assert!(encoded.get("language").is_none());
-        assert_eq!(encoded["general"]["language"], "zh-CN");
+    fn partial_quake_config_fills_defaults() {
         let partial: QuakeConfig = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
         assert!(partial.enabled);
         assert_eq!(partial.edge, QuakeEdge::Top);
@@ -1237,11 +1055,14 @@ mod tests {
     }
 
     #[test]
-    fn missing_schema_version_and_unknown_fields_are_still_rejected() {
-        let mut missing = legacy_value();
-        missing.as_object_mut().unwrap().remove("schema_version");
-        let missing: Config = serde_json::from_value(missing).unwrap();
-        assert!(missing.validate().is_err());
+    fn missing_or_old_schema_version_and_unknown_fields_are_rejected() {
+        let missing: Config = serde_json::from_str(r#"{"general":{"language":"en"}}"#).unwrap();
+        assert_eq!(missing.check(), Err(ConfigError::UnsupportedVersion));
+
+        let old_version: Config = serde_json::from_str(r#"{"schema_version":1}"#).unwrap();
+        assert_eq!(old_version.check(), Err(ConfigError::UnsupportedVersion));
+
+        assert!(serde_json::from_str::<Config>(r#"{"schema_version":1,"language":"en"}"#).is_err());
 
         let mut unknown = serde_json::to_value(Config::default()).unwrap();
         unknown["general"]["langauge"] = "en".into();
@@ -1447,14 +1268,14 @@ mod tests {
         config.screenshot.ocr_system_language = None;
         assert!(config.check().is_ok());
 
-        // Legacy screenshot section without ocr_model deserializes cleanly to defaults.
-        let legacy_ss: Config = serde_json::from_str(
+        // Screenshot section without optional newer fields deserializes cleanly to defaults.
+        let minimal_ss: Config = serde_json::from_str(
             r#"{"schema_version":2,"screenshot":{"enabled":true,"hotkey":"Ctrl+Alt+A","quick_save_format":"png"}}"#,
         )
         .unwrap();
-        assert_eq!(legacy_ss.screenshot.ocr_model, OcrModel::PpOcrV6Medium);
-        assert!(!legacy_ss.screenshot.ocr_doc_orientation);
-        assert!(!legacy_ss.screenshot.ocr_textline_orientation);
+        assert_eq!(minimal_ss.screenshot.ocr_model, OcrModel::PpOcrV6Medium);
+        assert!(!minimal_ss.screenshot.ocr_doc_orientation);
+        assert!(!minimal_ss.screenshot.ocr_textline_orientation);
 
         // Every OcrModel round-trips via id and serde.
         for model in OcrModel::ALL {
@@ -1463,18 +1284,6 @@ mod tests {
             assert_eq!(json, format!("\"{}\"", model.id()));
             assert_eq!(serde_json::from_str::<OcrModel>(&json).unwrap(), *model);
         }
-    }
-
-    #[test]
-    fn legacy_schema_one_with_link_migrates_to_schema_two() {
-        let parsed: Config = serde_json::from_str(
-            r#"{"schema_version":1,"language":"en","link":{"enabled":true,"role":"client","hub_address":"192.168.62.38"}}"#,
-        )
-        .unwrap();
-        assert_eq!(parsed.schema_version, 2);
-        assert!(parsed.link.enabled);
-        assert_eq!(parsed.link.role, crate::link::LinkRole::Client);
-        assert_eq!(serde_json::to_value(&parsed).unwrap()["schema_version"], 2);
     }
 
     #[test]

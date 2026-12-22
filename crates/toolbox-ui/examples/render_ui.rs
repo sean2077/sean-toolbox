@@ -1221,19 +1221,66 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else if let Some(devtools_win) = &devtools_win {
         devtools_win.global::<Palette>().set_color_scheme(theme);
         let zh = locale == Locale::ZhCn;
-        let items: Vec<DevToolRow> = toolbox_devtools::TOOL_CATALOG
-            .iter()
-            .map(|spec| DevToolRow {
-                id: spec.id.as_str().into(),
-                name: if zh { spec.name_zh } else { spec.name_en }.into(),
-                subtitle: if zh {
-                    spec.subtitle_zh
-                } else {
-                    spec.subtitle_en
-                }
-                .into(),
-            })
-            .collect();
+        use toolbox_devtools::ToolId;
+        let groups: [(&str, &str, &[ToolId]); 4] = [
+            (
+                "FORMAT & TEXT",
+                "格式与文本",
+                &[ToolId::Json, ToolId::Diff, ToolId::Regex, ToolId::Text],
+            ),
+            (
+                "ENCODING & CRYPTO",
+                "编码与安全",
+                &[ToolId::Codec, ToolId::Hash, ToolId::Jwt],
+            ),
+            (
+                "TIME, NETWORK & VISUAL",
+                "时间、网络与视觉",
+                &[ToolId::Time, ToolId::Network, ToolId::Color, ToolId::QrCode],
+            ),
+            (
+                "GENERATORS & RADIX",
+                "生成与进制",
+                &[ToolId::Generator, ToolId::Radix],
+            ),
+        ];
+        let mut items = Vec::with_capacity(toolbox_devtools::TOOL_CATALOG.len());
+        for (en_g, zh_g, ids) in groups {
+            for (idx, &id) in ids.iter().enumerate() {
+                let spec = toolbox_devtools::tool_spec(id);
+                let icon_kind = match id {
+                    ToolId::Json => 0,
+                    ToolId::Codec => 1,
+                    ToolId::Hash => 2,
+                    ToolId::Jwt => 3,
+                    ToolId::Time => 4,
+                    ToolId::Regex => 5,
+                    ToolId::Diff => 6,
+                    ToolId::Generator => 7,
+                    ToolId::Text => 8,
+                    ToolId::Radix => 9,
+                    ToolId::Network => 10,
+                    ToolId::Color => 11,
+                    ToolId::QrCode => 12,
+                };
+                items.push(DevToolRow {
+                    id: spec.id.as_str().into(),
+                    name: if zh { spec.name_zh } else { spec.name_en }.into(),
+                    subtitle: if zh {
+                        spec.subtitle_zh
+                    } else {
+                        spec.subtitle_en
+                    }
+                    .into(),
+                    group_header: if idx == 0 {
+                        if zh { zh_g } else { en_g }.into()
+                    } else {
+                        "".into()
+                    },
+                    icon_kind,
+                });
+            }
+        }
         devtools_win.set_tools(model(items));
         let spec = toolbox_devtools::tool_spec(toolbox_devtools::ToolId::Json);
         devtools_win.set_active_tool("json".into());
@@ -1385,6 +1432,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                 manager.set_settings_category(1);
                 manager.set_settings_dirty(true);
             }
+            "settings-toast" => {
+                manager.set_page(2);
+                manager.set_settings_category(1);
+                manager.set_settings_dirty(true);
+                manager.set_shortcut_recording(3);
+                manager.set_toast_visible(true);
+                manager.set_toast_tone(3);
+                manager.set_toast_message(
+                    if locale == Locale::ZhCn {
+                        "快捷键 Ctrl+Alt+A 已被其他模块占用，请重新录入。"
+                    } else {
+                        "Shortcut Ctrl+Alt+A conflicts with another module. Press a different key."
+                    }
+                    .into(),
+                );
+            }
             "link" => manager.set_page(5),
             "memos-page" => {
                 manager.set_page(8);
@@ -1514,7 +1577,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             "import" => {
                 manager.set_page(2);
                 manager.set_import_visible(true);
-                manager.set_import_is_json(true);
                 manager.set_import_summary(
                     "Example configuration\n\nWezTerm · F3 · top half\nVS Code · F4\nChrome · F5"
                         .into(),

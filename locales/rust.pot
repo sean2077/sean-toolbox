@@ -13,12 +13,6 @@ msgid ""
 "JSON settings: language={language}, theme={theme}, shortcut={shortcut}, autostart={autostart}, projects={projects}, windows={windows}, UI idle={idle} s\n"
 msgstr ""
 
-msgctxt "rust.import_notes"
-msgid ""
-"\n"
-"Review these notes:\n"
-msgstr ""
-
 msgctxt "rust.import_profile"
 msgid ""
 "\n"
@@ -658,106 +652,6 @@ msgstr ""
 
 msgctxt "rust.skills_batch_click_disable"
 msgid "Click to disable for all selected skills."
-msgstr ""
-
-msgctxt "rust.config_error_clipboard_max_transfer"
-msgid "Clipboard: maximum transfer size must be between 1 byte and 1 GiB."
-msgstr ""
-
-msgctxt "rust.config_error_clipboard_listen_empty"
-msgid "Clipboard: enter a valid IP:port listen address (for example 0.0.0.0:24802)."
-msgstr ""
-
-msgctxt "rust.config_error_clipboard_listen"
-msgid "Clipboard: invalid listen address: {address}. Enter a valid IP:port (for example 0.0.0.0:24802)."
-msgstr ""
-
-msgctxt "rust.config_error_clipboard_peer_empty"
-msgid "Clipboard: enter a host:port peer address when connecting (for example 192.168.1.10:24802)."
-msgstr ""
-
-msgctxt "rust.config_error_clipboard_peer"
-msgid "Clipboard: invalid peer address: {peer}. Enter host:port when connecting (for example 192.168.1.10:24802)."
-msgstr ""
-
-msgctxt "rust.config_error_clipboard_suspend"
-msgid "Clipboard: invalid auto-suspend settings: {reason}"
-msgstr ""
-
-msgctxt "rust.import_warning_duplicate_key"
-msgid "{section}: Duplicate key {key}; using the last value."
-msgstr ""
-
-msgctxt "rust.import_warning_unknown_key"
-msgid "{name}: Ignored unknown key {key}."
-msgstr ""
-
-msgctxt "rust.import_warning_launch_cmd_priority"
-msgid "{name}: Added launchCmd as the first candidate; verify command and path priority."
-msgstr ""
-
-msgctxt "rust.import_warning_launch_candidates_truncated"
-msgid "{name}: {total} launch candidates exceeded the limit of 8; kept the first 8."
-msgstr ""
-
-msgctxt "rust.import_warning_unsupported_shortcut"
-msgid "{name}: Could not convert shortcut {hotkey}; left blank for manual setup."
-msgstr ""
-
-msgctxt "rust.import_warning_duplicate_shortcut"
-msgid "{name}: Shortcut {hotkey} conflicts with another imported item; change it before saving."
-msgstr ""
-
-msgctxt "rust.import_warning_ahk_exe_converted"
-msgid "{name}: Converted ahk_exe to an exact process name match."
-msgstr ""
-
-msgctxt "rust.import_warning_unsupported_matcher"
-msgid "{name}: Window matcher {matcher} cannot be converted to an exact process name; disabled. Replace it with an executable name (for example Code.exe)."
-msgstr ""
-
-msgctxt "rust.import_warning_shell_syntax"
-msgid "{name}: Review this command containing shell syntax; importing only saves configuration and never runs commands."
-msgstr ""
-
-msgctxt "rust.import_warning_script_launcher"
-msgid "{name}: Replace this script launcher with an actual executable (for example Code.exe); the launcher does not invoke a script shell implicitly."
-msgstr ""
-
-msgctxt "rust.import_warning_ahk_variable"
-msgid "{name}: Replace legacy A_ variables and expressions with actual paths or supported environment variables."
-msgstr ""
-
-msgctxt "rust.clipboard_limit_range"
-msgid "Maximum transfer must be between 1 and 1024 MiB."
-msgstr ""
-
-msgctxt "rust.clipboard_limit_integer"
-msgid "Maximum transfer must be a whole number of MiB."
-msgstr ""
-
-msgctxt "rust.clipboard_listen_invalid"
-msgid "Enter a valid IP:port listen address (for example 0.0.0.0:24802)."
-msgstr ""
-
-msgctxt "rust.clipboard_peer_invalid"
-msgid "Enter a host:port peer address (for example 192.168.1.10:24802)."
-msgstr ""
-
-msgctxt "rust.clipboard_role_listen"
-msgid "Listen (server)"
-msgstr ""
-
-msgctxt "rust.clipboard_role_connect"
-msgid "Connect (client)"
-msgstr ""
-
-msgctxt "rust.clipboard_no_peer"
-msgid "No peer address"
-msgstr ""
-
-msgctxt "rust.clipboard_disabled_hint"
-msgid "Cross-machine clipboard is turned off."
 msgstr ""
 
 msgctxt "rust.shortcut_conflict_screenshot"

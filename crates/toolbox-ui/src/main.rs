@@ -903,7 +903,6 @@ impl Controller {
                 match result {
                     Ok(Some(imported)) => {
                         self.say(messages::status_configuration_loaded_review_before_applying());
-                        ui.set_import_is_json(imported.config.is_some());
                         ui.set_import_summary(imported.summary(self.locale()).into());
                         self.state.borrow_mut().imported = Some(imported);
                         ui.set_import_visible(true);
@@ -1702,6 +1701,55 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_recording_works_for_memos_devtools_and_stays_on_settings_page() {
+        with_test_ui(|ui, controller, receive| {
+            // Recording Screenshot, Emoji, Memos, and DevTools from Settings -> Global Shortcuts
+            // must succeed and stay on the Settings page instead of jumping away.
+            ui.set_page(2);
+            ui.set_settings_category(1);
+
+            acknowledge_recorder(controller, receive, 3);
+            controller.record_shortcut("s", true, true, false, false);
+            let _ = receive.try_recv();
+            assert_eq!(ui.get_setting_screenshot_hotkey(), "Ctrl+Alt+S");
+            assert_eq!(ui.get_page(), 2);
+
+            acknowledge_recorder(controller, receive, 4);
+            controller.record_shortcut("j", true, true, false, false);
+            let _ = receive.try_recv();
+            assert_eq!(ui.get_setting_emoji_hotkey(), "Ctrl+Alt+J");
+            assert_eq!(ui.get_page(), 2);
+
+            acknowledge_recorder(controller, receive, 5);
+            controller.record_shortcut("m", true, true, false, false);
+            let _ = receive.try_recv();
+            assert_eq!(ui.get_setting_memos_hotkey(), "Ctrl+Alt+M");
+            assert_eq!(ui.get_page(), 2);
+
+            acknowledge_recorder(controller, receive, 6);
+            controller.record_shortcut("d", true, true, false, false);
+            let _ = receive.try_recv();
+            assert_eq!(ui.get_setting_devtools_hotkey(), "Ctrl+Alt+D");
+            assert_eq!(ui.get_page(), 2);
+
+            // Recording directly from Memos (page 8) and DevTools (page 9) workspace pages.
+            ui.set_page(8);
+            acknowledge_recorder(controller, receive, 5);
+            controller.record_shortcut("k", true, true, false, false);
+            let _ = receive.try_recv();
+            assert_eq!(ui.get_setting_memos_hotkey(), "Ctrl+Alt+K");
+            assert_eq!(ui.get_page(), 8);
+
+            ui.set_page(9);
+            acknowledge_recorder(controller, receive, 6);
+            controller.record_shortcut("l", true, true, false, false);
+            let _ = receive.try_recv();
+            assert_eq!(ui.get_setting_devtools_hotkey(), "Ctrl+Alt+L");
+            assert_eq!(ui.get_page(), 9);
+        });
+    }
+
+    #[test]
     fn registered_shortcuts_wait_for_ack_and_only_one_capture_poll_is_in_flight() {
         with_test_ui(|ui, controller, receive| {
             ui.set_page(1);
@@ -2307,8 +2355,7 @@ mod tests {
 
             controller.handle(Event::Imported(Ok(Some(ImportedConfig {
                 profiles: Vec::new(),
-                config: None,
-                warnings: Vec::new(),
+                config: Config::default(),
                 filename: r"C:\backup\{literal}.json".into(),
             }))));
             assert!(ui.get_import_summary().contains("0 application profiles"));
@@ -3566,7 +3613,7 @@ mod tests {
 
                 // This point is inside the last visible row in all three views.
                 // Observe the clicked skill, not an internal scroll offset.
-                let probe = slint::LogicalPosition::new(320.0, 685.0);
+                let probe = slint::LogicalPosition::new(320.0, 672.0);
                 click_test_window(ui, probe);
                 let initial = opened.borrow().clone();
                 assert!(
@@ -3583,8 +3630,8 @@ mod tests {
                 // Wheel events must propagate through text and through the
                 // deployment buttons (or the same right-hand area in other views).
                 for pointer in [
-                    slint::LogicalPosition::new(320.0, 375.0),
-                    slint::LogicalPosition::new(1023.0, 362.0),
+                    slint::LogicalPosition::new(320.0, 390.0),
+                    slint::LogicalPosition::new(1027.0, 389.0),
                 ] {
                     scroll_test_window(ui, pointer, -10_000.0);
                     opened.borrow_mut().clear();
@@ -3645,7 +3692,7 @@ mod tests {
                 // The shared target is below the initial viewport. Click down
                 // the real checkbox column after scrolling to the final fields.
                 for y in (150..710).step_by(6) {
-                    click_test_window(ui, slint::LogicalPosition::new(258.0, y as f32));
+                    click_test_window(ui, slint::LogicalPosition::new(340.0, y as f32));
                     render_test_window(ui);
                 }
                 assert!(
@@ -3719,7 +3766,7 @@ mod tests {
                 ui.invoke_focus_page();
                 render();
                 // First-row centers for the six deployment targets.
-                let position = slint::LogicalPosition::new(853.0 + app as f32 * 34.0, 362.0);
+                let position = slint::LogicalPosition::new(857.0 + app as f32 * 34.0, 389.0);
                 ui.window()
                     .dispatch_event(WindowEvent::PointerMoved { position });
                 ui.window().dispatch_event(WindowEvent::PointerPressed {
@@ -3758,7 +3805,7 @@ mod tests {
             let opened = Rc::new(std::cell::RefCell::new(String::new()));
             let opens = opened.clone();
             skills.on_open_source(move |target| *opens.borrow_mut() = target.to_string());
-            'scan: for y in (340..=370).step_by(5) {
+            'scan: for y in (355..=400).step_by(5) {
                 for x in (300..=700).step_by(8) {
                     render();
                     let position = slint::LogicalPosition::new(x as f32, y as f32);
