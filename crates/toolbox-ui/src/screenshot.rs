@@ -694,6 +694,7 @@ impl Controller {
         let mut claimed_monitors: Vec<winit::monitor::MonitorHandle> = Vec::new();
         for (idx, spec) in specs.into_iter().enumerate() {
             let overlay = ScreenshotOverlayWindow::new().map_err(|e| e.to_string())?;
+            self.apply_theme_to_overlay(&overlay);
             #[cfg(windows)]
             overlay.set_platform_font_family("Microsoft YaHei UI".into());
             overlay.set_overlay_index(idx as i32);

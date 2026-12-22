@@ -492,13 +492,10 @@ impl Controller {
 
     pub(crate) fn open_emoji_settings(&self) {
         self.hide_emoji();
-        if let Err(err) = self.show(UiPage::Settings, false) {
+        if let Err(err) = self.show(UiPage::Emoji, false) {
             self.error(err);
             return;
         }
-        let ui = self.ui();
-        ui.set_settings_query("".into());
-        ui.set_settings_category(7);
         self.sync_emoji_settings_extras();
     }
 

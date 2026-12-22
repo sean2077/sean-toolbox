@@ -1,5 +1,18 @@
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Icon, Keycap, ActionButton, Divider } from "components.slint";
+import {
+    Theme,
+    Metrics,
+    Icon,
+    Keycap,
+    Badge,
+    ActionButton,
+    IconButton,
+    Divider,
+    Hint,
+    FloatingShell,
+    PopoverSurface,
+    MenuRow,
+} from "components.slint";
 
 export struct EmojiTile {
     index: int,
@@ -30,66 +43,21 @@ export struct EmojiCustomAliasRow {
     aliases: string,
 }
 
-component EmojiHoverHint inherits Rectangle {
-    in property <string> text;
-    max-width: 320px;
-    border-radius: 5px;
-    background: Theme.tooltip;
-    VerticalLayout {
-        padding: 8px;
-        Text { text: root.text; color: Theme.on-accent; font-size: 12px; wrap: word-wrap; }
-    }
-}
-
-component EmojiIconButton inherits Rectangle {
-    in property <string> label;
-    in property <image> icon;
-    in property <bool> active: false;
-    in property <bool> enabled: true;
-    callback clicked;
-    width: 30px;
-    height: 30px;
-    border-radius: 5px;
-    background: root.active ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
-    border-width: root.active ? 1px : 0px;
-    border-color: Theme.accent;
-    opacity: root.enabled ? 1 : 0.4;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-enabled: root.enabled;
-    accessible-action-default => { if root.enabled { root.clicked(); } }
-    Icon {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        width: 15px;
-        height: 15px;
-        min-height: 15px;
-        source: root.icon;
-        colorize: root.active ? Theme.accent : Theme.secondary;
-    }
-    touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-    Tooltip { EmojiHoverHint { text: root.label; } }
-}
-
 // Transient floating emoji smart search surface (excluded from taskbar via KWin rule).
 export component EmojiWindow inherits Window {
     title: @tr("ui.emoji.title" => "Sean Toolbox · Emoji");
     icon: @image-url("../../../packaging/sean-toolbox.svg");
-    in property <length> panel-width: 580px;
-    in property <length> panel-height: 484px;
+    in property <length> panel-width: 604px;
+    in property <length> panel-height: 500px;
     preferred-width: root.panel-width;
     preferred-height: root.panel-height;
-    min-width: 520px;
-    min-height: 380px;
+    min-width: 540px;
+    min-height: 396px;
     max-width: root.panel-width;
     max-height: root.panel-height;
     no-frame: true;
     always-on-top: true;
-    background: Theme.surface;
+    background: Theme.floating-flat ? Theme.surface : transparent;
     in property <string> platform-font-family;
     default-font-family: root.platform-font-family;
     default-font-size: 13px;
@@ -116,9 +84,11 @@ export component EmojiWindow inherits Window {
     in-out property <bool> preview-has-skins: false;
     in-out property <int> preview-skin-tone: 0;
 
-    // Context action bar (toggled by right-click on a tile).
+    // Anchored right-click popover menu state.
     in-out property <bool> context-open: false;
     in-out property <int> context-index: -1;
+    in-out property <length> context-anchor-x: 180px;
+    in-out property <length> context-anchor-y: 152px;
 
     // Semantic search engine status pill.
     in-out property <bool> semantic-installed: false;
@@ -167,6 +137,8 @@ export component EmojiWindow inherits Window {
 
     forward-focus: keys;
     keys := FocusScope {
+        width: 100%;
+        height: 100%;
         capture-key-pressed(event) => {
             if event.text == Key.Escape {
                 if root.context-open {
@@ -180,6 +152,7 @@ export component EmojiWindow inherits Window {
             if event.modifiers.control || event.modifiers.meta {
                 if event.text == "f" || event.text == "F" || event.text == "k" || event.text == "K" {
                     root.grid-nav-active = false;
+                    root.context-open = false;
                     search.focus();
                     search.select-all();
                     return accept;
@@ -286,399 +259,449 @@ export component EmojiWindow inherits Window {
             reject
         }
 
-        Rectangle {
-            border-width: 1px;
-            border-color: Theme.strong-border;
-            VerticalLayout {
-                spacing: 0px;
+        FloatingShell {
+            width: 100%;
+            height: 100%;
 
-                // Top search bar
-                Rectangle {
-                    height: 50px;
-                    background: Theme.surface;
-                    HorizontalLayout {
-                        padding-left: 14px;
-                        padding-right: 10px;
-                        spacing: 8px;
-                        alignment: stretch;
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                background: transparent;
 
-                        VerticalLayout {
-                            alignment: center;
-                            Icon { source: @image-url("icons/search.svg"); colorize: Theme.muted; }
-                        }
+                VerticalLayout {
+                    spacing: 0px;
 
-                        search := TextInput {
-                            text <=> root.query;
-                            font-size: 15px;
-                            color: Theme.text;
-                            selection-background-color: Theme.selection;
-                            selection-foreground-color: Theme.text;
-                            vertical-alignment: center;
-                            single-line: true;
-                            horizontal-stretch: 1;
-                            accessible-role: text-input;
-                            accessible-label: @tr("ui.emoji.search_label" => "Search emoji");
-                            edited => {
-                                root.grid-nav-active = false;
-                                root.context-open = false;
-                                root.query-changed(self.text);
-                            }
-                            if root.query == "": Text {
-                                text: @tr("ui.emoji.search_placeholder" => "Search emoji, pinyin, :shortcode:, or mood…");
-                                color: Theme.muted;
-                                font-size: 14px;
-                                vertical-alignment: center;
-                                width: parent.width;
-                                height: parent.height;
-                            }
-                        }
-
-                        if root.query != "": VerticalLayout {
-                            alignment: center;
-                            EmojiIconButton {
-                                icon: @image-url("icons/close.svg");
-                                label: @tr("ui.emoji.clear_search" => "Clear search");
-                                clicked => {
-                                    root.query = "";
-                                    root.query-changed("");
-                                    search.focus();
-                                }
-                            }
-                        }
-
-                        // Semantic search status pill
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                height: 24px;
-                                border-radius: 12px;
-                                background: root.semantic-installed ? Theme.accent-soft : Theme.hover;
-                                border-width: 1px;
-                                border-color: root.semantic-installed ? Theme.accent : Theme.border;
-                                HorizontalLayout {
-                                    padding-left: 8px;
-                                    padding-right: 8px;
-                                    alignment: center;
-                                    Text {
-                                        text: root.semantic-label;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                        color: root.semantic-installed ? Theme.accent : Theme.secondary;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                                TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.open-settings(); }
-                                }
-                                Tooltip {
-                                    EmojiHoverHint {
-                                        text: root.semantic-installed
-                                            ? @tr("ui.emoji.semantic_ready_tip" => "Offline semantic search is active. Click to manage in Settings.")
-                                            : @tr("ui.emoji.semantic_setup_tip" => "Download the offline semantic model in Settings for natural-language mood search.");
-                                    }
-                                }
-                            }
-                        }
-
-                        VerticalLayout {
-                            alignment: center;
-                            EmojiIconButton {
-                                icon: @image-url("icons/ss-pin.svg");
-                                active: root.continuous-mode;
-                                label: @tr("ui.emoji.continuous_mode_tip" => "Keep open for multiple picks (or press Alt+Enter)");
-                                clicked => { root.toggle-continuous(); search.focus(); }
-                            }
-                        }
-
-                        VerticalLayout {
-                            alignment: center;
-                            EmojiIconButton {
-                                icon: @image-url("icons/settings.svg");
-                                label: @tr("ui.emoji.open_settings" => "Emoji settings (Ctrl+,)");
-                                clicked => { root.open-settings(); }
-                            }
-                        }
-                    }
-                }
-
-                Divider {}
-
-                // Category tabs (when browsing with empty query) or search summary bar
-                Rectangle {
-                    height: 36px;
-                    background: Theme.canvas;
-                    if root.query == "": HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        spacing: 2px;
-                        alignment: stretch;
-                        for tab in root.tabs: Rectangle {
-                            horizontal-stretch: 1;
-                            height: 28px;
-                            y: 4px;
-                            border-radius: 5px;
-                            background: root.active-tab == tab.index
-                                ? Theme.accent-soft
-                                : tab-touch.has-hover ? Theme.hover : transparent;
-                            border-width: root.active-tab == tab.index ? 1px : 0px;
-                            border-color: Theme.accent;
-                            if tab.has-image: Image {
-                                x: (parent.width - self.width) / 2;
-                                y: (parent.height - self.height) / 2;
-                                width: 17px;
-                                height: 17px;
-                                source: tab.icon;
-                                image-fit: contain;
-                            }
-                            if !tab.has-image: Text {
-                                text: tab.short-label;
-                                font-size: 13px;
-                                color: root.active-tab == tab.index ? Theme.accent : Theme.secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                width: parent.width;
-                                height: parent.height;
-                            }
-                            tab-touch := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.select-tab(tab.index); search.focus(); }
-                            }
-                            Tooltip { EmojiHoverHint { text: tab.label; } }
-                        }
-                    }
-                    if root.query != "": HorizontalLayout {
-                        padding-left: 14px;
-                        padding-right: 14px;
-                        spacing: 8px;
-                        Text {
-                            text: @tr("ui.emoji.search_results_count" => "Matches: {0}", root.total-count);
-                            font-size: 12px;
-                            color: Theme.secondary;
-                            vertical-alignment: center;
-                        }
-                        if root.semantic-busy: Text {
-                            text: @tr("ui.emoji.semantic_ranking" => "Refining with offline semantic search…");
-                            font-size: 12px;
-                            color: Theme.accent;
-                            vertical-alignment: center;
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                        Text {
-                            text: @tr("ui.emoji.nav_hint_short" => "↓ Grid · Ctrl+1–9 Quick pick");
-                            font-size: 11px;
-                            color: Theme.muted;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-
-                Divider {}
-
-                // Main 9-column color emoji grid
-                Rectangle {
-                    vertical-stretch: 1;
-                    background: Theme.surface;
-
-                    if root.total-count == 0: VerticalLayout {
-                        alignment: center;
-                        spacing: 6px;
-                        Text {
-                            text: @tr("ui.emoji.no_results" => "No matching emoji found");
-                            font-size: 14px;
-                            font-weight: 600;
-                            color: Theme.secondary;
-                            horizontal-alignment: center;
-                        }
-                        Text {
-                            text: @tr("ui.emoji.no_results_hint" => "Try Chinese, English, pinyin, :shortcode:, or enable the offline semantic model in Settings.");
-                            font-size: 12px;
-                            color: Theme.muted;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
-                        }
-                    }
-
-                    grid-scroll := ScrollView {
-                        visible: root.total-count > 0;
-                        width: parent.width;
-                        height: parent.height;
-                        VerticalLayout {
-                            padding: 8px;
-                            spacing: 2px;
-                            alignment: start;
-                            for row in root.rows: HorizontalLayout {
-                                height: 52px;
-                                spacing: 4px;
-                                alignment: start;
-                                for tile in row.cells: Rectangle {
-                                    width: 58px;
-                                    height: 50px;
-                                    border-radius: 7px;
-                                    background: root.selected-index == tile.index
-                                        ? Theme.accent-soft
-                                        : cell-touch.has-hover ? Theme.hover : transparent;
-                                    border-width: root.selected-index == tile.index ? 1.5px : 0px;
-                                    border-color: Theme.accent;
-
-                                    if tile.has-image: Image {
-                                        x: (parent.width - self.width) / 2;
-                                        y: (parent.height - self.height) / 2;
-                                        width: 32px;
-                                        height: 32px;
-                                        source: tile.icon;
-                                        image-fit: contain;
-                                    }
-                                    if !tile.has-image: Text {
-                                        text: tile.glyph;
-                                        font-size: tile.is-extra ? 11px : 24px;
-                                        color: Theme.text;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                        overflow: elide;
-                                        width: parent.width - 4px;
-                                        x: 2px;
-                                        height: parent.height;
-                                    }
-
-                                    // Subtle pinned-favorite indicator
-                                    if tile.is-favorite: Rectangle {
-                                        x: parent.width - 10px;
-                                        y: 4px;
-                                        width: 6px;
-                                        height: 6px;
-                                        border-radius: 3px;
-                                        background: Theme.warning;
-                                    }
-
-                                    cell-touch := TouchArea {
-                                        mouse-cursor: pointer;
-                                        pointer-event(ev) => {
-                                            if ev.kind == PointerEventKind.down {
-                                                root.select-index(tile.index);
-                                                if ev.button == PointerEventButton.right {
-                                                    root.open-context(tile.index);
-                                                } else if ev.button == PointerEventButton.left {
-                                                    root.context-open = false;
-                                                    root.pick-emoji(tile.index, ev.modifiers.shift, root.continuous-mode || ev.modifiers.alt);
-                                                }
-                                            }
-                                        }
-                                        moved => {
-                                            if self.has-hover && root.selected-index != tile.index && !root.context-open {
-                                                root.select-index(tile.index);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Inline right-click context actions strip
-                if root.context-open: Rectangle {
-                    background: Theme.canvas;
-                    border-width: 0px;
-                    VerticalLayout {
-                        spacing: 0px;
-                        Divider {}
+                    // Unified 52px Raycast-grade search bar
+                    Rectangle {
+                        height: 52px;
+                        background: Theme.surface;
                         HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            spacing: 6px;
-                            alignment: start;
-                            ActionButton {
-                                text: root.preview-is-favorite
-                                    ? @tr("ui.emoji.unfavorite" => "Unfavorite")
-                                    : @tr("ui.emoji.favorite" => "Favorite");
-                                subtle: true;
-                                clicked => { root.toggle-favorite(root.context-index); root.context-open = false; search.focus(); }
+                            padding-left: 16px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            alignment: stretch;
+
+                            VerticalLayout {
+                                alignment: center;
+                                Icon { source: @image-url("icons/search.svg"); width: 18px; min-height: 18px; colorize: Theme.accent; }
                             }
-                            if root.preview-shortcode != "": ActionButton {
-                                text: @tr("ui.emoji.copy_shortcode" => "Copy {0}", root.preview-shortcode);
-                                subtle: true;
-                                clicked => { root.copy-shortcode(root.context-index); root.context-open = false; search.focus(); }
-                            }
-                            ActionButton {
-                                text: @tr("ui.emoji.copy_codepoint" => "Copy {0}", root.preview-codepoints);
-                                subtle: true;
-                                clicked => { root.copy-codepoints(root.context-index); root.context-open = false; search.focus(); }
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                            EmojiIconButton {
-                                icon: @image-url("icons/close.svg");
-                                label: @tr("ui.action.cancel" => "Cancel");
-                                clicked => { root.context-open = false; search.focus(); }
-                            }
-                        }
-                        if root.preview-has-skins: HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            padding-bottom: 8px;
-                            spacing: 6px;
-                            alignment: start;
-                            Text {
-                                text: @tr("ui.emoji.skin_tone_pick" => "Skin tone:");
-                                font-size: 12px;
-                                color: Theme.secondary;
-                                vertical-alignment: center;
-                            }
-                            for tone in [
-                                { idx: 0, color: #FFCC22 },
-                                { idx: 1, color: #FADCBC },
-                                { idx: 2, color: #E0BB95 },
-                                { idx: 3, color: #BF8F68 },
-                                { idx: 4, color: #9B643D },
-                                { idx: 5, color: #594539 },
-                            ]: Rectangle {
-                                width: 24px;
-                                height: 24px;
-                                border-radius: 12px;
-                                background: tone.color;
-                                border-width: root.preview-skin-tone == tone.idx ? 2px : 1px;
-                                border-color: root.preview-skin-tone == tone.idx ? Theme.accent : Theme.strong-border;
-                                TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => {
-                                        root.pick-with-skin-tone(root.context-index, tone.idx);
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                Text {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: 100%;
+                                    height: 100%;
+                                    visible: root.query == "";
+                                    text: @tr("ui.emoji.search_placeholder" => "Search emoji, pinyin, :shortcode:, or mood…");
+                                    color: Theme.muted;
+                                    font-size: 14.5px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                search := TextInput {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: 100%;
+                                    height: 100%;
+                                    text <=> root.query;
+                                    font-size: 15px;
+                                    color: Theme.text;
+                                    selection-background-color: Theme.selection;
+                                    selection-foreground-color: Theme.text;
+                                    vertical-alignment: center;
+                                    single-line: true;
+                                    accessible-role: text-input;
+                                    accessible-label: @tr("ui.emoji.search_label" => "Search emoji");
+                                    edited => {
+                                        root.grid-nav-active = false;
                                         root.context-open = false;
+                                        root.query-changed(self.text);
+                                    }
+                                }
+                            }
+
+                            if root.query != "": VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    size: 28px;
+                                    icon: @image-url("icons/close.svg");
+                                    label: @tr("ui.emoji.clear_search" => "Clear search");
+                                    clicked => {
+                                        root.query = "";
+                                        root.query-changed("");
                                         search.focus();
                                     }
                                 }
                             }
+
+                            // Semantic search status pill
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    height: 24px;
+                                    border-radius: 12px;
+                                    background: root.semantic-installed ? Theme.accent-soft : sem-touch.has-hover ? Theme.hover : Theme.panel;
+                                    border-width: 1px;
+                                    border-color: root.semantic-installed ? Theme.accent-border : Theme.border;
+                                    animate background, border-color { duration: 110ms; easing: ease-out; }
+                                    HorizontalLayout {
+                                        padding-left: 9px;
+                                        padding-right: 9px;
+                                        alignment: center;
+                                        Text {
+                                            text: root.semantic-label;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            color: root.semantic-installed ? Theme.accent : Theme.secondary;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    sem-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.open-settings(); }
+                                    }
+                                    Tooltip {
+                                        Hint {
+                                            text: root.semantic-installed
+                                                ? @tr("ui.emoji.semantic_ready_tip" => "Offline semantic search is active. Click to manage in Settings.")
+                                                : @tr("ui.emoji.semantic_setup_tip" => "Download the offline semantic model in Settings for natural-language mood search.");
+                                        }
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    size: 28px;
+                                    icon: @image-url("icons/ss-pin.svg");
+                                    active: root.continuous-mode;
+                                    label: @tr("ui.emoji.continuous_mode_tip" => "Keep open for multiple picks (or press Alt+Enter)");
+                                    clicked => { root.toggle-continuous(); search.focus(); }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    size: 28px;
+                                    icon: @image-url("icons/settings.svg");
+                                    label: @tr("ui.emoji.open_settings" => "Emoji settings (Ctrl+,)");
+                                    clicked => { root.open-settings(); }
+                                }
+                            }
+                        }
+                    }
+
+                    Divider {}
+
+                    // Category tabs (when browsing with empty query) or search summary bar
+                    Rectangle {
+                        height: 38px;
+                        background: Theme.panel;
+                        if root.query == "": HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 2px;
+                            alignment: stretch;
+                            for tab in root.tabs: Rectangle {
+                                horizontal-stretch: 1;
+                                height: 28px;
+                                y: 5px;
+                                border-radius: Metrics.radius-sm;
+                                background: root.active-tab == tab.index
+                                    ? Theme.accent-soft
+                                    : tab-touch.has-hover ? Theme.hover : transparent;
+                                border-width: root.active-tab == tab.index ? 1px : 0px;
+                                border-color: Theme.accent-border;
+                                animate background { duration: 110ms; easing: ease-out; }
+                                if tab.has-image: Image {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 17px;
+                                    height: 17px;
+                                    source: tab.icon;
+                                    image-fit: contain;
+                                }
+                                if !tab.has-image: Text {
+                                    text: tab.short-label;
+                                    font-size: 13px;
+                                    color: root.active-tab == tab.index ? Theme.accent : Theme.secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    width: parent.width;
+                                    height: parent.height;
+                                }
+                                tab-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.context-open = false; root.select-tab(tab.index); search.focus(); }
+                                }
+                                Tooltip { Hint { text: tab.label; } }
+                            }
+                        }
+                        if root.query != "": HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 8px;
+                            Text {
+                                text: @tr("ui.emoji.search_results_count" => "Matches: {0}", root.total-count);
+                                font-size: 12px;
+                                font-weight: 500;
+                                color: Theme.secondary;
+                                vertical-alignment: center;
+                            }
+                            if root.semantic-busy: Text {
+                                text: @tr("ui.emoji.semantic_ranking" => "Refining with offline semantic search…");
+                                font-size: 12px;
+                                color: Theme.accent;
+                                vertical-alignment: center;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text {
+                                text: @tr("ui.emoji.nav_hint_short" => "↓ Grid · Ctrl+1–9 Quick pick");
+                                font-size: 11px;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Divider { subtle: true; }
+
+                    // Main 9-column color emoji grid
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: Theme.surface;
+
+                        if root.total-count == 0: VerticalLayout {
+                            alignment: center;
+                            padding: 24px;
+                            spacing: 6px;
+                            Text {
+                                text: @tr("ui.emoji.no_results" => "No matching emoji found");
+                                font-size: 14px;
+                                font-weight: 600;
+                                color: Theme.secondary;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: @tr("ui.emoji.no_results_hint" => "Try Chinese, English, pinyin, :shortcode:, or enable the offline semantic model in Settings.");
+                                font-size: 12px;
+                                color: Theme.muted;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        grid-scroll := ScrollView {
+                            visible: root.total-count > 0;
+                            width: parent.width;
+                            height: parent.height;
+                            horizontal-scrollbar-policy: always-off;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 2px;
+                                alignment: start;
+                                for row in root.rows: HorizontalLayout {
+                                    height: 52px;
+                                    spacing: 4px;
+                                    alignment: start;
+                                    for tile in row.cells: Rectangle {
+                                        width: 56px;
+                                        height: 50px;
+                                        border-radius: Metrics.radius-md;
+                                        background: root.selected-index == tile.index
+                                            ? Theme.accent-soft
+                                            : cell-touch.has-hover ? Theme.hover : transparent;
+                                        border-width: root.selected-index == tile.index ? 1.5px : 0px;
+                                        border-color: Theme.accent;
+                                        animate background { duration: 100ms; easing: ease-out; }
+
+                                        if tile.has-image: Image {
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            width: 31px;
+                                            height: 31px;
+                                            source: tile.icon;
+                                            image-fit: contain;
+                                        }
+                                        if !tile.has-image: Text {
+                                            text: tile.glyph;
+                                            font-size: tile.is-extra ? 11px : 24px;
+                                            color: Theme.text;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                            width: parent.width - 4px;
+                                            x: 2px;
+                                            height: parent.height;
+                                        }
+
+                                        // Subtle pinned-favorite indicator
+                                        if tile.is-favorite: Rectangle {
+                                            x: parent.width - 9px;
+                                            y: 4px;
+                                            width: 5px;
+                                            height: 5px;
+                                            border-radius: 2.5px;
+                                            background: Theme.warning;
+                                        }
+
+                                        cell-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            pointer-event(ev) => {
+                                                if ev.kind == PointerEventKind.down {
+                                                    root.select-index(tile.index);
+                                                    if ev.button == PointerEventButton.right {
+                                                        let col = mod(tile.index, root.columns);
+                                                        let r = floor(tile.index / root.columns);
+                                                        root.context-anchor-x = 8px + col * 60px + 28px;
+                                                        root.context-anchor-y = 100px + r * 54px + grid-scroll.content-y + 52px;
+                                                        root.open-context(tile.index);
+                                                    } else if ev.button == PointerEventButton.left {
+                                                        root.context-open = false;
+                                                        root.pick-emoji(tile.index, ev.modifiers.shift, root.continuous-mode || ev.modifiers.alt);
+                                                    }
+                                                }
+                                            }
+                                            moved => {
+                                                if self.has-hover && root.selected-index != tile.index && !root.context-open {
+                                                    root.select-index(tile.index);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Divider {}
+
+                    // Bottom preview & shortcuts bar
+                    Rectangle {
+                        height: 54px;
+                        background: Theme.panel;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 10px;
+                            alignment: stretch;
+
+                            // Selected item thumbnail
+                            Rectangle {
+                                width: 36px;
+                                height: 36px;
+                                y: 9px;
+                                border-radius: Metrics.radius-md;
+                                background: Theme.surface;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                if root.preview-has-image: Image {
+                                    x: 4px;
+                                    y: 4px;
+                                    width: 28px;
+                                    height: 28px;
+                                    source: root.preview-image;
+                                    image-fit: contain;
+                                }
+                                if !root.preview-has-image: Text {
+                                    text: root.preview-glyph;
+                                    font-size: 14px;
+                                    color: Theme.text;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    width: parent.width - 4px;
+                                    x: 2px;
+                                    height: parent.height;
+                                }
+                            }
+
+                            // Name, shortcode & status message
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    Text {
+                                        text: root.preview-name;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                    if root.preview-shortcode != "": Text {
+                                        text: root.preview-shortcode;
+                                        font-size: 12px;
+                                        color: Theme.muted;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                    if root.preview-badge != "": VerticalLayout {
+                                        alignment: center;
+                                        Badge { text: root.preview-badge; tone: 1; }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                Text {
+                                    text: root.status-message != "" ? root.status-message : root.preview-secondary;
+                                    font-size: 11px;
+                                    color: root.status-error ? Theme.danger : (root.status-message != "" ? Theme.accent : Theme.muted);
+                                    overflow: elide;
+                                }
+                            }
+
+                            // Compact keycap legend
+                            HorizontalLayout {
+                                spacing: 5px;
+                                alignment: end;
+                                VerticalLayout { alignment: center; Keycap { text: "Enter"; } }
+                                VerticalLayout { alignment: center; Keycap { text: "Shift+↵"; } }
+                                VerticalLayout { alignment: center; Keycap { text: "Alt+↵"; } }
+                            }
                         }
                     }
                 }
 
-                Divider {}
+                // Dismiss backdrop for anchored tile popover
+                if root.context-open: TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    clicked => {
+                        root.context-open = false;
+                        search.focus();
+                    }
+                }
 
-                // Bottom preview & shortcuts bar
-                Rectangle {
-                    height: 54px;
-                    background: Theme.canvas;
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        spacing: 10px;
-                        alignment: stretch;
+                // Anchored right-click popover near the clicked emoji tile (zero layout shift)
+                if root.context-open: PopoverSurface {
+                    width: 232px;
+                    height: popover-col.preferred-height;
+                    x: clamp(root.context-anchor-x - self.width / 2, 10px, max(10px, parent.width - self.width - 10px));
+                    y: (root.context-anchor-y + self.height + 8px <= parent.height - 56px)
+                        ? root.context-anchor-y
+                        : max(54px, root.context-anchor-y - self.height - 54px);
 
-                        // Selected item thumbnail
-                        Rectangle {
-                            width: 36px;
-                            height: 36px;
-                            y: 9px;
-                            border-radius: 6px;
-                            background: Theme.surface;
-                            border-width: 1px;
-                            border-color: Theme.border;
+                    popover-col := VerticalLayout {
+                        padding: 6px;
+                        spacing: 3px;
+
+                        // Mini preview header
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 4px;
+                            padding-top: 2px;
+                            padding-bottom: 4px;
+                            spacing: 8px;
                             if root.preview-has-image: Image {
-                                x: 4px;
-                                y: 4px;
-                                width: 28px;
-                                height: 28px;
+                                width: 20px;
+                                height: 20px;
                                 source: root.preview-image;
                                 image-fit: contain;
                             }
@@ -686,71 +709,93 @@ export component EmojiWindow inherits Window {
                                 text: root.preview-glyph;
                                 font-size: 14px;
                                 color: Theme.text;
-                                horizontal-alignment: center;
                                 vertical-alignment: center;
+                            }
+                            Text {
+                                text: root.preview-name;
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: Theme.text;
+                                horizontal-stretch: 1;
                                 overflow: elide;
-                                width: parent.width - 4px;
-                                x: 2px;
-                                height: parent.height;
+                                vertical-alignment: center;
                             }
                         }
 
-                        // Name, shortcode & status message
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            spacing: 2px;
+                        // Skin-tone swatch strip (when supported by this emoji)
+                        if root.preview-has-skins: VerticalLayout {
+                            spacing: 4px;
+                            Divider { subtle: true; }
                             HorizontalLayout {
-                                spacing: 6px;
-                                alignment: start;
-                                Text {
-                                    text: root.preview-name;
-                                    font-size: 13px;
-                                    font-weight: 600;
-                                    color: Theme.text;
-                                    overflow: elide;
-                                    vertical-alignment: center;
-                                }
-                                if root.preview-shortcode != "": Text {
-                                    text: root.preview-shortcode;
-                                    font-size: 12px;
-                                    color: Theme.muted;
-                                    overflow: elide;
-                                    vertical-alignment: center;
-                                }
-                                if root.preview-badge != "": Rectangle {
-                                    height: 18px;
-                                    border-radius: 9px;
-                                    background: Theme.accent-soft;
-                                    HorizontalLayout {
-                                        padding-left: 7px;
-                                        padding-right: 7px;
-                                        Text {
-                                            text: root.preview-badge;
-                                            font-size: 10px;
-                                            font-weight: 600;
-                                            color: Theme.accent;
-                                            vertical-alignment: center;
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                padding-top: 4px;
+                                padding-bottom: 4px;
+                                spacing: 7px;
+                                alignment: center;
+                                for tone in [
+                                    { idx: 0, color: #FFCC22 },
+                                    { idx: 1, color: #FADCBC },
+                                    { idx: 2, color: #E0BB95 },
+                                    { idx: 3, color: #BF8F68 },
+                                    { idx: 4, color: #9B643D },
+                                    { idx: 5, color: #594539 },
+                                ]: Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    border-radius: 12px;
+                                    background: tone.color;
+                                    border-width: root.preview-skin-tone == tone.idx ? 2px : 1px;
+                                    border-color: root.preview-skin-tone == tone.idx ? Theme.accent : Theme.strong-border;
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.pick-with-skin-tone(root.context-index, tone.idx);
+                                            root.context-open = false;
+                                            search.focus();
                                         }
                                     }
                                 }
-                                Rectangle { horizontal-stretch: 1; }
-                            }
-                            Text {
-                                text: root.status-message != "" ? root.status-message : root.preview-secondary;
-                                font-size: 11px;
-                                color: root.status-error ? Theme.danger : (root.status-message != "" ? Theme.accent : Theme.muted);
-                                overflow: elide;
                             }
                         }
 
-                        // Compact keycap legend
-                        HorizontalLayout {
-                            spacing: 6px;
-                            alignment: end;
-                            VerticalLayout { alignment: center; Keycap { text: "Enter"; } }
-                            VerticalLayout { alignment: center; Keycap { text: "Shift+Enter"; } }
-                            VerticalLayout { alignment: center; Keycap { text: "Alt+Enter"; } }
+                        Divider { subtle: true; }
+
+                        MenuRow {
+                            with-icon: true;
+                            icon: @image-url("icons/ss-pin.svg");
+                            active: root.preview-is-favorite;
+                            text: root.preview-is-favorite
+                                ? @tr("ui.emoji.unfavorite" => "Unfavorite")
+                                : @tr("ui.emoji.favorite" => "Favorite");
+                            shortcut: Theme.command-key + "D";
+                            clicked => {
+                                root.toggle-favorite(root.context-index);
+                                root.context-open = false;
+                                search.focus();
+                            }
+                        }
+
+                        if root.preview-shortcode != "": MenuRow {
+                            with-icon: true;
+                            icon: @image-url("icons/code.svg");
+                            text: @tr("ui.emoji.copy_shortcode" => "Copy {0}", root.preview-shortcode);
+                            clicked => {
+                                root.copy-shortcode(root.context-index);
+                                root.context-open = false;
+                                search.focus();
+                            }
+                        }
+
+                        MenuRow {
+                            with-icon: true;
+                            icon: @image-url("icons/clipboard.svg");
+                            text: @tr("ui.emoji.copy_codepoint" => "Copy {0}", root.preview-codepoints);
+                            clicked => {
+                                root.copy-codepoints(root.context-index);
+                                root.context-open = false;
+                                search.focus();
+                            }
                         }
                     }
                 }

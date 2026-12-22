@@ -777,8 +777,28 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
-    let emoji_win = if scene == "emoji" {
+    let emoji_win = if matches!(scene, "emoji" | "emoji-popover") {
         Some(EmojiWindow::new()?)
+    } else {
+        None
+    };
+    let memo_panel_win = if scene == "memo-panel" {
+        Some(MemoPanelWindow::new()?)
+    } else {
+        None
+    };
+    let ocr_popup_win = if scene == "ocr-popup" {
+        Some(OcrResultWindow::new()?)
+    } else {
+        None
+    };
+    let screenshot_win = if scene == "screenshot-overlay" {
+        Some(ScreenshotOverlayWindow::new()?)
+    } else {
+        None
+    };
+    let pin_win = if scene == "pin-menu" {
+        Some(PinWindow::new()?)
     } else {
         None
     };
@@ -809,6 +829,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         if let Some(emoji_win) = &emoji_win {
             emoji_win.set_platform_font_family(font.into());
+        }
+        if let Some(memo_panel_win) = &memo_panel_win {
+            memo_panel_win.set_platform_font_family(font.into());
+        }
+        if let Some(ocr_popup_win) = &ocr_popup_win {
+            ocr_popup_win.set_platform_font_family(font.into());
+        }
+        if let Some(screenshot_win) = &screenshot_win {
+            screenshot_win.set_platform_font_family(font.into());
+        }
+        if let Some(pin_win) = &pin_win {
+            pin_win.set_platform_font_family(font.into());
         }
         if let Some(devtools_win) = &devtools_win {
             devtools_win.set_platform_font_family(font.into());
@@ -943,6 +975,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .into(),
             );
             emoji_win.set_preview_shortcode(entry.primary_shortcode().unwrap_or_default().into());
+            emoji_win.set_preview_codepoints("U+1F44B".into());
             emoji_win.set_preview_badge(
                 if locale == Locale::ZhCn {
                     "智能"
@@ -954,6 +987,237 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         emoji_win.show()?;
         emoji_win.invoke_focus_search();
+        if scene == "emoji-popover" {
+            emoji_win.set_context_open(true);
+            emoji_win.set_context_index(4);
+            emoji_win.set_context_anchor_x(276.0);
+            emoji_win.set_context_anchor_y(152.0);
+            emoji_win.set_preview_has_skins(true);
+            emoji_win.set_preview_skin_tone(2);
+            emoji_win.set_preview_is_favorite(true);
+        }
+    } else if let Some(memo_panel_win) = &memo_panel_win {
+        memo_panel_win.global::<Palette>().set_color_scheme(theme);
+        let zh = locale == Locale::ZhCn;
+        let ms = memo_panel_win.global::<MemoState>();
+        ms.set_total_count(12);
+        ms.set_panel_list_width(350.0);
+        ms.set_selected_index(0);
+        ms.set_selected_id("m1".into());
+        ms.set_preview_title(
+            if zh {
+                "Rust 发布构建命令"
+            } else {
+                "Rust release build command"
+            }
+            .into(),
+        );
+        ms.set_preview_kind(1);
+        ms.set_preview_language("bash".into());
+        ms.set_preview_pinned(true);
+        ms.set_preview_tags("#rust #build".into());
+        ms.set_preview_usage(
+            if zh {
+                "已使用 18 次 · 更新于 5 分钟前"
+            } else {
+                "Used 18 times · Updated 5m ago"
+            }
+            .into(),
+        );
+        ms.set_sync_configured(true);
+        ms.set_sync_status_text(if zh { "已同步" } else { "Up to date" }.into());
+        ms.set_tags(model(vec![
+            MemoTagChip {
+                key: "rust".into(),
+                label: "#rust".into(),
+                selected: true,
+            },
+            MemoTagChip {
+                key: "sql".into(),
+                label: "#sql".into(),
+                selected: false,
+            },
+            MemoTagChip {
+                key: "ssh".into(),
+                label: "#ssh".into(),
+                selected: false,
+            },
+        ]));
+        ms.set_rows(model(vec![
+            MemoListRow {
+                id: "m1".into(),
+                title: if zh {
+                    "Rust 发布构建命令"
+                } else {
+                    "Rust release build command"
+                }
+                .into(),
+                snippet: "cargo build --locked --release -p toolbox-host -p toolbox-ui".into(),
+                tags_text: "#rust #build".into(),
+                kind: 1,
+                language: "bash".into(),
+                pinned: true,
+                sensitive: false,
+                trashed: false,
+                shortcut_hint: "Alt+1".into(),
+                has_thumbnail: false,
+                thumbnail: slint::Image::default(),
+                ..Default::default()
+            },
+            MemoListRow {
+                id: "m2".into(),
+                title: if zh {
+                    "生产只读 SSH 隧道"
+                } else {
+                    "Read-only prod SSH tunnel"
+                }
+                .into(),
+                snippet: "ssh -N -L 5433:127.0.0.1:5432 ops@bastion.internal".into(),
+                tags_text: "#ssh".into(),
+                kind: 1,
+                language: "bash".into(),
+                pinned: false,
+                sensitive: false,
+                trashed: false,
+                shortcut_hint: "Alt+2".into(),
+                has_thumbnail: false,
+                thumbnail: slint::Image::default(),
+                ..Default::default()
+            },
+            MemoListRow {
+                id: "m3".into(),
+                title: if zh {
+                    "周报模板"
+                } else {
+                    "Weekly status note"
+                }
+                .into(),
+                snippet: "Completed M3 floating shell unification and screenshot tooltips.".into(),
+                tags_text: "#work".into(),
+                kind: 0,
+                language: "".into(),
+                pinned: false,
+                sensitive: false,
+                trashed: false,
+                shortcut_hint: "Alt+3".into(),
+                has_thumbnail: false,
+                thumbnail: slint::Image::default(),
+                ..Default::default()
+            },
+        ]));
+        ms.set_preview_code_lines(model(vec![
+            CodeLine {
+                index: 0,
+                empty: false,
+                tokens: model(vec![CodeToken {
+                    text: "# Build optimized host + UI binaries".into(),
+                    kind: 5,
+                }]),
+            },
+            CodeLine {
+                index: 1,
+                empty: false,
+                tokens: model(vec![
+                    CodeToken {
+                        text: "cargo ".into(),
+                        kind: 1,
+                    },
+                    CodeToken {
+                        text: "build ".into(),
+                        kind: 0,
+                    },
+                    CodeToken {
+                        text: "--locked --release ".into(),
+                        kind: 6,
+                    },
+                    CodeToken {
+                        text: "-p toolbox-host -p toolbox-ui".into(),
+                        kind: 3,
+                    },
+                ]),
+            },
+        ]));
+        memo_panel_win.show()?;
+    } else if let Some(ocr_popup_win) = &ocr_popup_win {
+        ocr_popup_win.global::<Palette>().set_color_scheme(theme);
+        let zh = locale == Locale::ZhCn;
+        ocr_popup_win.set_ocr_state(4);
+        ocr_popup_win.set_model_labels(model(vec![
+            if zh {
+                "PaddleOCR v5 (已安装)".into()
+            } else {
+                "PaddleOCR v5 (Installed)".into()
+            },
+            if zh {
+                "RapidOCR 轻量".into()
+            } else {
+                "RapidOCR Lite".into()
+            },
+        ]));
+        ocr_popup_win.set_selected_model_index(0);
+        ocr_popup_win.set_qr_result_text("https://github.com/sean2077/sean-toolbox".into());
+        ocr_popup_win.set_qr_is_url(true);
+        ocr_popup_win.set_ocr_result_text(
+            if zh {
+                "Sean Toolbox M3 浮窗系统\n支持 Windows 11 与 KDE Wayland 透明圆角阴影。\n快捷键：Ctrl+Alt+A 截图 · Ctrl+K 命令面板"
+            } else {
+                "Sean Toolbox M3 Floating Shell\nUnified rounded shadows on Windows 11 & KDE Wayland.\nShortcuts: Ctrl+Alt+A Capture · Ctrl+K Palette"
+            }
+            .into(),
+        );
+        ocr_popup_win.set_ocr_status_text(
+            if zh {
+                "已识别 3 行 · 耗时 142 ms"
+            } else {
+                "3 lines recognized · 142 ms"
+            }
+            .into(),
+        );
+        ocr_popup_win.show()?;
+    } else if let Some(screenshot_win) = &screenshot_win {
+        screenshot_win.global::<Palette>().set_color_scheme(theme);
+        screenshot_win.set_target_width(width as f32);
+        screenshot_win.set_target_height(height as f32);
+        screenshot_win.set_cutout_visible(true);
+        screenshot_win.set_has_selection(true);
+        screenshot_win.set_cutout_x(130.0);
+        screenshot_win.set_cutout_y(96.0);
+        screenshot_win.set_cutout_w(680.0);
+        screenshot_win.set_cutout_h(330.0);
+        screenshot_win.set_dim_badge_visible(true);
+        screenshot_win.set_dim_badge_x(130.0);
+        screenshot_win.set_dim_badge_y(62.0);
+        screenshot_win.set_dim_badge_text("680 × 330".into());
+        screenshot_win.set_toolbar_visible(true);
+        screenshot_win.set_toolbar_y(436.0);
+        screenshot_win.set_stylebar_visible(true);
+        screenshot_win.set_stylebar_above(false);
+        screenshot_win.set_active_tool(3);
+        screenshot_win.set_active_color(0);
+        screenshot_win.set_active_size(1);
+        screenshot_win.set_can_undo(true);
+        screenshot_win.show()?;
+    } else if let Some(pin_win) = &pin_win {
+        pin_win.global::<Palette>().set_color_scheme(theme);
+        pin_win.set_target_width(width as f32);
+        pin_win.set_target_height(height as f32);
+        let mut pin_buf = SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                let idx = (y * width + x) as usize;
+                let r = (30 + (x * 45 / width.max(1))) as u8;
+                let g = (42 + (y * 55 / height.max(1))) as u8;
+                let b = (68 + ((x + y) * 35 / (width + height).max(1))) as u8;
+                pin_buf.make_mut_slice()[idx] = slint::Rgba8Pixel::new(r, g, b, 255);
+            }
+        }
+        pin_win.set_pin_image(slint::Image::from_rgba8(pin_buf));
+        pin_win.set_pin_opacity(1.0);
+        pin_win.set_hud_text("100%".into());
+        pin_win.set_menu_visible(true);
+        pin_win.set_menu_x(138.0);
+        pin_win.set_menu_y(44.0);
+        pin_win.show()?;
     } else if let Some(devtools_win) = &devtools_win {
         devtools_win.global::<Palette>().set_color_scheme(theme);
         let zh = locale == Locale::ZhCn;
@@ -1122,6 +1386,78 @@ fn main() -> Result<(), Box<dyn Error>> {
                 manager.set_settings_dirty(true);
             }
             "link" => manager.set_page(5),
+            "memos-page" => {
+                manager.set_page(8);
+                let zh = locale == Locale::ZhCn;
+                let ms = manager.global::<MemoState>();
+                ms.set_total_count(12);
+                ms.set_trash_count(2);
+                ms.set_panel_list_width(280.0);
+                ms.set_selected_index(0);
+                ms.set_selected_id("m1".into());
+                ms.set_preview_title(
+                    if zh {
+                        "Rust 发布构建命令"
+                    } else {
+                        "Rust release build command"
+                    }
+                    .into(),
+                );
+                ms.set_preview_kind(1);
+                ms.set_preview_language("bash".into());
+                ms.set_preview_pinned(true);
+                ms.set_preview_tags("#rust #build".into());
+                ms.set_sync_configured(true);
+                ms.set_sync_status_text(if zh { "已同步" } else { "Up to date" }.into());
+                ms.set_rows(model(vec![MemoListRow {
+                    id: "m1".into(),
+                    title: if zh {
+                        "Rust 发布构建命令"
+                    } else {
+                        "Rust release build command"
+                    }
+                    .into(),
+                    snippet: "cargo build --locked --release".into(),
+                    tags_text: "#rust".into(),
+                    kind: 1,
+                    language: "bash".into(),
+                    pinned: true,
+                    sensitive: false,
+                    trashed: false,
+                    shortcut_hint: "Alt+1".into(),
+                    has_thumbnail: false,
+                    thumbnail: slint::Image::default(),
+                    ..Default::default()
+                }]));
+                ms.set_preview_code_lines(model(vec![
+                    CodeLine {
+                        index: 0,
+                        empty: false,
+                        tokens: model(vec![CodeToken {
+                            text: "# Build optimized release binaries".into(),
+                            kind: 5,
+                        }]),
+                    },
+                    CodeLine {
+                        index: 1,
+                        empty: false,
+                        tokens: model(vec![
+                            CodeToken {
+                                text: "cargo ".into(),
+                                kind: 1,
+                            },
+                            CodeToken {
+                                text: "build ".into(),
+                                kind: 0,
+                            },
+                            CodeToken {
+                                text: "--locked --release".into(),
+                                kind: 6,
+                            },
+                        ]),
+                    },
+                ]));
+            }
             "devtools-page" => manager.set_page(9),
             "settings-emoji" | "emoji-page" => {
                 manager.set_page(7);
@@ -1212,6 +1548,28 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     adapter.window.set_size(physical);
     let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(physical.width, physical.height);
+    if matches!(
+        scene,
+        "launcher"
+            | "launcher-details"
+            | "emoji"
+            | "emoji-popover"
+            | "memo-panel"
+            | "ocr-popup"
+            | "screenshot-overlay"
+            | "pin-menu"
+    ) {
+        // Fill a subtle desktop wallpaper backdrop behind transparent floating windows so
+        // rounded corners, drop shadows, and overlay veils render clearly in preview PNGs.
+        let bg = if scene == "screenshot-overlay" {
+            Rgb8Pixel::new(42, 52, 72)
+        } else if theme == slint::language::ColorScheme::Dark {
+            Rgb8Pixel::new(28, 34, 48)
+        } else {
+            Rgb8Pixel::new(212, 220, 232)
+        };
+        pixels.make_mut_slice().fill(bg);
+    }
     render_frame(&adapter, &mut pixels);
     if scene == "quake" {
         adapter.window.dispatch_event(WindowEvent::PointerScrolled {
@@ -1223,6 +1581,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else if scene == "apps-advanced" {
         manager.invoke_focus_profile_problem(4);
         render_frame(&adapter, &mut pixels);
+    } else if scene == "screenshot-overlay" {
+        // Dispatch a real PointerMoved event over the OCR toolbar icon to prove the
+        // zero-latency in-canvas tooltip triggers and centers automatically at runtime!
+        adapter.window.dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(595.0, 456.0),
+        });
+        render_frame(&adapter, &mut pixels);
+        if let Some(sw) = &screenshot_win
+            && sw.get_hover_tip().is_empty()
+        {
+            return Err("screenshot toolbar hover tooltip did not activate on PointerMoved".into());
+        }
     }
     let verified = if let Some(points) = args.get(10).filter(|points| !points.is_empty()) {
         probe_controls(

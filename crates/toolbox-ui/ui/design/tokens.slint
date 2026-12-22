@@ -9,6 +9,8 @@ export global Theme {
     in-out property <int> accent-preset: 0;
     // Density toggle: false=Comfortable, true=Compact.
     in-out property <bool> compact: false;
+    // Graceful flat fallback for floating panels on non-composited desktops (e.g. Xvfb/X11 without CM).
+    in-out property <bool> floating-flat: false;
 
     // The resolved widget background also handles ColorScheme.unknown (system).
     private property <color> widget-background: Palette.background;
@@ -120,7 +122,25 @@ export global Theme {
     out property <color> tooltip-border: dark ? #ffffff24 : #ffffff18;
     out property <color> tooltip-text: #f8fafc;
     out property <color> overlay-capsule: #151923f2;
-    out property <color> overlay-border: #ffffff24;
+    out property <color> overlay-border: #ffffff26;
+    // Calibrated vibrant accent tokens specifically for dark-glass overlays (Screenshot/Pin)
+    // so every preset (including Monochrome in light mode) keeps crisp contrast.
+    out property <color> overlay-accent:
+        accent-preset == 1 ? #3b82f6
+      : accent-preset == 2 ? #10b981
+      : accent-preset == 3 ? #f59e0b
+      : accent-preset == 4 ? #f43f5e
+      : accent-preset == 5 ? #e2e8f0
+      : #6366f1;
+    out property <color> overlay-accent-bright:
+        accent-preset == 1 ? #60a5fa
+      : accent-preset == 2 ? #34d399
+      : accent-preset == 3 ? #fbbf24
+      : accent-preset == 4 ? #fb7185
+      : accent-preset == 5 ? #f8fafc
+      : #818cf8;
+    out property <color> overlay-on-accent:
+        (accent-preset == 3 || accent-preset == 5) ? #0d0f13 : #ffffff;
 
     // Syntax highlighting palette for code previews
     out property <color> code-keyword: dark ? #c084fc : #7c3aed;

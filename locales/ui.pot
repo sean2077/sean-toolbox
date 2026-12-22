@@ -2,7 +2,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: toolbox-ui VERSION\n"
-"POT-Creation-Date: 2026-12-22 05:03+0000\n"
+"POT-Creation-Date: 2026-12-22 05:36+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -31,7 +31,7 @@ msgid ""
 msgstr ""
 
 #: crates/toolbox-ui/ui/command-palette.slint:279
-#: crates/toolbox-ui/ui/command-palette.slint:279 crates/toolbox-ui/ui/main.slint:982
+#: crates/toolbox-ui/ui/command-palette.slint:279 crates/toolbox-ui/ui/main.slint:983
 msgctxt "ui.action.select"
 msgid "Select"
 msgstr ""
@@ -473,235 +473,224 @@ msgctxt "ui.devtools.qr_save_png"
 msgid "Save PNG…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:80
+#: crates/toolbox-ui/ui/emoji.slint:48
 msgctxt "ui.emoji.title"
 msgid "Sean Toolbox · Emoji"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:320
-msgctxt "ui.emoji.search_label"
-msgid "Search emoji"
-msgstr ""
-
-#: crates/toolbox-ui/ui/emoji.slint:327
+#: crates/toolbox-ui/ui/emoji.slint:297
 msgctxt "ui.emoji.search_placeholder"
 msgid "Search emoji, pinyin, :shortcode:, or mood…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:340
+#: crates/toolbox-ui/ui/emoji.slint:316
+msgctxt "ui.emoji.search_label"
+msgid "Search emoji"
+msgstr ""
+
+#: crates/toolbox-ui/ui/emoji.slint:330
 msgctxt "ui.emoji.clear_search"
 msgid "Clear search"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:377
+#: crates/toolbox-ui/ui/emoji.slint:368
 msgctxt "ui.emoji.semantic_ready_tip"
 msgid "Offline semantic search is active. Click to manage in Settings."
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:378
+#: crates/toolbox-ui/ui/emoji.slint:369
 msgctxt "ui.emoji.semantic_setup_tip"
 msgid ""
 "Download the offline semantic model in Settings for natural-language mood "
 "search."
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:389
+#: crates/toolbox-ui/ui/emoji.slint:381
 msgctxt "ui.emoji.continuous_mode_tip"
 msgid "Keep open for multiple picks (or press Alt+Enter)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:398
+#: crates/toolbox-ui/ui/emoji.slint:391
 msgctxt "ui.emoji.open_settings"
 msgid "Emoji settings (Ctrl+,)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:455
+#: crates/toolbox-ui/ui/emoji.slint:449
 msgctxt "ui.emoji.search_results_count"
 msgid "Matches: {0}"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:461
+#: crates/toolbox-ui/ui/emoji.slint:456
 msgctxt "ui.emoji.semantic_ranking"
 msgid "Refining with offline semantic search…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:468
+#: crates/toolbox-ui/ui/emoji.slint:463
 msgctxt "ui.emoji.nav_hint_short"
 msgid "↓ Grid · Ctrl+1–9 Quick pick"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:487
+#: crates/toolbox-ui/ui/emoji.slint:483
 msgctxt "ui.emoji.no_results"
 msgid "No matching emoji found"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:494
+#: crates/toolbox-ui/ui/emoji.slint:490
 msgctxt "ui.emoji.no_results_hint"
 msgid ""
 "Try Chinese, English, pinyin, :shortcode:, or enable the offline semantic "
 "model in Settings."
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:595
+#: crates/toolbox-ui/ui/emoji.slint:769
 msgctxt "ui.emoji.unfavorite"
 msgid "Unfavorite"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:596
+#: crates/toolbox-ui/ui/emoji.slint:770
 msgctxt "ui.emoji.favorite"
 msgid "Favorite"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:601
+#: crates/toolbox-ui/ui/emoji.slint:782
 msgctxt "ui.emoji.copy_shortcode"
 msgid "Copy {0}"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:606
+#: crates/toolbox-ui/ui/emoji.slint:793
 msgctxt "ui.emoji.copy_codepoint"
 msgid "Copy {0}"
 msgstr ""
 
-#: crates/toolbox-ui/ui/emoji.slint:613 crates/toolbox-ui/ui/main.slint:1652
-#: crates/toolbox-ui/ui/emoji.slint:613 crates/toolbox-ui/ui/main.slint:1652
-#: crates/toolbox-ui/ui/emoji.slint:613 crates/toolbox-ui/ui/main.slint:1652
-#: crates/toolbox-ui/ui/emoji.slint:613 crates/toolbox-ui/ui/main.slint:1652
-#: crates/toolbox-ui/ui/emoji.slint:613 crates/toolbox-ui/ui/main.slint:1652
-msgctxt "ui.action.cancel"
-msgid "Cancel"
-msgstr ""
-
-#: crates/toolbox-ui/ui/emoji.slint:624
-msgctxt "ui.emoji.skin_tone_pick"
-msgid "Skin tone:"
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:57
+#: crates/toolbox-ui/ui/launcher.slint:19
 msgctxt "ui.launcher.title"
 msgid "Sean Toolbox · Recent Projects"
 msgstr ""
 
-#: crates/toolbox-ui/ui/launcher.slint:169
+#: crates/toolbox-ui/ui/launcher.slint:154
 msgctxt "ui.launcher.search_recent_projects"
 msgid "Search recent projects…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/launcher.slint:185
+#: crates/toolbox-ui/ui/launcher.slint:174
 msgctxt "ui.launcher.search_recent_projects_by_name_or_path"
 msgid "Search recent projects by name or path"
 msgstr ""
 
-#: crates/toolbox-ui/ui/launcher.slint:196
-msgctxt "ui.launcher.selected_result_and_match_count"
-msgid "Selected result and match count"
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:213
-msgctxt "ui.launcher.recent_heading"
-msgid "Recent projects"
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:213
-msgctxt "ui.launcher.results_heading"
-msgid "Search results"
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:263 crates/toolbox-ui/ui/main.slint:910
-msgctxt "ui.launcher.remote"
-msgid "Remote"
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:283 crates/toolbox-ui/ui/main.slint:156
-#: crates/toolbox-ui/ui/launcher.slint:283 crates/toolbox-ui/ui/main.slint:156
-#: crates/toolbox-ui/ui/launcher.slint:283 crates/toolbox-ui/ui/main.slint:156
-msgctxt "ui.status.connecting"
-msgid "Connecting…"
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:283 crates/toolbox-ui/ui/main.slint:944
-msgctxt "ui.projects.disabled"
-msgid "Recent projects is turned off"
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:283 crates/toolbox-ui/ui/main.slint:944
-msgctxt "ui.projects.read_failed"
-msgid "Couldn't read recent projects"
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:283 crates/toolbox-ui/ui/main.slint:944
-msgctxt "ui.projects.no_matches"
-msgid "No matching projects"
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:283
-msgctxt "ui.projects.empty"
-msgid "No recent projects yet"
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:290
-msgctxt "ui.launcher.enable_hint"
-msgid "Open Settings to enable this module."
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:290
-msgctxt "ui.launcher.search_hint"
-msgid "Try a project name or part of its path."
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:290
-msgctxt "ui.launcher.empty_hint"
-msgid "Open a folder or workspace in VS Code, then refresh."
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:299 crates/toolbox-ui/ui/main.slint:955
-#: crates/toolbox-ui/ui/launcher.slint:299 crates/toolbox-ui/ui/main.slint:955
-msgctxt "ui.action.open_settings"
-msgid "Open settings"
-msgstr ""
-
-#: crates/toolbox-ui/ui/launcher.slint:299 crates/toolbox-ui/ui/main.slint:862
-#: crates/toolbox-ui/ui/launcher.slint:299 crates/toolbox-ui/ui/main.slint:862 crates/toolbox-ui/ui/main.slint:1021
+#: crates/toolbox-ui/ui/launcher.slint:183
+#: crates/toolbox-ui/ui/launcher.slint:183 crates/toolbox-ui/ui/main.slint:863
+#: crates/toolbox-ui/ui/launcher.slint:183 crates/toolbox-ui/ui/main.slint:863 crates/toolbox-ui/ui/main.slint:1022
+#: crates/toolbox-ui/ui/launcher.slint:183 crates/toolbox-ui/ui/main.slint:863 crates/toolbox-ui/ui/main.slint:1022
 msgctxt "ui.action.clear_search"
 msgid "Clear search"
 msgstr ""
 
-#: crates/toolbox-ui/ui/launcher.slint:299
-#: crates/toolbox-ui/ui/launcher.slint:299 crates/toolbox-ui/ui/main.slint:955
+#: crates/toolbox-ui/ui/launcher.slint:192
+msgctxt "ui.launcher.selected_result_and_match_count"
+msgid "Selected result and match count"
+msgstr ""
+
+#: crates/toolbox-ui/ui/launcher.slint:218
+msgctxt "ui.launcher.recent_heading"
+msgid "Recent projects"
+msgstr ""
+
+#: crates/toolbox-ui/ui/launcher.slint:218
+msgctxt "ui.launcher.results_heading"
+msgid "Search results"
+msgstr ""
+
+#: crates/toolbox-ui/ui/launcher.slint:320 crates/toolbox-ui/ui/main.slint:911
+msgctxt "ui.launcher.remote"
+msgid "Remote"
+msgstr ""
+
+#: crates/toolbox-ui/ui/launcher.slint:350 crates/toolbox-ui/ui/main.slint:156
+#: crates/toolbox-ui/ui/launcher.slint:350 crates/toolbox-ui/ui/main.slint:156
+#: crates/toolbox-ui/ui/launcher.slint:350 crates/toolbox-ui/ui/main.slint:156
+msgctxt "ui.status.connecting"
+msgid "Connecting…"
+msgstr ""
+
+#: crates/toolbox-ui/ui/launcher.slint:350 crates/toolbox-ui/ui/main.slint:945
+msgctxt "ui.projects.disabled"
+msgid "Recent projects is turned off"
+msgstr ""
+
+#: crates/toolbox-ui/ui/launcher.slint:350 crates/toolbox-ui/ui/main.slint:945
+msgctxt "ui.projects.read_failed"
+msgid "Couldn't read recent projects"
+msgstr ""
+
+#: crates/toolbox-ui/ui/launcher.slint:350 crates/toolbox-ui/ui/main.slint:945
+msgctxt "ui.projects.no_matches"
+msgid "No matching projects"
+msgstr ""
+
+#: crates/toolbox-ui/ui/launcher.slint:350
+msgctxt "ui.projects.empty"
+msgid "No recent projects yet"
+msgstr ""
+
+#: crates/toolbox-ui/ui/launcher.slint:357
+msgctxt "ui.launcher.enable_hint"
+msgid "Open Settings to enable this module."
+msgstr ""
+
+#: crates/toolbox-ui/ui/launcher.slint:357
+msgctxt "ui.launcher.search_hint"
+msgid "Try a project name or part of its path."
+msgstr ""
+
+#: crates/toolbox-ui/ui/launcher.slint:357
+msgctxt "ui.launcher.empty_hint"
+msgid "Open a folder or workspace in VS Code, then refresh."
+msgstr ""
+
+#: crates/toolbox-ui/ui/launcher.slint:367 crates/toolbox-ui/ui/main.slint:956
+#: crates/toolbox-ui/ui/launcher.slint:367 crates/toolbox-ui/ui/main.slint:956
+msgctxt "ui.action.open_settings"
+msgid "Open settings"
+msgstr ""
+
+#: crates/toolbox-ui/ui/launcher.slint:367
+#: crates/toolbox-ui/ui/launcher.slint:367 crates/toolbox-ui/ui/main.slint:956
 msgctxt "ui.action.refresh_projects"
 msgid "Refresh projects"
 msgstr ""
 
-#: crates/toolbox-ui/ui/launcher.slint:319
+#: crates/toolbox-ui/ui/launcher.slint:397
 msgctxt "ui.launcher.hide_details"
 msgid "Hide project details"
 msgstr ""
 
-#: crates/toolbox-ui/ui/launcher.slint:329
+#: crates/toolbox-ui/ui/launcher.slint:415
 msgctxt "ui.launcher.full_path"
 msgid "Full project path"
 msgstr ""
 
-#: crates/toolbox-ui/ui/launcher.slint:353
+#: crates/toolbox-ui/ui/launcher.slint:453
 msgctxt "ui.launcher.opening_in_vs_code"
 msgid "Opening in VS Code…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/launcher.slint:353
+#: crates/toolbox-ui/ui/launcher.slint:453
 msgctxt "ui.launcher.updating"
 msgid "Updating…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/launcher.slint:365 crates/toolbox-ui/ui/main.slint:984
+#: crates/toolbox-ui/ui/launcher.slint:465 crates/toolbox-ui/ui/main.slint:985
 msgctxt "ui.action.open"
 msgid "Open"
 msgstr ""
 
-#: crates/toolbox-ui/ui/launcher.slint:368
+#: crates/toolbox-ui/ui/launcher.slint:468
+#: crates/toolbox-ui/ui/launcher.slint:468
 msgctxt "ui.launcher.dismiss"
 msgid "Dismiss"
 msgstr ""
 
-#: crates/toolbox-ui/ui/launcher.slint:375
+#: crates/toolbox-ui/ui/launcher.slint:475
 msgctxt "ui.launcher.details"
 msgid "Project details · Alt+Enter"
 msgstr ""
@@ -979,182 +968,182 @@ msgid ""
 "grid."
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:553
+#: crates/toolbox-ui/ui/link-page.slint:556
 msgctxt "ui.link.listen_host_field"
 msgid "Listen IP"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:559
+#: crates/toolbox-ui/ui/link-page.slint:565
 msgctxt "ui.link.hub_address_field"
 msgid "Hub address"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:565
+#: crates/toolbox-ui/ui/link-page.slint:571
 msgctxt "ui.link.field_clip_port"
 msgid "Clipboard port"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:571
+#: crates/toolbox-ui/ui/link-page.slint:577
 msgctxt "ui.link.field_kvm_port"
 msgid "KVM port"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:577
-#: crates/toolbox-ui/ui/link-page.slint:577
+#: crates/toolbox-ui/ui/link-page.slint:583
+#: crates/toolbox-ui/ui/link-page.slint:583
 msgctxt "ui.link.discovery_title"
 msgid "LAN auto-discovery"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:578
+#: crates/toolbox-ui/ui/link-page.slint:584
 msgctxt "ui.link.discovery_hint"
 msgid ""
 "Use HMAC-authenticated UDP beacons so clients automatically follow Hub DHCP "
 "IP changes."
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:583
+#: crates/toolbox-ui/ui/link-page.slint:589
 msgctxt "ui.link.capabilities_title"
 msgid "Sub-modules (KVM / Clipboard)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:584
+#: crates/toolbox-ui/ui/link-page.slint:590
 msgctxt "ui.link.capabilities_hint"
 msgid ""
 "Enable keyboard & mouse sharing and star-hub clipboard sync independently."
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:590
+#: crates/toolbox-ui/ui/link-page.slint:596
 msgctxt "ui.link.kvm_short"
 msgid "KVM"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:595
+#: crates/toolbox-ui/ui/link-page.slint:601
 msgctxt "ui.link.clipboard_short"
 msgid "Clipboard"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:602
+#: crates/toolbox-ui/ui/link-page.slint:608
 msgctxt "ui.link.limit_title"
 msgid "Clipboard max file transfer"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:603
+#: crates/toolbox-ui/ui/link-page.slint:609
 msgctxt "ui.link.limit_hint"
 msgid ""
 "Text, HTML and images push immediately. Files up to this limit transfer on "
 "demand when pasted."
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:619
+#: crates/toolbox-ui/ui/link-page.slint:625
 msgctxt "ui.link.edge_guard_section"
 msgid "Edge switching guard"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:620
+#: crates/toolbox-ui/ui/link-page.slint:626
 msgctxt "ui.link.edge_guard_hint"
 msgid ""
 "Optional delay or double-tap before switching screens, plus dead-zone pixels "
 "ignored at screen corners."
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:626
+#: crates/toolbox-ui/ui/link-page.slint:632
 msgctxt "ui.link.field_switch_delay"
 msgid "Switch delay"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:632
+#: crates/toolbox-ui/ui/link-page.slint:638
 msgctxt "ui.link.field_double_tap"
 msgid "Double-tap window"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:638
+#: crates/toolbox-ui/ui/link-page.slint:644
 msgctxt "ui.link.field_corner_dead"
 msgid "Corner dead-zone"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:647
+#: crates/toolbox-ui/ui/link-page.slint:653
 msgctxt "ui.link.hotkeys_section"
 msgid "In-stream KVM hotkeys"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:648
+#: crates/toolbox-ui/ui/link-page.slint:654
 msgctxt "ui.link.hotkeys_hint"
 msgid ""
 "In-stream hotkeys processed on the Hub so you can lock to one PC, cycle, or "
 "force return immediately."
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:654
+#: crates/toolbox-ui/ui/link-page.slint:660
 msgctxt "ui.link.field_lock_hotkey"
 msgid "Lock to screen"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:660
+#: crates/toolbox-ui/ui/link-page.slint:666
 msgctxt "ui.link.field_cycle_hotkey"
 msgid "Cycle next screen"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:666
+#: crates/toolbox-ui/ui/link-page.slint:672
 msgctxt "ui.link.field_emergency_hotkey"
 msgid "Emergency return"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:678
+#: crates/toolbox-ui/ui/link-page.slint:684
 msgctxt "ui.link.prevent_sleep_title"
 msgid "Prevent display sleep"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:679
+#: crates/toolbox-ui/ui/link-page.slint:685
 msgctxt "ui.link.prevent_sleep_hint"
 msgid "Keep connected screens awake while KVM control is active."
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:684
+#: crates/toolbox-ui/ui/link-page.slint:690
 msgctxt "ui.link.wake_on_enter_title"
 msgid "Wake screen on cursor enter"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:685
+#: crates/toolbox-ui/ui/link-page.slint:691
 msgctxt "ui.link.wake_on_enter_hint"
 msgid ""
 "Send a subtle wake nudge when the cursor crosses into a sleeping target "
 "machine."
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:690
+#: crates/toolbox-ui/ui/link-page.slint:696
 msgctxt "ui.link.elevated_service_title"
 msgid "Windows elevated service mode"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:691
+#: crates/toolbox-ui/ui/link-page.slint:697
 msgctxt "ui.link.elevated_service_hint"
 msgid ""
 "Delegate Windows input injection to sean-toolbox-kvm-service for Admin "
 "windows, UAC and lock screen."
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:696
+#: crates/toolbox-ui/ui/link-page.slint:702
 msgctxt "ui.link.auto_suspend_title"
 msgid "Pause during remote control"
 msgstr ""
 
-#: crates/toolbox-ui/ui/link-page.slint:697
+#: crates/toolbox-ui/ui/link-page.slint:703
 msgctxt "ui.link.auto_suspend_hint"
 msgid "Pause Link automatically while a remote-control host process is active."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:469 crates/toolbox-ui/ui/main.slint:737
+#: crates/toolbox-ui/ui/main.slint:469 crates/toolbox-ui/ui/main.slint:738
 msgctxt "ui.navigation.windows"
 msgid "Window switcher"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:472 crates/toolbox-ui/ui/main.slint:749
-#: crates/toolbox-ui/ui/main.slint:472 crates/toolbox-ui/ui/main.slint:749
+#: crates/toolbox-ui/ui/main.slint:472 crates/toolbox-ui/ui/main.slint:750
+#: crates/toolbox-ui/ui/main.slint:472 crates/toolbox-ui/ui/main.slint:750
 msgctxt "ui.navigation.link"
 msgid "Cross-machine link"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:477 crates/toolbox-ui/ui/main.slint:756
+#: crates/toolbox-ui/ui/main.slint:477 crates/toolbox-ui/ui/main.slint:757
 msgctxt "ui.navigation.status"
 msgid "Status & about"
 msgstr ""
@@ -1224,747 +1213,752 @@ msgctxt "ui.page.status_description"
 msgid "Check device capabilities, backend health, and technical diagnostics."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:703
+#: crates/toolbox-ui/ui/main.slint:704
 msgctxt "ui.sidebar.quick_jump"
 msgid "Quick jump…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:719
+#: crates/toolbox-ui/ui/main.slint:720
 msgctxt "ui.sidebar.quick_jump_tip"
 msgid "Open command palette"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:735
+#: crates/toolbox-ui/ui/main.slint:736
 msgctxt "ui.nav.group_launch"
 msgid "LAUNCH"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:742
+#: crates/toolbox-ui/ui/main.slint:743
 msgctxt "ui.nav.group_create"
 msgid "CREATE & DEV"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:748
+#: crates/toolbox-ui/ui/main.slint:749
 msgctxt "ui.nav.group_connect"
 msgid "CONNECT"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:767
-#: crates/toolbox-ui/ui/main.slint:767
+#: crates/toolbox-ui/ui/main.slint:768
+#: crates/toolbox-ui/ui/main.slint:768
 msgctxt "ui.main.on_your_device"
 msgid "On your device"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:861
+#: crates/toolbox-ui/ui/main.slint:862
 msgctxt "ui.main.search_projects_by_name_or_path"
 msgid "Search projects by name or path…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:876
+#: crates/toolbox-ui/ui/main.slint:877
 msgctxt "ui.main.recently_opened"
 msgid "RECENTLY OPENED"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:876
+#: crates/toolbox-ui/ui/main.slint:877
 msgctxt "ui.main.search_results"
 msgid "SEARCH RESULTS"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:879 crates/toolbox-ui/ui/skills.slint:436
+#: crates/toolbox-ui/ui/main.slint:880 crates/toolbox-ui/ui/skills.slint:436
 msgctxt "ui.action.refresh"
 msgid "Refresh"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:944
+#: crates/toolbox-ui/ui/main.slint:945
 msgctxt "ui.main.connecting_to_your_toolbox"
 msgid "Connecting to your toolbox"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:944
+#: crates/toolbox-ui/ui/main.slint:945
 msgctxt "ui.main.loading_your_projects"
 msgid "Loading your projects"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:944
+#: crates/toolbox-ui/ui/main.slint:945
 msgctxt "ui.main.your_next_project_starts_here"
 msgid "Your next project starts here"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:948
+#: crates/toolbox-ui/ui/main.slint:949
 msgctxt "ui.projects.enable_hint"
 msgid "Enable recent projects in Settings to get started."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:948
+#: crates/toolbox-ui/ui/main.slint:949
 msgctxt "ui.projects.search_hint"
 msgid "Try a shorter name or part of a project path."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:948
+#: crates/toolbox-ui/ui/main.slint:949
 msgctxt "ui.projects.empty_hint"
 msgid "Open a folder or workspace in VS Code, then refresh this list."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:971
+#: crates/toolbox-ui/ui/main.slint:972
 msgctxt "ui.main.updating"
 msgid "Updating…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:971
+#: crates/toolbox-ui/ui/main.slint:972
 msgctxt "ui.main.vs_code_history_stored_locally"
 msgid "VS Code history · stored locally"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:989
+#: crates/toolbox-ui/ui/main.slint:990
 msgctxt "ui.main.opening"
 msgid "Opening…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:989
+#: crates/toolbox-ui/ui/main.slint:990
 msgctxt "ui.main.open_in_vs_code"
 msgid "Open in VS Code"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1007
+#: crates/toolbox-ui/ui/main.slint:1008
 msgctxt "ui.profiles.disabled_hint"
 msgid "Window switching is turned off. Your app configurations are kept."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1017 crates/toolbox-ui/ui/main.slint:1062
+#: crates/toolbox-ui/ui/main.slint:1018 crates/toolbox-ui/ui/main.slint:1063
 msgctxt "ui.main.add_application"
 msgid "Add application"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1020
+#: crates/toolbox-ui/ui/main.slint:1021
 msgctxt "ui.profiles.search"
 msgid "Find an app…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1026 crates/toolbox-ui/ui/main.slint:1032
+#: crates/toolbox-ui/ui/main.slint:1027 crates/toolbox-ui/ui/main.slint:1033
 msgctxt "ui.main.applications"
 msgid "APPLICATIONS"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1043
+#: crates/toolbox-ui/ui/main.slint:1044
 msgctxt "ui.profiles.no_matches"
 msgid "No matching apps. Try a name or shortcut."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1043
+#: crates/toolbox-ui/ui/main.slint:1044
 msgctxt "ui.profiles.empty_hint"
 msgid "No applications yet. Add one to create your first shortcut."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1060
+#: crates/toolbox-ui/ui/main.slint:1061
 msgctxt "ui.profiles.select_title"
 msgid "Choose an application"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1061
+#: crates/toolbox-ui/ui/main.slint:1062
 msgctxt "ui.profiles.select_hint"
 msgid ""
 "Select an app to edit its shortcut and window behavior, or add a new app."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1070
+#: crates/toolbox-ui/ui/main.slint:1071
 msgctxt "ui.main.new_application"
 msgid "New application"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1071
+#: crates/toolbox-ui/ui/main.slint:1072
 msgctxt "ui.main.unsaved"
 msgid "Unsaved"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1071
+#: crates/toolbox-ui/ui/main.slint:1072
 msgctxt "ui.main.saved"
 msgid "Saved"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1073
+#: crates/toolbox-ui/ui/main.slint:1074
 msgctxt "ui.profiles.test_saved"
 msgid "Test saved"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1077
+#: crates/toolbox-ui/ui/main.slint:1078
 msgctxt "ui.profiles.test_hint"
 msgid "Runs the saved app configuration. Unsaved changes stay in the editor."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1077
+#: crates/toolbox-ui/ui/main.slint:1078
 msgctxt "ui.profiles.test_unavailable"
 msgid "Save and enable this app for the current operating system to test it."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1089 crates/toolbox-ui/ui/main.slint:1095
+#: crates/toolbox-ui/ui/main.slint:1090 crates/toolbox-ui/ui/main.slint:1096
 msgctxt "ui.profiles.program"
 msgid "Program"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1095 crates/toolbox-ui/ui/main.slint:1243
+#: crates/toolbox-ui/ui/main.slint:1096 crates/toolbox-ui/ui/main.slint:1244
 msgctxt "ui.main.choose_a_program"
 msgid "Choose a program…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1096 crates/toolbox-ui/ui/main.slint:1252
-#: crates/toolbox-ui/ui/main.slint:1096 crates/toolbox-ui/ui/main.slint:1252
-#: crates/toolbox-ui/ui/main.slint:1096 crates/toolbox-ui/ui/main.slint:1252
-#: crates/toolbox-ui/ui/main.slint:1096 crates/toolbox-ui/ui/main.slint:1252
+#: crates/toolbox-ui/ui/main.slint:1097 crates/toolbox-ui/ui/main.slint:1253
+#: crates/toolbox-ui/ui/main.slint:1097 crates/toolbox-ui/ui/main.slint:1253
+#: crates/toolbox-ui/ui/main.slint:1097 crates/toolbox-ui/ui/main.slint:1253
+#: crates/toolbox-ui/ui/main.slint:1097 crates/toolbox-ui/ui/main.slint:1253
 msgctxt "ui.action.browse"
 msgid "Browse"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1104 crates/toolbox-ui/ui/main.slint:1105
+#: crates/toolbox-ui/ui/main.slint:1105 crates/toolbox-ui/ui/main.slint:1106
 msgctxt "ui.main.display_name"
 msgid "Display name"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1105
+#: crates/toolbox-ui/ui/main.slint:1106
 msgctxt "ui.main.e_g_vs_code"
 msgid "e.g. VS Code"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1109 crates/toolbox-ui/ui/main.slint:1112
+#: crates/toolbox-ui/ui/main.slint:1110 crates/toolbox-ui/ui/main.slint:1113
 msgctxt "ui.main.shortcut_optional"
 msgid "Shortcut · optional"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1122
-#: crates/toolbox-ui/ui/main.slint:1122
-#: crates/toolbox-ui/ui/main.slint:1122
-#: crates/toolbox-ui/ui/main.slint:1122
-#: crates/toolbox-ui/ui/main.slint:1122
-#: crates/toolbox-ui/ui/main.slint:1122
+#: crates/toolbox-ui/ui/main.slint:1123
+#: crates/toolbox-ui/ui/main.slint:1123
+#: crates/toolbox-ui/ui/main.slint:1123
+#: crates/toolbox-ui/ui/main.slint:1123
+#: crates/toolbox-ui/ui/main.slint:1123
+#: crates/toolbox-ui/ui/main.slint:1123
 msgctxt "ui.shortcut.preparing"
 msgid "Preparing recorder…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1123
-#: crates/toolbox-ui/ui/main.slint:1123
-#: crates/toolbox-ui/ui/main.slint:1123
-#: crates/toolbox-ui/ui/main.slint:1123
-#: crates/toolbox-ui/ui/main.slint:1123
-#: crates/toolbox-ui/ui/main.slint:1123
+#: crates/toolbox-ui/ui/main.slint:1124
+#: crates/toolbox-ui/ui/main.slint:1124
+#: crates/toolbox-ui/ui/main.slint:1124
+#: crates/toolbox-ui/ui/main.slint:1124
+#: crates/toolbox-ui/ui/main.slint:1124
+#: crates/toolbox-ui/ui/main.slint:1124
 msgctxt "ui.shortcut.record_hint"
 msgid "Press a shortcut. Esc cancels; Backspace clears."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1126
+#: crates/toolbox-ui/ui/main.slint:1127
 msgctxt "ui.main.enable_this_application"
 msgid "Enable this application"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1128
+#: crates/toolbox-ui/ui/main.slint:1129
 msgctxt "ui.profiles.window_behavior"
 msgid "Window behavior"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1129
+#: crates/toolbox-ui/ui/main.slint:1130
 msgctxt "ui.quake.wezterm_enabled"
 msgid "Enable a dedicated WezTerm dropdown"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1129
+#: crates/toolbox-ui/ui/main.slint:1130
 msgctxt "ui.quake.enabled"
 msgid "Dock one window to the screen edge"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1133
+#: crates/toolbox-ui/ui/main.slint:1134
 msgctxt "ui.profiles.maximize_new"
 msgid "Maximize newly launched windows only"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1134
+#: crates/toolbox-ui/ui/main.slint:1135
 msgctxt "ui.profiles.wrap_cycle"
 msgid "Wrap to the first window at the end"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1139
+#: crates/toolbox-ui/ui/main.slint:1140
 msgctxt "ui.quake.wezterm_hint"
 msgid ""
 "Opens a dedicated window with your WezTerm shell, font and colors. Terminal "
 "tasks keep running while hidden."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1139
+#: crates/toolbox-ui/ui/main.slint:1140
 msgctxt "ui.quake.toggle_hint"
 msgid ""
 "Summon the same window with your shortcut. Press again while it is active to "
 "hide it."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1143
+#: crates/toolbox-ui/ui/main.slint:1144
 msgctxt "ui.main.top_half"
 msgid "Top half"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1144
+#: crates/toolbox-ui/ui/main.slint:1145
 msgctxt "ui.main.right_side"
 msgid "Right side"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1145
+#: crates/toolbox-ui/ui/main.slint:1146
 msgctxt "ui.main.fill_screen"
 msgid "Fill screen"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1152
+#: crates/toolbox-ui/ui/main.slint:1153
 msgctxt "ui.main.screen_edge"
 msgid "Screen edge"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1163
+#: crates/toolbox-ui/ui/main.slint:1164
 msgctxt "ui.main.alignment"
 msgid "Alignment"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1167
+#: crates/toolbox-ui/ui/main.slint:1168
 msgctxt "ui.quake.horizontal_alignment.center"
 msgid "Center"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1168
+#: crates/toolbox-ui/ui/main.slint:1169
 msgctxt "ui.quake.vertical_alignment.center"
 msgid "Center"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1179
+#: crates/toolbox-ui/ui/main.slint:1180
 msgctxt "ui.quake.width_percent"
 msgid "Width · % of work area"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1184
+#: crates/toolbox-ui/ui/main.slint:1185
 msgctxt "ui.quake.height_percent"
 msgid "Height · % of work area"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1188
+#: crates/toolbox-ui/ui/main.slint:1189
 msgctxt "ui.main.show_on_display"
 msgid "Show on display"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1190
+#: crates/toolbox-ui/ui/main.slint:1191
 msgctxt "ui.quake.always_on_top"
 msgid "Keep on top while shown"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1191
+#: crates/toolbox-ui/ui/main.slint:1192
 msgctxt "ui.quake.hide_on_blur"
 msgid "Hide when focus leaves · Windows"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1192
+#: crates/toolbox-ui/ui/main.slint:1193
 msgctxt "ui.quake.macos_hint"
 msgid ""
 "macOS supports placement through Accessibility. Keep-on-top and auto-hide "
 "are unavailable."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1192
+#: crates/toolbox-ui/ui/main.slint:1193
 msgctxt "ui.quake.linux_hint"
 msgid ""
 "Requires an X11 / EWMH desktop. Auto-hide is currently available on Windows "
 "only."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1192
+#: crates/toolbox-ui/ui/main.slint:1193
 msgctxt "ui.quake.placement_hint"
 msgid ""
 "Uses the display work area, leaving room for the taskbar. Esc stays "
 "available to your app."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1197
+#: crates/toolbox-ui/ui/main.slint:1198
 msgctxt "ui.profiles.hide_advanced"
 msgid "Hide advanced options"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1197
+#: crates/toolbox-ui/ui/main.slint:1198
 msgctxt "ui.profiles.show_advanced"
 msgid "Advanced options"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1215
+#: crates/toolbox-ui/ui/main.slint:1216
 msgctxt "ui.profiles.advanced_hint"
 msgid ""
 "Adjust matching rules and launch alternatives when automatic suggestions do "
 "not fit your app."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1220 crates/toolbox-ui/ui/main.slint:1221
+#: crates/toolbox-ui/ui/main.slint:1221 crates/toolbox-ui/ui/main.slint:1222
 msgctxt "ui.main.application_id"
 msgid "Application ID"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1225
+#: crates/toolbox-ui/ui/main.slint:1226
 msgctxt "ui.main.platform"
 msgid "Platform"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1230 crates/toolbox-ui/ui/main.slint:1231
+#: crates/toolbox-ui/ui/main.slint:1231 crates/toolbox-ui/ui/main.slint:1232
 msgctxt "ui.main.window_match"
 msgid "Window match"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1235
+#: crates/toolbox-ui/ui/main.slint:1236
 msgctxt "ui.main.launch_options"
 msgid "LAUNCH OPTIONS"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1236
+#: crates/toolbox-ui/ui/main.slint:1237
 msgctxt "ui.launch_options.order_hint"
 msgid "If the app is closed, try these locations in order."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1240
+#: crates/toolbox-ui/ui/main.slint:1241
 msgctxt "ui.main.add_candidate"
 msgid "Add candidate"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1241
+#: crates/toolbox-ui/ui/main.slint:1242
 msgctxt "ui.main.remove_candidate"
 msgid "Remove candidate"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1244 crates/toolbox-ui/ui/main.slint:1245
+#: crates/toolbox-ui/ui/main.slint:1245 crates/toolbox-ui/ui/main.slint:1246
 msgctxt "ui.main.arguments_json_array"
 msgid "Arguments · JSON array"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1246
+#: crates/toolbox-ui/ui/main.slint:1247
 msgctxt "ui.launch_options.arguments_hint"
 msgid "Use [] for no arguments; each argument is a quoted string."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1248
+#: crates/toolbox-ui/ui/main.slint:1249
 msgctxt "ui.main.working_directory_optional"
 msgid "Working directory · optional"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1251
+#: crates/toolbox-ui/ui/main.slint:1252
 msgctxt "ui.main.default_directory"
 msgid "Default directory"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1261
-#: crates/toolbox-ui/ui/main.slint:1261
-#: crates/toolbox-ui/ui/main.slint:1261
-#: crates/toolbox-ui/ui/main.slint:1261
-#: crates/toolbox-ui/ui/main.slint:1261
-#: crates/toolbox-ui/ui/main.slint:1261
+#: crates/toolbox-ui/ui/main.slint:1262
+#: crates/toolbox-ui/ui/main.slint:1262
+#: crates/toolbox-ui/ui/main.slint:1262
+#: crates/toolbox-ui/ui/main.slint:1262
+#: crates/toolbox-ui/ui/main.slint:1262
+#: crates/toolbox-ui/ui/main.slint:1262
 msgctxt "ui.action.delete"
 msgid "Delete"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1263 crates/toolbox-ui/ui/main.slint:1596
+#: crates/toolbox-ui/ui/main.slint:1264 crates/toolbox-ui/ui/main.slint:1597
 msgctxt "ui.action.discard"
 msgid "Discard"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1263
+#: crates/toolbox-ui/ui/main.slint:1264
 msgctxt "ui.profiles.close_details"
 msgid "Close"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1264 crates/toolbox-ui/ui/main.slint:1597
+#: crates/toolbox-ui/ui/main.slint:1265 crates/toolbox-ui/ui/main.slint:1598
 msgctxt "ui.status.saving"
 msgid "Saving…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1264
+#: crates/toolbox-ui/ui/main.slint:1265
 msgctxt "ui.main.save_app"
 msgid "Save app"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1516
+#: crates/toolbox-ui/ui/main.slint:1517
 msgctxt "ui.main.device_capabilities"
 msgid "DEVICE CAPABILITIES"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1519
+#: crates/toolbox-ui/ui/main.slint:1520
 msgctxt "ui.main.checking"
 msgid "Checking…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1519
+#: crates/toolbox-ui/ui/main.slint:1520
 msgctxt "ui.main.check_again"
 msgid "Check again"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1523
+#: crates/toolbox-ui/ui/main.slint:1524
 msgctxt "ui.main.window_control"
 msgid "Window control"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1523 crates/toolbox-ui/ui/main.slint:1524
-#: crates/toolbox-ui/ui/main.slint:1523 crates/toolbox-ui/ui/main.slint:1524
+#: crates/toolbox-ui/ui/main.slint:1524 crates/toolbox-ui/ui/main.slint:1525
+#: crates/toolbox-ui/ui/main.slint:1524 crates/toolbox-ui/ui/main.slint:1525
 msgctxt "ui.status.unchecked"
 msgid "Unchecked"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1524
+#: crates/toolbox-ui/ui/main.slint:1525
 msgctxt "ui.main.global_shortcuts"
 msgid "Global shortcuts"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1525
+#: crates/toolbox-ui/ui/main.slint:1526
 msgctxt "ui.main.system_tray"
 msgid "System tray"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1535
+#: crates/toolbox-ui/ui/main.slint:1536
 msgctxt "ui.main.last_action"
 msgid "LAST ACTION"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1536
+#: crates/toolbox-ui/ui/main.slint:1537
 msgctxt "ui.main.no_actions_recorded_yet"
 msgid "No actions recorded yet."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1543
+#: crates/toolbox-ui/ui/main.slint:1544
 msgctxt "ui.main.needs_your_attention"
 msgid "Needs your attention"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1551
+#: crates/toolbox-ui/ui/main.slint:1552
 msgctxt "ui.main.last_interface_error"
 msgid "Last interface error"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1556
+#: crates/toolbox-ui/ui/main.slint:1557
 msgctxt "ui.main.hide_technical_details"
 msgid "Hide technical details"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1556
+#: crates/toolbox-ui/ui/main.slint:1557
 msgctxt "ui.main.show_technical_details"
 msgid "Show technical details"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1575
+#: crates/toolbox-ui/ui/main.slint:1576
 msgctxt "ui.about.description"
 msgid "An independent, local-first personal toolbox."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1578
+#: crates/toolbox-ui/ui/main.slint:1579
 msgctxt "ui.main.project_licenses"
 msgid "Project & licenses"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1579
+#: crates/toolbox-ui/ui/main.slint:1580
 msgctxt "ui.main.slint_website"
 msgid "Slint website"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1595
+#: crates/toolbox-ui/ui/main.slint:1596
 msgctxt "ui.main.you_have_unsaved_changes"
 msgid "You have unsaved changes"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1597
+#: crates/toolbox-ui/ui/main.slint:1598
 msgctxt "ui.main.save_settings"
 msgid "Save settings"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1611 crates/toolbox-ui/ui/skills.slint:577
-#: crates/toolbox-ui/ui/main.slint:1611 crates/toolbox-ui/ui/skills.slint:577
+#: crates/toolbox-ui/ui/main.slint:1612 crates/toolbox-ui/ui/skills.slint:577
+#: crates/toolbox-ui/ui/main.slint:1612 crates/toolbox-ui/ui/skills.slint:577
 msgctxt "ui.action.details"
 msgid "Details"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1644
+#: crates/toolbox-ui/ui/main.slint:1645
 msgctxt "ui.main.review_your_import"
 msgid "Review your import"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1645
+#: crates/toolbox-ui/ui/main.slint:1646
 msgctxt "ui.import.review_hint"
 msgid "Review the applications below before applying changes."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1648
+#: crates/toolbox-ui/ui/main.slint:1649
 msgctxt "ui.import.merge_hint"
 msgid ""
 "Merge replaces matching app IDs. Replace removes the existing app list; JSON "
 "also replaces settings. No application is launched."
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1654
+#: crates/toolbox-ui/ui/main.slint:1653
+#: crates/toolbox-ui/ui/main.slint:1653
+#: crates/toolbox-ui/ui/main.slint:1653
+#: crates/toolbox-ui/ui/main.slint:1653
+#: crates/toolbox-ui/ui/main.slint:1653
+#: crates/toolbox-ui/ui/main.slint:1653
+msgctxt "ui.action.cancel"
+msgid "Cancel"
+msgstr ""
+
+#: crates/toolbox-ui/ui/main.slint:1655
 msgctxt "ui.main.replace_all"
 msgid "Replace all"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1654
+#: crates/toolbox-ui/ui/main.slint:1655
 msgctxt "ui.main.replace_app_list"
 msgid "Replace app list"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1655
+#: crates/toolbox-ui/ui/main.slint:1656
 msgctxt "ui.main.merge_apps"
 msgid "Merge apps"
 msgstr ""
 
-#: crates/toolbox-ui/ui/main.slint:1703
+#: crates/toolbox-ui/ui/main.slint:1704
 msgctxt "ui.dialog.file_chooser_hint"
 msgid "Continue in the file chooser"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:157
+#: crates/toolbox-ui/ui/memo-panel.slint:131
 msgctxt "ui.memo.untitled_image"
 msgid "Image memo"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:167
+#: crates/toolbox-ui/ui/memo-panel.slint:143
 msgctxt "ui.memo.copied_badge"
 msgid "✓ Copied"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:177
-#: crates/toolbox-ui/ui/memo-panel.slint:177
-#: crates/toolbox-ui/ui/memo-panel.slint:177
-#: crates/toolbox-ui/ui/memo-panel.slint:177
+#: crates/toolbox-ui/ui/memo-panel.slint:153
+#: crates/toolbox-ui/ui/memo-panel.slint:153
+#: crates/toolbox-ui/ui/memo-panel.slint:153
+#: crates/toolbox-ui/ui/memo-panel.slint:153
 msgctxt "ui.memo.kind_image"
 msgid "Image"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:187
-#: crates/toolbox-ui/ui/memo-panel.slint:187
+#: crates/toolbox-ui/ui/memo-panel.slint:161
+#: crates/toolbox-ui/ui/memo-panel.slint:161
 msgctxt "ui.memo.action_paste"
 msgid "Paste"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:193
+#: crates/toolbox-ui/ui/memo-panel.slint:167
 msgctxt "ui.memo.row_append"
 msgid "+Clip"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:264
-#: crates/toolbox-ui/ui/memo-panel.slint:264
+#: crates/toolbox-ui/ui/memo-panel.slint:238
+#: crates/toolbox-ui/ui/memo-panel.slint:238
 msgctxt "ui.memo.line_copy"
 msgid "Copy"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:326
+#: crates/toolbox-ui/ui/memo-panel.slint:300
 msgctxt "ui.memo.new_title"
 msgid "New memo"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:326
+#: crates/toolbox-ui/ui/memo-panel.slint:300
 msgctxt "ui.memo.edit_title"
 msgid "Edit memo"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:334
+#: crates/toolbox-ui/ui/memo-panel.slint:311
 msgctxt "ui.memo.fill_clipboard"
 msgid "From clipboard"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:342
-#: crates/toolbox-ui/ui/memo-panel.slint:342
-#: crates/toolbox-ui/ui/memo-panel.slint:342
+#: crates/toolbox-ui/ui/memo-panel.slint:320
+#: crates/toolbox-ui/ui/memo-panel.slint:320
+#: crates/toolbox-ui/ui/memo-panel.slint:320
 msgctxt "ui.memo.kind_text"
 msgid "Text"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:347
-#: crates/toolbox-ui/ui/memo-panel.slint:347
-#: crates/toolbox-ui/ui/memo-panel.slint:347
+#: crates/toolbox-ui/ui/memo-panel.slint:321
+#: crates/toolbox-ui/ui/memo-panel.slint:321
+#: crates/toolbox-ui/ui/memo-panel.slint:321
 msgctxt "ui.memo.kind_code"
 msgid "Code"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:367
+#: crates/toolbox-ui/ui/memo-panel.slint:337
 msgctxt "ui.memo.title_placeholder"
 msgid "Note / title (optional for text, recommended for images)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:392
+#: crates/toolbox-ui/ui/memo-panel.slint:371
 msgctxt "ui.memo.image_empty"
 msgid "Paste an image from clipboard or choose a PNG/JPEG file"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:401
+#: crates/toolbox-ui/ui/memo-panel.slint:381
 msgctxt "ui.memo.pick_image"
 msgid "Choose image…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:405
+#: crates/toolbox-ui/ui/memo-panel.slint:386
 msgctxt "ui.memo.paste_image"
 msgid "Use clipboard image"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:415
+#: crates/toolbox-ui/ui/memo-panel.slint:395
 msgctxt "ui.memo.tags_placeholder"
 msgid "Tags (comma or space separated, e.g. work, address)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:420
+#: crates/toolbox-ui/ui/memo-panel.slint:400
 msgctxt "ui.memo.flag_pin"
 msgid "Pin"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:421
+#: crates/toolbox-ui/ui/memo-panel.slint:401
 msgctxt "ui.memo.flag_sensitive"
 msgid "Sensitive"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:422
+#: crates/toolbox-ui/ui/memo-panel.slint:402
 msgctxt "ui.memo.flag_local_only"
 msgid "Local only"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:424
+#: crates/toolbox-ui/ui/memo-panel.slint:404
 msgctxt "ui.memo.flag_template"
 msgid "Template {{...}}"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:437
+#: crates/toolbox-ui/ui/memo-panel.slint:418
 msgctxt "ui.memo.template_hint"
 msgid "Supports {{date}}, {{time}}, {{datetime}}, {{clipboard}}"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:442
+#: crates/toolbox-ui/ui/memo-panel.slint:425
 msgctxt "ui.memo.cancel"
 msgid "Cancel"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:446
+#: crates/toolbox-ui/ui/memo-panel.slint:430
 msgctxt "ui.memo.save"
 msgid "Save"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:468
+#: crates/toolbox-ui/ui/memo-panel.slint:457
 msgctxt "ui.memo.empty_trash"
 msgid "Trash is empty"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:469
+#: crates/toolbox-ui/ui/memo-panel.slint:458
 msgctxt "ui.memo.empty_preview"
 msgid "Select a memo to preview, or press Ctrl+N to create one"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:483
+#: crates/toolbox-ui/ui/memo-panel.slint:473
 msgctxt "ui.memo.untitled"
 msgid "Untitled memo"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:495
+#: crates/toolbox-ui/ui/memo-panel.slint:487
 msgctxt "ui.memo.action_copy"
 msgid "Copy"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:504
-msgctxt "ui.memo.action_terminal_paste"
-msgid "Terminal"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:508
+#: crates/toolbox-ui/ui/memo-panel.slint:502
 msgctxt "ui.memo.action_unpin"
 msgid "Unpin"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:508
+#: crates/toolbox-ui/ui/memo-panel.slint:503
 msgctxt "ui.memo.action_pin"
 msgid "Pin"
 msgstr ""
@@ -1974,212 +1968,224 @@ msgctxt "ui.memo.action_edit"
 msgid "Edit"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:516
-msgctxt "ui.memo.action_delete"
-msgid "Delete"
+#: crates/toolbox-ui/ui/memo-panel.slint:522
+#: crates/toolbox-ui/ui/memo-panel.slint:522
+msgctxt "ui.memo.more_actions"
+msgid "More actions"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:524
+#: crates/toolbox-ui/ui/memo-panel.slint:531
 msgctxt "ui.memo.action_restore"
 msgid "Restore"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:529
+#: crates/toolbox-ui/ui/memo-panel.slint:537
 msgctxt "ui.memo.action_purge"
 msgid "Delete permanently"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:545
+#: crates/toolbox-ui/ui/memo-panel.slint:564
 msgctxt "ui.memo.badge_pinned"
 msgid "Pinned"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:546
+#: crates/toolbox-ui/ui/memo-panel.slint:568
 msgctxt "ui.memo.badge_sensitive"
 msgid "Sensitive"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:547
+#: crates/toolbox-ui/ui/memo-panel.slint:572
 msgctxt "ui.memo.badge_local"
 msgid "Local only"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:548
+#: crates/toolbox-ui/ui/memo-panel.slint:576
 msgctxt "ui.memo.badge_template"
 msgid "Template"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:564
-msgctxt "ui.memo.copy_append"
-msgid "+ Append copy"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:568
-msgctxt "ui.memo.copy_single_line"
-msgid "Single line"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:572
-msgctxt "ui.memo.copy_markdown"
-msgid "Code block"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:576
-msgctxt "ui.memo.copy_raw"
-msgid "Raw template"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:580
-msgctxt "ui.memo.copy_image_path"
-msgid "Copy file path"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:586
-msgctxt "ui.memo.mode_click_line"
-msgid "Line click"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:587
-msgctxt "ui.memo.mode_free_select"
-msgid "Select text"
-msgstr ""
-
-#: crates/toolbox-ui/ui/memo-panel.slint:609
+#: crates/toolbox-ui/ui/memo-panel.slint:606
 msgctxt "ui.memo.sensitive_masked"
 msgid ""
 "Sensitive content is hidden. Pasting still outputs the plain content and "
 "skips cross-machine clipboard sync."
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:615
+#: crates/toolbox-ui/ui/memo-panel.slint:613
 msgctxt "ui.memo.reveal"
 msgid "Reveal content"
 msgstr ""
 
 #: crates/toolbox-ui/ui/memo-panel.slint:664
+msgctxt "ui.memo.mode_click_line"
+msgid "Line click"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:665
+msgctxt "ui.memo.mode_free_select"
+msgid "Select text"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:672
 msgctxt "ui.memo.hide_sensitive"
 msgid "Hide"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:693
+#: crates/toolbox-ui/ui/memo-panel.slint:700
+msgctxt "ui.memo.action_terminal_paste"
+msgid "Terminal"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:707
+msgctxt "ui.memo.copy_append"
+msgid "+ Append copy"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:713
+msgctxt "ui.memo.copy_single_line"
+msgid "Single line"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:719
+msgctxt "ui.memo.copy_markdown"
+msgid "Code block"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:725
+msgctxt "ui.memo.copy_raw"
+msgid "Raw template"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:731
+msgctxt "ui.memo.copy_image_path"
+msgid "Copy file path"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:741
+msgctxt "ui.memo.action_delete"
+msgid "Delete"
+msgstr ""
+
+#: crates/toolbox-ui/ui/memo-panel.slint:777
 msgctxt "ui.memo.search_placeholder"
 msgid "Search title, content, #tag, or pinyin…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:708
+#: crates/toolbox-ui/ui/memo-panel.slint:800
 msgctxt "ui.memo.new_btn"
 msgid "+ New"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:733
+#: crates/toolbox-ui/ui/memo-panel.slint:829
 msgctxt "ui.memo.quick_save_clip"
 msgid "Quick save (Ctrl+D)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:738
+#: crates/toolbox-ui/ui/memo-panel.slint:835
 msgctxt "ui.memo.edit_save_clip"
 msgid "Edit & save"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:786
+#: crates/toolbox-ui/ui/memo-panel.slint:889
 msgctxt "ui.memo.empty_trash_list"
 msgid "No deleted memos"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:787
+#: crates/toolbox-ui/ui/memo-panel.slint:890
 msgctxt "ui.memo.empty_list"
 msgid "No matching memos"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:877
+#: crates/toolbox-ui/ui/memo-panel.slint:986
 msgctxt "ui.memo.undo"
 msgid "Undo"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:897
+#: crates/toolbox-ui/ui/memo-panel.slint:1006
 msgctxt "ui.memo.panel_hints"
 msgid ""
 "Click Copy · Double-click/Enter Paste · Shift+Enter Terminal · "
 "Ctrl+Shift+C Copy · Alt+1–9 Quick paste · Esc Close"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:907
-#: crates/toolbox-ui/ui/memo-panel.slint:907
+#: crates/toolbox-ui/ui/memo-panel.slint:1016
+#: crates/toolbox-ui/ui/memo-panel.slint:1016
 msgctxt "ui.memo.syncing"
 msgid "Syncing…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:918
+#: crates/toolbox-ui/ui/memo-panel.slint:1027
 msgctxt "ui.memo.panel_title"
 msgid "Sean Toolbox · Memo Quick-Paste"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:1073
+#: crates/toolbox-ui/ui/memo-panel.slint:1195
 msgctxt "ui.memo.window_restore"
 msgid "Restore size"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:1074
+#: crates/toolbox-ui/ui/memo-panel.slint:1196
 msgctxt "ui.memo.window_expand"
 msgid "Larger"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memo-panel.slint:1078
+#: crates/toolbox-ui/ui/memo-panel.slint:1205
 msgctxt "ui.memo.open_manager"
 msgid "Manage"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memos-page.slint:43
+#: crates/toolbox-ui/ui/memos-page.slint:56
 msgctxt "ui.memo.tab_workspace"
 msgid "Workspace"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memos-page.slint:44
+#: crates/toolbox-ui/ui/memos-page.slint:57
+#: crates/toolbox-ui/ui/memos-page.slint:57
 msgctxt "ui.memo.tab_sync_settings"
 msgid "Sync & Settings"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memos-page.slint:58
+#: crates/toolbox-ui/ui/memos-page.slint:72
 msgctxt "ui.memo.back_to_active"
 msgid "Active memos"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memos-page.slint:59
+#: crates/toolbox-ui/ui/memos-page.slint:73
 msgctxt "ui.memo.view_trash"
 msgid "Trash ({0})"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memos-page.slint:66
+#: crates/toolbox-ui/ui/memos-page.slint:80
 msgctxt "ui.memo.empty_trash_btn"
 msgid "Empty trash"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memos-page.slint:75
+#: crates/toolbox-ui/ui/memos-page.slint:89
 msgctxt "ui.memo.sort_frecency"
 msgid "Most used"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memos-page.slint:76
+#: crates/toolbox-ui/ui/memos-page.slint:90
 msgctxt "ui.memo.sort_updated"
 msgid "Recently updated"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memos-page.slint:85
+#: crates/toolbox-ui/ui/memos-page.slint:104
 msgctxt "ui.memo.sync_now"
 msgid "Sync now"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memos-page.slint:92
+#: crates/toolbox-ui/ui/memos-page.slint:192
 msgctxt "ui.memo.import_btn"
 msgid "Import"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memos-page.slint:98
+#: crates/toolbox-ui/ui/memos-page.slint:198
 msgctxt "ui.memo.export_zip_btn"
 msgid "Export ZIP"
 msgstr ""
 
-#: crates/toolbox-ui/ui/memos-page.slint:104
+#: crates/toolbox-ui/ui/memos-page.slint:204
 msgctxt "ui.memo.export_json_btn"
 msgid "Export JSON"
 msgstr ""
@@ -2326,206 +2332,236 @@ msgctxt "ui.overview.link_is_active"
 msgid "Cross-machine Link is active"
 msgstr ""
 
-#: crates/toolbox-ui/ui/pin.slint:182
+#: crates/toolbox-ui/ui/pin.slint:189
 msgctxt "ui.pin.copy"
 msgid "Copy image"
 msgstr ""
 
-#: crates/toolbox-ui/ui/pin.slint:183
+#: crates/toolbox-ui/ui/pin.slint:197
 msgctxt "ui.pin.save"
 msgid "Save as…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/pin.slint:184
+#: crates/toolbox-ui/ui/pin.slint:205
 msgctxt "ui.pin.save_memo"
 msgid "Save to memo quick-paste"
 msgstr ""
 
-#: crates/toolbox-ui/ui/pin.slint:185
+#: crates/toolbox-ui/ui/pin.slint:212
 msgctxt "ui.pin.ocr"
 msgid "OCR / QR"
 msgstr ""
 
-#: crates/toolbox-ui/ui/pin.slint:186
+#: crates/toolbox-ui/ui/pin.slint:220
 msgctxt "ui.pin.reset_zoom"
 msgid "Reset 100%"
 msgstr ""
 
-#: crates/toolbox-ui/ui/pin.slint:195
+#: crates/toolbox-ui/ui/pin.slint:238
 msgctxt "ui.pin.close"
 msgid "Close pin"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:412
+#: crates/toolbox-ui/ui/screenshot.slint:507
 msgctxt "ui.screenshot.text_placeholder"
 msgid "Type annotation…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:419
+#: crates/toolbox-ui/ui/screenshot.slint:531
 msgctxt "ui.screenshot.commit_text"
 msgid "Confirm text (Enter)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:424
-#: crates/toolbox-ui/ui/screenshot.slint:424
-#: crates/toolbox-ui/ui/screenshot.slint:424
+#: crates/toolbox-ui/ui/screenshot.slint:537
+#: crates/toolbox-ui/ui/screenshot.slint:537
+#: crates/toolbox-ui/ui/screenshot.slint:537
 msgctxt "ui.screenshot.cancel"
 msgid "Cancel (Esc)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:457
+#: crates/toolbox-ui/ui/screenshot.slint:571
 msgctxt "ui.screenshot.tip_select"
 msgid "Move / Select (1)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:458
+#: crates/toolbox-ui/ui/screenshot.slint:572
 msgctxt "ui.screenshot.tip_rect"
 msgid "Rectangle (2)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:459
+#: crates/toolbox-ui/ui/screenshot.slint:573
 msgctxt "ui.screenshot.tip_ellipse"
 msgid "Ellipse (3)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:460
+#: crates/toolbox-ui/ui/screenshot.slint:574
 msgctxt "ui.screenshot.tip_arrow"
 msgid "Arrow (4)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:461
+#: crates/toolbox-ui/ui/screenshot.slint:575
 msgctxt "ui.screenshot.tip_brush"
 msgid "Brush (5)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:462
+#: crates/toolbox-ui/ui/screenshot.slint:576
 msgctxt "ui.screenshot.tip_highlight"
 msgid "Highlighter (6)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:463
+#: crates/toolbox-ui/ui/screenshot.slint:577
 msgctxt "ui.screenshot.tip_text"
 msgid "Text (7)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:464
+#: crates/toolbox-ui/ui/screenshot.slint:578
 msgctxt "ui.screenshot.tip_mosaic"
 msgid "Mosaic / Blur (8)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:465
+#: crates/toolbox-ui/ui/screenshot.slint:579
 msgctxt "ui.screenshot.tip_step"
 msgid "Step number (9)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:469
+#: crates/toolbox-ui/ui/screenshot.slint:583
 msgctxt "ui.screenshot.tip_undo"
 msgid "Undo (Ctrl+Z)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:470
+#: crates/toolbox-ui/ui/screenshot.slint:584
 msgctxt "ui.screenshot.tip_redo"
 msgid "Redo (Ctrl+Y)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:471
+#: crates/toolbox-ui/ui/screenshot.slint:585
 msgctxt "ui.screenshot.tip_delete"
 msgid "Delete selected (Del)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:475
+#: crates/toolbox-ui/ui/screenshot.slint:589
 msgctxt "ui.screenshot.tip_ocr"
 msgid "Recognize text & QR (O)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:476
+#: crates/toolbox-ui/ui/screenshot.slint:590
 msgctxt "ui.screenshot.tip_pin"
 msgid "Pin to screen (P)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:477
+#: crates/toolbox-ui/ui/screenshot.slint:591
 msgctxt "ui.screenshot.tip_memo"
 msgid "Save to memo quick-paste (M)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:478
+#: crates/toolbox-ui/ui/screenshot.slint:592
 msgctxt "ui.screenshot.tip_quicksave"
 msgid "Quick save (Ctrl+Shift+S)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:479
+#: crates/toolbox-ui/ui/screenshot.slint:593
 msgctxt "ui.screenshot.tip_save"
 msgid "Save as… (Ctrl+S)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:484
+#: crates/toolbox-ui/ui/screenshot.slint:598
 msgctxt "ui.screenshot.tip_done"
 msgid "Copy to clipboard (Enter / Double-click)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:510
+#: crates/toolbox-ui/ui/screenshot.slint:627
 msgctxt "ui.screenshot.mosaic_pixelate"
 msgid "Pixelate"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:511
+#: crates/toolbox-ui/ui/screenshot.slint:628
 msgctxt "ui.screenshot.mosaic_blur"
 msgid "Blur"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:530
-msgctxt "ui.screenshot.size_s"
-msgid "S"
+#: crates/toolbox-ui/ui/screenshot.slint:634
+msgctxt "ui.screenshot.color_red"
+msgid "Red"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:531
-msgctxt "ui.screenshot.size_m"
-msgid "M"
-msgstr ""
-
-#: crates/toolbox-ui/ui/screenshot.slint:532
-msgctxt "ui.screenshot.size_l"
-msgid "L"
+#: crates/toolbox-ui/ui/screenshot.slint:635
+msgctxt "ui.screenshot.color_orange"
+msgid "Orange"
 msgstr ""
 
 #: crates/toolbox-ui/ui/screenshot.slint:636
+msgctxt "ui.screenshot.color_yellow"
+msgid "Yellow"
+msgstr ""
+
+#: crates/toolbox-ui/ui/screenshot.slint:637
+msgctxt "ui.screenshot.color_green"
+msgid "Green"
+msgstr ""
+
+#: crates/toolbox-ui/ui/screenshot.slint:638
+msgctxt "ui.screenshot.color_blue"
+msgid "Blue"
+msgstr ""
+
+#: crates/toolbox-ui/ui/screenshot.slint:639
+msgctxt "ui.screenshot.color_white"
+msgid "White"
+msgstr ""
+
+#: crates/toolbox-ui/ui/screenshot.slint:647
+msgctxt "ui.screenshot.size_small"
+msgid "Small stroke"
+msgstr ""
+
+#: crates/toolbox-ui/ui/screenshot.slint:648
+msgctxt "ui.screenshot.size_medium"
+msgid "Medium stroke"
+msgstr ""
+
+#: crates/toolbox-ui/ui/screenshot.slint:649
+msgctxt "ui.screenshot.size_large"
+msgid "Large stroke"
+msgstr ""
+
+#: crates/toolbox-ui/ui/screenshot.slint:788
 msgctxt "ui.screenshot.ocr_panel_title"
 msgid "Text & QR Recognition"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:649
+#: crates/toolbox-ui/ui/screenshot.slint:803
 msgctxt "ui.screenshot.ocr_model_switcher"
 msgid "OCR model"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:670
+#: crates/toolbox-ui/ui/screenshot.slint:837
 msgctxt "ui.screenshot.qr_detected"
 msgid "QR Code Detected"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:684
+#: crates/toolbox-ui/ui/screenshot.slint:851
 msgctxt "ui.screenshot.copy_qr"
 msgid "Copy QR"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:690
+#: crates/toolbox-ui/ui/screenshot.slint:857
 msgctxt "ui.screenshot.open_url"
 msgid "Open link"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:746
+#: crates/toolbox-ui/ui/screenshot.slint:913
 msgctxt "ui.screenshot.cancel_download"
 msgid "Cancel download"
 msgstr ""
 
-#: crates/toolbox-ui/ui/screenshot.slint:790
-msgctxt "ui.screenshot.copy_all_text"
-msgid "Copy text"
-msgstr ""
-
-#: crates/toolbox-ui/ui/screenshot.slint:812
+#: crates/toolbox-ui/ui/screenshot.slint:968
 msgctxt "ui.screenshot.retry_ocr"
 msgid "Retry"
+msgstr ""
+
+#: crates/toolbox-ui/ui/screenshot.slint:1002
+msgctxt "ui.screenshot.copy_all_text"
+msgid "Copy text"
 msgstr ""
 
 #: crates/toolbox-ui/ui/settings-page.slint:39
@@ -2553,271 +2589,271 @@ msgctxt "ui.settings.tab_backup"
 msgid "Config & Backup"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:208
+#: crates/toolbox-ui/ui/settings-page.slint:210
 msgctxt "ui.settings.appearance_heading"
 msgid "Appearance & Language"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:209
+#: crates/toolbox-ui/ui/settings-page.slint:211
 msgctxt "ui.settings.appearance_desc"
 msgid "Changes preview and save automatically across all windows."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:215
-#: crates/toolbox-ui/ui/settings-page.slint:215
+#: crates/toolbox-ui/ui/settings-page.slint:217
+#: crates/toolbox-ui/ui/settings-page.slint:217
 msgctxt "ui.main.language"
 msgid "Language"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:216
+#: crates/toolbox-ui/ui/settings-page.slint:218
 msgctxt "ui.settings.language_instant_hint"
 msgid "Applies immediately across menus, tray, and floating panels."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:230
+#: crates/toolbox-ui/ui/settings-page.slint:232
 msgctxt "ui.main.choose_your_theme"
 msgid "Choose your theme"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:240
+#: crates/toolbox-ui/ui/settings-page.slint:242
 msgctxt "ui.settings.accent_title"
 msgid "Accent color"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:241
+#: crates/toolbox-ui/ui/settings-page.slint:243
 msgctxt "ui.settings.accent_hint"
 msgid ""
 "Choose the highlight tone used across buttons, active states and indicators."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:245
+#: crates/toolbox-ui/ui/settings-page.slint:247
 msgctxt "ui.settings.accent_indigo"
 msgid "Indigo"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:246
+#: crates/toolbox-ui/ui/settings-page.slint:248
 msgctxt "ui.settings.accent_blue"
 msgid "Blue"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:247
+#: crates/toolbox-ui/ui/settings-page.slint:249
 msgctxt "ui.settings.accent_emerald"
 msgid "Emerald"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:248
+#: crates/toolbox-ui/ui/settings-page.slint:250
 msgctxt "ui.settings.accent_amber"
 msgid "Amber"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:249
+#: crates/toolbox-ui/ui/settings-page.slint:251
 msgctxt "ui.settings.accent_rose"
 msgid "Rose"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:250
+#: crates/toolbox-ui/ui/settings-page.slint:252
 msgctxt "ui.settings.accent_mono"
 msgid "Monochrome"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:257
+#: crates/toolbox-ui/ui/settings-page.slint:259
 msgctxt "ui.settings.density_title"
 msgid "Interface density"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:258
+#: crates/toolbox-ui/ui/settings-page.slint:260
 msgctxt "ui.settings.density_hint"
 msgid ""
 "Compact mode trims row padding and control height to show more content at "
 "once."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:261
+#: crates/toolbox-ui/ui/settings-page.slint:263
 msgctxt "ui.settings.density_comfortable"
 msgid "Comfortable"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:262
+#: crates/toolbox-ui/ui/settings-page.slint:264
 msgctxt "ui.settings.density_compact"
 msgid "Compact"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:272
+#: crates/toolbox-ui/ui/settings-page.slint:274
 msgctxt "ui.settings.system_heading"
 msgid "Startup, Memory & Paths"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:273
+#: crates/toolbox-ui/ui/settings-page.slint:275
 msgctxt "ui.settings.system_desc"
 msgid "Control resident startup, idle UI unloading, and VS Code detection."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:279
-#: crates/toolbox-ui/ui/settings-page.slint:279
+#: crates/toolbox-ui/ui/settings-page.slint:281
+#: crates/toolbox-ui/ui/settings-page.slint:281
 msgctxt "ui.main.launch_at_sign_in"
 msgid "Launch at sign-in"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:280
+#: crates/toolbox-ui/ui/settings-page.slint:282
 msgctxt "ui.settings.autostart_hint"
 msgid "Keep your shortcuts ready when you sign in."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:285
+#: crates/toolbox-ui/ui/settings-page.slint:287
 msgctxt "ui.settings.cache_title"
 msgid "Keep the hidden launcher ready · seconds"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:286
+#: crates/toolbox-ui/ui/settings-page.slint:288
 msgctxt "ui.settings.cache_hint"
 msgid ""
 "0 uses less memory. A short delay reopens faster; closing the window "
 "releases it immediately."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:308
+#: crates/toolbox-ui/ui/settings-page.slint:310
 msgctxt "ui.main.vs_code_location"
 msgid "VS Code location"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:309
+#: crates/toolbox-ui/ui/settings-page.slint:311
 msgctxt "ui.settings.code_path_hint"
 msgid "Leave empty to locate VS Code automatically."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:315
+#: crates/toolbox-ui/ui/settings-page.slint:317
 msgctxt "ui.main.automatically_detect"
 msgid "Automatically detect"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:339
+#: crates/toolbox-ui/ui/settings-page.slint:343
 msgctxt "ui.settings.shortcuts_heading"
 msgid "Global Shortcuts Registry"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:340
+#: crates/toolbox-ui/ui/settings-page.slint:344
 msgctxt "ui.settings.shortcuts_desc"
 msgid ""
 "View and edit every module shortcut in one place. Conflicts across modules "
 "and apps are detected automatically."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:347
+#: crates/toolbox-ui/ui/settings-page.slint:351
 msgctxt "ui.settings.projects_switch_hint"
 msgid "Turning this off also releases the panel shortcut."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:361
-#: crates/toolbox-ui/ui/settings-page.slint:361
+#: crates/toolbox-ui/ui/settings-page.slint:365
+#: crates/toolbox-ui/ui/settings-page.slint:365
 msgctxt "ui.settings.screenshot_enable_hint"
 msgid "Turning this off releases the global screenshot shortcut."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:375
-#: crates/toolbox-ui/ui/settings-page.slint:375
+#: crates/toolbox-ui/ui/settings-page.slint:379
+#: crates/toolbox-ui/ui/settings-page.slint:379
 msgctxt "ui.settings.emoji_enable_hint"
 msgid "Turning this off releases the global Emoji picker shortcut."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:389
-#: crates/toolbox-ui/ui/settings-page.slint:389
+#: crates/toolbox-ui/ui/settings-page.slint:393
+#: crates/toolbox-ui/ui/settings-page.slint:393
 msgctxt "ui.settings.memos_enable_hint"
 msgid ""
 "Turning this off releases the global memo panel shortcut and pauses "
 "background Git sync."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:403
-#: crates/toolbox-ui/ui/settings-page.slint:403
+#: crates/toolbox-ui/ui/settings-page.slint:407
+#: crates/toolbox-ui/ui/settings-page.slint:407
 msgctxt "ui.settings.devtools_enable_hint"
 msgid ""
 "Turning this off releases the global DevTools shortcut. You can still open "
 "DevTools from the tray or CLI."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:421
-#: crates/toolbox-ui/ui/settings-page.slint:421
+#: crates/toolbox-ui/ui/settings-page.slint:425
+#: crates/toolbox-ui/ui/settings-page.slint:425
 msgctxt "ui.main.enable_window_switcher"
 msgid "Enable window switcher"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:422
+#: crates/toolbox-ui/ui/settings-page.slint:426
 msgctxt "ui.settings.windows_switch_hint"
 msgid "Turning this off releases every app shortcut and keeps their settings."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:427
+#: crates/toolbox-ui/ui/settings-page.slint:431
 msgctxt "ui.settings.manage_apps_count"
 msgid "Manage apps ({0})"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:441
+#: crates/toolbox-ui/ui/settings-page.slint:445
 msgctxt "ui.settings.link_hotkeys_row"
 msgid "Cross-machine KVM hotkeys"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:442
+#: crates/toolbox-ui/ui/settings-page.slint:446
 msgctxt "ui.settings.link_hotkeys_row_hint"
 msgid ""
 "Lock to screen and emergency escape keys are configured under Cross-machine "
 "link."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:448
+#: crates/toolbox-ui/ui/settings-page.slint:452
 msgctxt "ui.settings.open_link_page"
 msgid "Open cross-machine link"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:464
+#: crates/toolbox-ui/ui/settings-page.slint:468
 msgctxt "ui.settings.category.configuration"
 msgid "Configuration file"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:465
+#: crates/toolbox-ui/ui/settings-page.slint:469
 msgctxt "ui.settings.import_export_hint"
 msgid ""
 "Import a WinGuake INI or Toolbox JSON with a preview. Export backs up the "
 "configuration currently in use."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:471
+#: crates/toolbox-ui/ui/settings-page.slint:475
 msgctxt "ui.settings.import_title"
 msgid "Import configuration"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:472
+#: crates/toolbox-ui/ui/settings-page.slint:476
 msgctxt "ui.settings.import_desc"
 msgid ""
 "Preview and merge or replace from WinGuake INI or a Sean Toolbox JSON backup."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:473
+#: crates/toolbox-ui/ui/settings-page.slint:477
 msgctxt "ui.main.import"
 msgid "Import…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:477
+#: crates/toolbox-ui/ui/settings-page.slint:481
 msgctxt "ui.settings.export_title"
 msgid "Export backup"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:478
+#: crates/toolbox-ui/ui/settings-page.slint:482
 msgctxt "ui.settings.export_desc"
 msgid "Write the currently active configuration to a portable JSON file."
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:479
+#: crates/toolbox-ui/ui/settings-page.slint:483
 msgctxt "ui.main.export_json"
 msgid "Export JSON…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:483
-#: crates/toolbox-ui/ui/settings-page.slint:483
+#: crates/toolbox-ui/ui/settings-page.slint:487
+#: crates/toolbox-ui/ui/settings-page.slint:487
 msgctxt "ui.main.reload_saved"
 msgid "Reload saved"
 msgstr ""
 
-#: crates/toolbox-ui/ui/settings-page.slint:484
+#: crates/toolbox-ui/ui/settings-page.slint:488
 msgctxt "ui.settings.reload_desc"
 msgid "Re-read config.json from the resident host and discard unapplied drafts."
 msgstr ""
