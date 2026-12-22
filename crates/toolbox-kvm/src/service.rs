@@ -33,11 +33,12 @@ use toolbox_link_net::{
     read_packet_deadline, validate_device_id, write_packet_fast,
 };
 
-pub const KVM_HEARTBEAT: Duration = Duration::from_secs(5);
-pub const KVM_SILENCE_TIMEOUT: Duration = Duration::from_secs(15);
+pub const KVM_HEARTBEAT: Duration = Duration::from_secs(2);
+pub const KVM_SILENCE_TIMEOUT: Duration = Duration::from_secs(8);
 pub const KVM_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+const ACTIVE_PEER_LIVENESS_TIMEOUT: Duration = Duration::from_secs(3);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_BACKOFF: Duration = Duration::from_secs(20);
 const IDLE_POLL: Duration = Duration::from_millis(200);
 const TICK: Duration = Duration::from_millis(500);
@@ -464,6 +465,8 @@ struct KvmConnection {
     elevated: bool,
     rtt_ms: Option<u32>,
     last_ping: Instant,
+    last_rx: Instant,
+    pending_ping_since: Option<Instant>,
 }
 
 impl KvmConnection {
@@ -532,6 +535,7 @@ impl KvmConnection {
             }
         });
 
+        let now = Instant::now();
         Ok(Self {
             id,
             stream,
@@ -541,7 +545,9 @@ impl KvmConnection {
             os,
             elevated,
             rtt_ms: None,
-            last_ping: Instant::now(),
+            last_ping: now,
+            last_rx: now,
+            pending_ping_since: None,
         })
     }
 
@@ -870,7 +876,7 @@ impl HubWorker {
             }
         }
         let actions = self.router.force_return_local();
-        self.apply_actions(actions);
+        let _ = self.apply_actions(actions);
         self.backend.set_prevent_sleep(false);
         self.backend.stop();
         for (_, conn) in self.connections.drain() {
@@ -899,9 +905,10 @@ impl HubWorker {
                 self.sync_suspend();
             }
             Command::SwitchTo(target, reply) => {
-                let res = self.router.switch_to(&target).map(|actions| {
-                    self.apply_actions(actions);
+                let res = self.router.switch_to(&target).and_then(|actions| {
+                    let result = self.apply_actions(actions);
                     self.refresh_status();
+                    result
                 });
                 let _ = reply.send(res);
             }
@@ -912,7 +919,7 @@ impl HubWorker {
     fn sync_suspend(&mut self) {
         let active = self.manual_suspend || self.remote_suspend.is_some();
         let actions = self.router.set_suspended(active);
-        self.apply_actions(actions);
+        let _ = self.apply_actions(actions);
         if self.settings.kvm.prevent_sleep {
             self.backend.set_prevent_sleep(!active);
         }
@@ -921,6 +928,10 @@ impl HubWorker {
     }
 
     fn peer_connected(&mut self, stream: TcpStream, session: Session, hello: HelloMeta) {
+        if self.router.active_peer() == Some(hello.device_id.as_str()) {
+            let acts = self.router.on_peer_reconnected(&hello.device_id);
+            let _ = self.apply_actions(acts);
+        }
         if let Some(old_id) = self.device_to_conn.remove(&hello.device_id)
             && let Some(old) = self.connections.remove(&old_id)
         {
@@ -973,7 +984,11 @@ impl HubWorker {
     }
 
     fn peer_message(&mut self, conn_id: u64, msg: KvmMessage) {
-        let Some(device_id) = self.connections.get(&conn_id).map(|c| c.device_id.clone()) else {
+        let Some(device_id) = self.connections.get_mut(&conn_id).map(|c| {
+            c.last_rx = Instant::now();
+            c.pending_ping_since = None;
+            c.device_id.clone()
+        }) else {
             return;
         };
         match msg {
@@ -983,13 +998,13 @@ impl HubWorker {
             KvmMessage::LeaveRequest {
                 exit_edge,
                 norm_pos_q16,
-                ..
+                seq,
             } => {
                 let actions =
                     self.router
-                        .on_peer_leave_request(&device_id, exit_edge, norm_pos_q16, 0);
+                        .on_peer_leave_request(&device_id, exit_edge, norm_pos_q16, seq, 0);
                 if !actions.is_empty() {
-                    self.apply_actions(actions);
+                    let _ = self.apply_actions(actions);
                     self.refresh_status();
                 }
             }
@@ -1018,7 +1033,7 @@ impl HubWorker {
         if self.device_to_conn.get(&conn.device_id) == Some(&conn_id) {
             self.device_to_conn.remove(&conn.device_id);
             let actions = self.router.on_peer_disconnected(&conn.device_id);
-            self.apply_actions(actions);
+            let _ = self.apply_actions(actions);
             self.refresh_barriers();
         }
         self.refresh_status();
@@ -1036,23 +1051,29 @@ impl HubWorker {
         );
         let actions = match ev {
             CaptureEvent::EdgeCrossed {
+                capture_id,
                 edge,
                 norm_pos_q16,
                 lock_state,
             } => {
                 if self.guard.on_edge_hit(edge, Instant::now()) {
-                    let acts = self
-                        .router
-                        .on_local_edge_crossed(edge, norm_pos_q16, lock_state);
+                    let acts = self.router.on_local_edge_crossed(
+                        capture_id,
+                        edge,
+                        norm_pos_q16,
+                        lock_state,
+                    );
                     if acts.is_empty() {
-                        // Neighbor offline or locked -> immediately release portal capture
-                        // near the edge without resetting screen lock.
-                        self.router.reject_local_edge_crossing(edge, norm_pos_q16)
+                        // Neighbor offline or locked -> immediately release this
+                        // exact portal capture near the edge without resetting lock.
+                        self.router
+                            .reject_local_edge_crossing(capture_id, edge, norm_pos_q16)
                     } else {
                         acts
                     }
                 } else {
-                    self.router.reject_local_edge_crossing(edge, norm_pos_q16)
+                    self.router
+                        .reject_local_edge_crossing(capture_id, edge, norm_pos_q16)
                 }
             }
             CaptureEvent::PointerMotionRel { dx_fp16, dy_fp16 } => {
@@ -1074,46 +1095,68 @@ impl HubWorker {
                 self.refresh_barriers();
                 Vec::new()
             }
-            CaptureEvent::CaptureCancelled => {
-                if self.router.active_device() != self.router.topology().hub_id() {
-                    self.router.force_return_local()
-                } else {
-                    Vec::new()
-                }
+            CaptureEvent::CaptureCancelled { capture_id } => {
+                self.router.on_capture_cancelled(capture_id)
             }
             CaptureEvent::BackendError(err) => {
                 self.status.lock().unwrap().last_error = Some(err);
                 self.router.force_return_local()
             }
         };
-        self.apply_actions(actions);
+        let _ = self.apply_actions(actions);
         if !hot_pointer {
             self.refresh_status();
         }
     }
 
-    fn apply_actions(&mut self, actions: Vec<RouterAction>) {
+    fn apply_actions(&mut self, actions: Vec<RouterAction>) -> Result<(), String> {
+        let mut first_err: Option<String> = None;
         for action in actions {
             match action {
                 RouterAction::SendToPeer { device_id, message } => {
+                    let is_enter = matches!(message, KvmMessage::Enter { .. });
                     if let Some(&conn_id) = self.device_to_conn.get(&device_id)
-                        && let Some(conn) = self.connections.get(&conn_id)
-                        && let Err(e) = conn.send(message)
+                        && let Some(conn) = self.connections.get_mut(&conn_id)
                     {
-                        self.peer_closed(conn_id, e);
+                        if let Err(e) = conn.send(message) {
+                            self.peer_closed(conn_id, e);
+                            continue;
+                        }
+                        // Probe peer liveness immediately upon Enter so half-open
+                        // TCP sockets are detected within a few seconds rather than
+                        // stranding input capture until the full silence timeout.
+                        if is_enter {
+                            let now = Instant::now();
+                            conn.last_ping = now;
+                            conn.pending_ping_since.get_or_insert(now);
+                            let _ = conn.send(KvmMessage::Ping {
+                                ts_ms: unix_millis(),
+                            });
+                        }
                     }
                 }
                 RouterAction::BeginLocalCapture => {
                     if let Err(e) = self.backend.begin_capture() {
-                        self.status.lock().unwrap().last_error = Some(e);
+                        self.status.lock().unwrap().last_error = Some(e.clone());
+                        first_err.get_or_insert(e);
+                        // Roll back router state immediately so active_peer never
+                        // points at a peer while local input is uncaptured.
+                        let rollback = self.router.force_return_local();
+                        let _ = self.apply_actions(rollback);
+                        break;
                     }
                 }
-                RouterAction::ReleaseLocalCapture { x, y } => {
-                    if let Err(e) = self.backend.release_capture(x, y) {
-                        self.status.lock().unwrap().last_error = Some(e);
+                RouterAction::ReleaseLocalCapture { x, y, capture_id } => {
+                    if let Err(e) = self.backend.release_capture(x, y, capture_id) {
+                        self.status.lock().unwrap().last_error = Some(e.clone());
+                        first_err.get_or_insert(e);
                     }
                 }
             }
+        }
+        match first_err {
+            Some(e) => Err(e),
+            None => Ok(()),
         }
     }
 
@@ -1162,11 +1205,25 @@ impl HubWorker {
         }
         let now = Instant::now();
         let ts_ms = unix_millis();
+        let active_peer_id = self.router.active_peer().map(str::to_owned);
+        let mut stale_active_conn: Option<u64> = None;
         for conn in self.connections.values_mut() {
+            if active_peer_id.as_deref() == Some(conn.device_id.as_str())
+                && let Some(sent_at) = conn.pending_ping_since
+                && now.duration_since(sent_at) >= ACTIVE_PEER_LIVENESS_TIMEOUT
+                && conn.last_rx < sent_at
+            {
+                stale_active_conn = Some(conn.id);
+                continue;
+            }
             if now.duration_since(conn.last_ping) >= KVM_HEARTBEAT {
                 conn.last_ping = now;
+                conn.pending_ping_since.get_or_insert(now);
                 let _ = conn.send(KvmMessage::Ping { ts_ms });
             }
+        }
+        if let Some(conn_id) = stale_active_conn {
+            self.peer_closed(conn_id, "active KVM peer unresponsive".into());
         }
     }
 
@@ -1216,7 +1273,7 @@ struct ClientWorker {
     next_conn_id: u64,
     active_controlled: bool,
     current_seq: u32,
-    last_leave_sent: Option<(crate::protocol::Edge, Instant)>,
+    last_leave_sent: [Option<Instant>; 4],
     manual_suspend: bool,
     remote_suspend: Option<String>,
 }
@@ -1256,7 +1313,7 @@ impl ClientWorker {
             next_conn_id: 0,
             active_controlled: false,
             current_seq: 0,
-            last_leave_sent: None,
+            last_leave_sent: [None; 4],
             manual_suspend: false,
             remote_suspend: None,
         })
@@ -1493,7 +1550,7 @@ impl ClientWorker {
                 }
                 self.current_seq = seq;
                 self.active_controlled = true;
-                self.last_leave_sent = None;
+                self.last_leave_sent = [None; 4];
                 let _ = self.backend.enter(entry_edge, norm_pos_q16, lock_state);
             }
             KvmMessage::Leave { seq } => {
@@ -1544,15 +1601,14 @@ impl ClientWorker {
                 norm_pos_q16,
             } => {
                 let now = Instant::now();
-                let throttled = matches!(
-                    self.last_leave_sent,
-                    Some((edge, at)) if edge == exit_edge && now.duration_since(at) < LEAVE_REQUEST_COOLDOWN
-                );
+                let slot = exit_edge as usize;
+                let throttled = self.last_leave_sent[slot]
+                    .is_some_and(|at| now.duration_since(at) < LEAVE_REQUEST_COOLDOWN);
                 if !throttled
                     && self.active_controlled
                     && let Some(conn) = &self.connection
                 {
-                    self.last_leave_sent = Some((exit_edge, now));
+                    self.last_leave_sent[slot] = Some(now);
                     let _ = conn.send(KvmMessage::LeaveRequest {
                         exit_edge,
                         norm_pos_q16,
@@ -1572,6 +1628,20 @@ impl ClientWorker {
     }
 
     fn timers(&mut self) {
+        let caps = self.backend.capabilities();
+        {
+            let mut s = self.status.lock().unwrap();
+            if s.backend != caps.backend_name
+                || s.elevated_service != caps.elevated_service
+                || s.permission_ok != caps.permission_ok
+                || s.permission_hint != caps.permission_hint
+            {
+                s.backend = caps.backend_name;
+                s.elevated_service = caps.elevated_service;
+                s.permission_ok = caps.permission_ok;
+                s.permission_hint = caps.permission_hint;
+            }
+        }
         let now = Instant::now();
         if let Some(conn) = &mut self.connection
             && now.duration_since(conn.last_ping) >= KVM_HEARTBEAT
@@ -1780,6 +1850,7 @@ mod tests {
 
         // Cross Hub bottom edge -> enter w11.
         hub_backend.emit(CaptureEvent::EdgeCrossed {
+            capture_id: 1,
             edge: Edge::Bottom,
             norm_pos_q16: 32768,
             lock_state: 0,
@@ -1828,6 +1899,227 @@ mod tests {
         mbp.stop();
         assert!(wait_until(Duration::from_secs(5), || {
             hub.status().active_device == "u26" && hub_backend.last_release().is_some()
+        }));
+    }
+
+    #[test]
+    fn peer_reconnect_while_active_releases_hub_capture_instead_of_limbo() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("link.key");
+        write_key(&key_path, &generate_key()).unwrap();
+        let addr = format!("127.0.0.1:{}", free_port());
+
+        let hub_display = vec![DisplayRect {
+            name: "HDMI-A-1".into(),
+            x: 0,
+            y: 0,
+            width: 2048,
+            height: 1152,
+            scale_pct: 100,
+            primary: true,
+        }];
+        let client_display = vec![DisplayRect {
+            name: "DISPLAY1".into(),
+            x: 0,
+            y: 0,
+            width: 2880,
+            height: 1800,
+            scale_pct: 200,
+            primary: true,
+        }];
+
+        let hub_backend = FakeCaptureBackend::new(hub_display);
+        let w11_first_backend = FakeEmulateBackend::new(client_display.clone());
+        let w11_second_backend = FakeEmulateBackend::new(client_display);
+
+        let topo = LinkTopologyConfig {
+            hub_cell: GridCell::new(2, 2),
+            peers: vec![LinkPeerConfig {
+                device_id: "w11".into(),
+                device_name: "sean-win".into(),
+                cell: GridCell::new(2, 3),
+                ..Default::default()
+            }],
+        };
+
+        let hub = start_hub_with_backend(
+            KvmSettings {
+                role: LinkRole::Hub,
+                listen_addr: addr.clone(),
+                hub_addr: String::new(),
+                key_path: key_path.clone(),
+                device_id: "u26".into(),
+                device_name: "sean-ubuntu".into(),
+                kvm: LinkKvmConfig::default(),
+                topology: topo,
+                peer_resolver: None,
+                silence_timeout: KVM_SILENCE_TIMEOUT,
+            },
+            Box::new(hub_backend.clone()),
+        )
+        .unwrap();
+
+        let _w11_first = start_client_with_backend(
+            KvmSettings {
+                role: LinkRole::Client,
+                listen_addr: String::new(),
+                hub_addr: addr.clone(),
+                key_path: key_path.clone(),
+                device_id: "w11".into(),
+                device_name: "sean-win".into(),
+                kvm: LinkKvmConfig::default(),
+                topology: LinkTopologyConfig::default(),
+                peer_resolver: None,
+                silence_timeout: KVM_SILENCE_TIMEOUT,
+            },
+            Box::new(w11_first_backend.clone()),
+        )
+        .unwrap();
+
+        assert!(wait_until(Duration::from_secs(5), || {
+            hub.status().peers.len() == 1
+        }));
+
+        // Enter w11 on its first connection.
+        hub_backend.emit(CaptureEvent::EdgeCrossed {
+            capture_id: 1,
+            edge: Edge::Bottom,
+            norm_pos_q16: 32768,
+            lock_state: 0,
+        });
+        assert!(wait_until(Duration::from_secs(5), || {
+            hub.status().active_device == "w11"
+                && w11_first_backend
+                    .ops()
+                    .iter()
+                    .any(|op| matches!(op, EmulatedOp::Enter(..)))
+        }));
+
+        // A second w11 connection arrives (simulating fast reconnect before old
+        // TCP silence timeout expires). Hub must immediately release local
+        // capture back to u26 instead of trapping the mouse in limbo!
+        let _w11_second = start_client_with_backend(
+            KvmSettings {
+                role: LinkRole::Client,
+                listen_addr: String::new(),
+                hub_addr: addr,
+                key_path,
+                device_id: "w11".into(),
+                device_name: "sean-win".into(),
+                kvm: LinkKvmConfig::default(),
+                topology: LinkTopologyConfig::default(),
+                peer_resolver: None,
+                silence_timeout: KVM_SILENCE_TIMEOUT,
+            },
+            Box::new(w11_second_backend.clone()),
+        )
+        .unwrap();
+
+        assert!(wait_until(Duration::from_secs(5), || {
+            hub.status().active_device == "u26" && !hub_backend.is_captured()
+        }));
+
+        // Crossing again enters the new w11 connection cleanly.
+        hub_backend.emit(CaptureEvent::EdgeCrossed {
+            capture_id: 2,
+            edge: Edge::Bottom,
+            norm_pos_q16: 32768,
+            lock_state: 0,
+        });
+        assert!(wait_until(Duration::from_secs(5), || {
+            hub.status().active_device == "w11"
+                && w11_second_backend
+                    .ops()
+                    .iter()
+                    .any(|op| matches!(op, EmulatedOp::Enter(..)))
+        }));
+    }
+
+    #[test]
+    fn failed_begin_capture_rolls_back_switch_to_without_poisoning_router() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("link.key");
+        write_key(&key_path, &generate_key()).unwrap();
+        let addr = format!("127.0.0.1:{}", free_port());
+
+        let display = vec![DisplayRect {
+            name: "HDMI-A-1".into(),
+            x: 0,
+            y: 0,
+            width: 2048,
+            height: 1152,
+            scale_pct: 100,
+            primary: true,
+        }];
+        let hub_backend = FakeCaptureBackend::new(display.clone());
+        hub_backend.set_fail_begin_capture(true);
+        let w11_backend = FakeEmulateBackend::new(display);
+
+        let topo = LinkTopologyConfig {
+            hub_cell: GridCell::new(2, 2),
+            peers: vec![LinkPeerConfig {
+                device_id: "w11".into(),
+                device_name: "sean-win".into(),
+                cell: GridCell::new(2, 3),
+                ..Default::default()
+            }],
+        };
+
+        let hub = start_hub_with_backend(
+            KvmSettings {
+                role: LinkRole::Hub,
+                listen_addr: addr.clone(),
+                hub_addr: String::new(),
+                key_path: key_path.clone(),
+                device_id: "u26".into(),
+                device_name: "sean-ubuntu".into(),
+                kvm: LinkKvmConfig::default(),
+                topology: topo,
+                peer_resolver: None,
+                silence_timeout: KVM_SILENCE_TIMEOUT,
+            },
+            Box::new(hub_backend.clone()),
+        )
+        .unwrap();
+
+        let _w11 = start_client_with_backend(
+            KvmSettings {
+                role: LinkRole::Client,
+                listen_addr: String::new(),
+                hub_addr: addr,
+                key_path,
+                device_id: "w11".into(),
+                device_name: "sean-win".into(),
+                kvm: LinkKvmConfig::default(),
+                topology: LinkTopologyConfig::default(),
+                peer_resolver: None,
+                silence_timeout: KVM_SILENCE_TIMEOUT,
+            },
+            Box::new(w11_backend.clone()),
+        )
+        .unwrap();
+
+        assert!(wait_until(Duration::from_secs(5), || {
+            hub.status().peers.len() == 1
+        }));
+
+        // Explicit switch_to fails cleanly (as on Wayland) and leaves active_device == u26.
+        assert!(hub.switch_to("w11".into()).is_err());
+        assert_eq!(hub.status().active_device, "u26");
+
+        // Edge crossing still works right afterward (not deadlocked!).
+        hub_backend.emit(CaptureEvent::EdgeCrossed {
+            capture_id: 1,
+            edge: Edge::Bottom,
+            norm_pos_q16: 32768,
+            lock_state: 0,
+        });
+        assert!(wait_until(Duration::from_secs(5), || {
+            hub.status().active_device == "w11"
+                && w11_backend
+                    .ops()
+                    .iter()
+                    .any(|op| matches!(op, EmulatedOp::Enter(..)))
         }));
     }
 }

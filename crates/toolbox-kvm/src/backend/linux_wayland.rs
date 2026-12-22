@@ -15,7 +15,8 @@ use crate::backend::{
 use crate::hid::{evdev_to_hid, hid_to_evdev};
 use crate::protocol::{DisplayRect, Edge, MouseButton, f64_to_fp16, fp16_to_f64};
 use crate::topology::{
-    EdgeSegment, norm_q16_to_position, position_to_norm_q16, primary_display_center,
+    EdgeSegment, detect_exit_edges, norm_q16_to_position, position_to_norm_q16,
+    primary_display_center,
 };
 use reis::{
     PendingRequestResult, ei,
@@ -36,7 +37,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use zbus::{
     blocking::{Connection, MessageIterator, Proxy},
@@ -218,17 +219,42 @@ fn poll_fd_readable(fd: i32, timeout_ms: i32) -> bool {
 // ---------------------------------------------------------------------------
 // Wayland Capture Backend (Hub)
 
+const ENTRY_EDGE_GRACE: Duration = Duration::from_millis(120);
+
 enum WaylandCapCmd {
     SetBarriers(Vec<EdgeSegment>),
-    ReleaseCapture(i32, i32),
+    ReleaseCapture {
+        warp_x: i32,
+        warp_y: i32,
+        capture_id: Option<u64>,
+    },
     Stop,
+}
+
+enum PortalSignal {
+    Activated {
+        activation_id: u32,
+        barrier_id: u32,
+        cursor: (f64, f64),
+    },
+    Deactivated {
+        activation_id: Option<u32>,
+    },
+    Disabled,
+    ZonesChanged,
+}
+
+enum CapLoopMsg {
+    Cmd(WaylandCapCmd),
+    Sig(u64, PortalSignal),
+    EisDisconnected(u64, String),
 }
 
 pub struct WaylandCaptureBackend {
     displays: Arc<Mutex<Vec<DisplayRect>>>,
     permission_ok: Arc<AtomicBool>,
     permission_hint: Arc<Mutex<Option<String>>>,
-    cmd_tx: Option<Sender<WaylandCapCmd>>,
+    loop_tx: Option<Sender<CapLoopMsg>>,
     stop: Arc<AtomicBool>,
     threads: Vec<thread::JoinHandle<()>>,
     inhibitor: ScreenSaverInhibitor,
@@ -242,7 +268,7 @@ impl WaylandCaptureBackend {
             permission_hint: Arc::new(Mutex::new(Some(
                 "等待 Wayland InputCapture Portal 授权".into(),
             ))),
-            cmd_tx: None,
+            loop_tx: None,
             stop: Arc::new(AtomicBool::new(false)),
             threads: Vec::new(),
             inhibitor: ScreenSaverInhibitor::new(),
@@ -265,51 +291,58 @@ impl CaptureBackend for WaylandCaptureBackend {
     }
 
     fn start(&mut self, events: Sender<CaptureEvent>) -> Result<(), String> {
-        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (loop_tx, loop_rx) = mpsc::channel();
         let displays = self.displays.clone();
         let permission_ok = self.permission_ok.clone();
         let permission_hint = self.permission_hint.clone();
         let stop = self.stop.clone();
+        let worker_tx = loop_tx.clone();
 
         let thread = thread::Builder::new()
             .name("kvm-wayland-capture".into())
             .spawn(move || {
-                if let Err(err) = run_wayland_capture(
+                run_wayland_capture(
                     displays,
-                    permission_ok.clone(),
-                    permission_hint.clone(),
-                    events.clone(),
-                    cmd_rx,
+                    permission_ok,
+                    permission_hint,
+                    events,
+                    worker_tx,
+                    loop_rx,
                     stop,
-                ) {
-                    permission_ok.store(false, Ordering::Release);
-                    *permission_hint.lock().unwrap() = Some(err.clone());
-                    let _ = events.send(CaptureEvent::BackendError(err));
-                }
+                );
             })
             .map_err(|e| format!("spawn wayland capture thread: {e}"))?;
 
-        self.cmd_tx = Some(cmd_tx);
+        self.loop_tx = Some(loop_tx);
         self.threads.push(thread);
         Ok(())
     }
 
     fn set_barriers(&mut self, barriers: Vec<EdgeSegment>) -> Result<(), String> {
-        if let Some(tx) = &self.cmd_tx {
-            let _ = tx.send(WaylandCapCmd::SetBarriers(barriers));
+        if let Some(tx) = &self.loop_tx {
+            let _ = tx.send(CapLoopMsg::Cmd(WaylandCapCmd::SetBarriers(barriers)));
         }
         Ok(())
     }
 
     fn begin_capture(&mut self) -> Result<(), String> {
-        // Wayland InputCapture activates via pointer barriers; explicit
-        // programmatic capture is not exposed by portal v1.
-        Ok(())
+        // Wayland InputCapture v1/v2 only activates via compositor pointer barriers.
+        // Returning an error prevents HubRouter from entering an uncaptured remote state.
+        Err("Wayland InputCapture only activates via screen-edge crossing".into())
     }
 
-    fn release_capture(&mut self, warp_x: i32, warp_y: i32) -> Result<(), String> {
-        if let Some(tx) = &self.cmd_tx {
-            let _ = tx.send(WaylandCapCmd::ReleaseCapture(warp_x, warp_y));
+    fn release_capture(
+        &mut self,
+        warp_x: i32,
+        warp_y: i32,
+        capture_id: Option<u64>,
+    ) -> Result<(), String> {
+        if let Some(tx) = &self.loop_tx {
+            let _ = tx.send(CapLoopMsg::Cmd(WaylandCapCmd::ReleaseCapture {
+                warp_x,
+                warp_y,
+                capture_id,
+            }));
         }
         Ok(())
     }
@@ -320,8 +353,8 @@ impl CaptureBackend for WaylandCaptureBackend {
 
     fn stop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        if let Some(tx) = self.cmd_tx.take() {
-            let _ = tx.send(WaylandCapCmd::Stop);
+        if let Some(tx) = self.loop_tx.take() {
+            let _ = tx.send(CapLoopMsg::Cmd(WaylandCapCmd::Stop));
         }
         for t in self.threads.drain(..) {
             let _ = t.join();
@@ -487,14 +520,115 @@ fn open_input_capture_session(
         .ok_or_else(|| "InputCapture.CreateSession did not return session_handle".to_owned())
 }
 
+enum CaptureSessionOutcome {
+    Stopped,
+    Reconnect(String),
+}
+
 fn run_wayland_capture(
     displays_shared: Arc<Mutex<Vec<DisplayRect>>>,
     permission_ok: Arc<AtomicBool>,
     permission_hint: Arc<Mutex<Option<String>>>,
     events: Sender<CaptureEvent>,
-    cmd_rx: Receiver<WaylandCapCmd>,
+    loop_tx: Sender<CapLoopMsg>,
+    loop_rx: Receiver<CapLoopMsg>,
     stop: Arc<AtomicBool>,
-) -> Result<(), String> {
+) {
+    let mut current_barriers: Vec<EdgeSegment> = Vec::new();
+    let mut next_capture_id: u64 = 1;
+    let mut session_gen: u64 = 0;
+    let mut backoff = Duration::from_secs(1);
+
+    while !stop.load(Ordering::Acquire) {
+        session_gen = session_gen.wrapping_add(1);
+        let started_at = Instant::now();
+        match run_wayland_capture_session(
+            session_gen,
+            &displays_shared,
+            &permission_ok,
+            &permission_hint,
+            &events,
+            &loop_tx,
+            &loop_rx,
+            &stop,
+            &mut current_barriers,
+            &mut next_capture_id,
+        ) {
+            Ok(CaptureSessionOutcome::Stopped) => break,
+            Ok(CaptureSessionOutcome::Reconnect(reason)) => {
+                if started_at.elapsed() >= Duration::from_secs(10) {
+                    backoff = Duration::from_secs(1);
+                }
+                permission_ok.store(false, Ordering::Release);
+                *permission_hint.lock().unwrap() = Some(reason.clone());
+                let _ = events.send(CaptureEvent::CaptureCancelled { capture_id: None });
+                if !wait_or_drain_barriers(&loop_rx, &stop, &mut current_barriers, backoff) {
+                    break;
+                }
+                backoff = (backoff * 2).min(Duration::from_secs(10));
+            }
+            Err(err) => {
+                if started_at.elapsed() >= Duration::from_secs(10) {
+                    backoff = Duration::from_secs(1);
+                }
+                permission_ok.store(false, Ordering::Release);
+                *permission_hint.lock().unwrap() = Some(err.clone());
+                let _ = events.send(CaptureEvent::BackendError(err.clone()));
+                // Stop retrying immediately if the user explicitly cancelled authorization.
+                if err.contains("cancelled by user") {
+                    break;
+                }
+                if !wait_or_drain_barriers(&loop_rx, &stop, &mut current_barriers, backoff) {
+                    break;
+                }
+                backoff = (backoff * 2).min(Duration::from_secs(10));
+            }
+        }
+    }
+}
+
+/// Wait up to `delay` before reconnecting while still applying `SetBarriers`
+/// updates and waking immediately on `Stop`. Returns `false` if stopped.
+fn wait_or_drain_barriers(
+    loop_rx: &Receiver<CapLoopMsg>,
+    stop: &AtomicBool,
+    current_barriers: &mut Vec<EdgeSegment>,
+    delay: Duration,
+) -> bool {
+    let deadline = Instant::now() + delay;
+    while !stop.load(Ordering::Acquire) {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return true;
+        };
+        match loop_rx.recv_timeout(remaining) {
+            Ok(CapLoopMsg::Cmd(WaylandCapCmd::Stop))
+            | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                stop.store(true, Ordering::Release);
+                return false;
+            }
+            Ok(CapLoopMsg::Cmd(WaylandCapCmd::SetBarriers(b))) => {
+                *current_barriers = b;
+            }
+            Ok(_) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => return true,
+        }
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_wayland_capture_session(
+    session_gen: u64,
+    displays_shared: &Arc<Mutex<Vec<DisplayRect>>>,
+    permission_ok: &Arc<AtomicBool>,
+    permission_hint: &Arc<Mutex<Option<String>>>,
+    events: &Sender<CaptureEvent>,
+    loop_tx: &Sender<CapLoopMsg>,
+    loop_rx: &Receiver<CapLoopMsg>,
+    stop: &Arc<AtomicBool>,
+    current_barriers: &mut Vec<EdgeSegment>,
+    next_capture_id: &mut u64,
+) -> Result<CaptureSessionOutcome, String> {
     let conn = Connection::session().map_err(|e| format!("D-Bus session connect: {e}"))?;
     let proxy = Proxy::new(&conn, PORTAL_DEST, PORTAL_PATH, INPUT_CAPTURE_IFACE)
         .map_err(|e| format!("InputCapture proxy: {e}"))?;
@@ -536,8 +670,10 @@ fn run_wayland_capture(
     )
     .map_err(|e| format!("EIS receiver handshake: {e}"))?;
 
-    let eis_stop = stop.clone();
+    let session_stop = Arc::new(AtomicBool::new(false));
+    let eis_stop = session_stop.clone();
     let eis_events = events.clone();
+    let eis_loop_tx = loop_tx.clone();
     let eis_ready = Arc::new(AtomicBool::new(false));
     let eis_ready_rx = eis_ready.clone();
     let eis_perm_ok = permission_ok.clone();
@@ -547,9 +683,11 @@ fn run_wayland_capture(
         .name("kvm-wayland-eis-rx".into())
         .spawn(move || {
             eis_receiver_loop(
+                session_gen,
                 eis_ctx,
                 handshake,
                 eis_events,
+                eis_loop_tx,
                 eis_ready_rx,
                 eis_perm_ok,
                 eis_perm_hint,
@@ -572,19 +710,8 @@ fn run_wayland_capture(
     let sig_iter = MessageIterator::for_match_rule(sig_rule, &sig_conn, Some(32))
         .map_err(|e| format!("subscribe InputCapture signals: {e}"))?;
 
-    enum PortalSignal {
-        Activated {
-            activation_id: u32,
-            barrier_id: u32,
-            cursor: (f64, f64),
-        },
-        Deactivated,
-        Disabled,
-        ZonesChanged,
-    }
-
-    let (sig_tx, sig_rx) = mpsc::channel::<PortalSignal>();
-    let sig_stop = stop.clone();
+    let sig_tx = loop_tx.clone();
+    let sig_stop = session_stop.clone();
     let expected_session = session_handle.clone();
     let sig_thread = thread::Builder::new()
         .name("kvm-wayland-portal-sig".into())
@@ -608,7 +735,7 @@ fn run_wayland_capture(
                 if sess != expected_session {
                     continue;
                 }
-                match member.as_str() {
+                let signal = match member.as_str() {
                     "Activated" => {
                         let activation_id =
                             opts.get("activation_id").and_then(extract_u32).unwrap_or(0);
@@ -621,41 +748,51 @@ fn run_wayland_capture(
                             .get("cursor_position")
                             .and_then(extract_cursor_pos)
                             .unwrap_or((0.0, 0.0));
-                        let _ = sig_tx.send(PortalSignal::Activated {
+                        PortalSignal::Activated {
                             activation_id,
                             barrier_id,
                             cursor,
-                        });
+                        }
                     }
                     "Deactivated" => {
-                        let _ = sig_tx.send(PortalSignal::Deactivated);
+                        let activation_id = opts.get("activation_id").and_then(extract_u32);
+                        PortalSignal::Deactivated { activation_id }
                     }
-                    "Disabled" => {
-                        let _ = sig_tx.send(PortalSignal::Disabled);
-                    }
-                    "ZonesChanged" => {
-                        let _ = sig_tx.send(PortalSignal::ZonesChanged);
-                    }
-                    _ => {}
+                    "Disabled" => PortalSignal::Disabled,
+                    "ZonesChanged" => PortalSignal::ZonesChanged,
+                    _ => continue,
+                };
+                if sig_tx.send(CapLoopMsg::Sig(session_gen, signal)).is_err() {
+                    break;
                 }
             }
         })
         .map_err(|e| format!("spawn portal signal thread: {e}"))?;
 
-    // 5. Control loop with monotonic `zone_generation` guard.
-    let mut zone_generation: u64 = 0;
-    let mut current_barriers: Vec<EdgeSegment> = Vec::new();
+    // 5. Blocking event loop (0ms wake-up latency, monotonic capture_id correlation).
     let mut barrier_id_to_edge: HashMap<u32, Edge> = HashMap::new();
-    let mut active_activation_id: Option<u32> = None;
+    // Active capture tracked as `(backend_capture_id, portal_activation_id)`.
+    let mut active_capture: Option<(u64, u32)> = None;
     let mut portal_enabled = false;
+    let mut armed_signature: Option<(u32, Vec<EdgeSegment>)> = None;
+    let mut pending_barriers_dirty = false;
 
     let arm_barriers = |conn: &Connection,
                         proxy: &Proxy<'_>,
                         zone_set: u32,
                         barriers: &[EdgeSegment],
                         id_map: &mut HashMap<u32, Edge>,
-                        portal_enabled: &mut bool|
+                        portal_enabled: &mut bool,
+                        armed_signature: &mut Option<(u32, Vec<EdgeSegment>)>|
      -> Result<(), String> {
+        let want_enabled = !barriers.is_empty();
+        if armed_signature
+            .as_ref()
+            .is_some_and(|(zs, bs)| *zs == zone_set && bs.as_slice() == barriers)
+            && *portal_enabled == want_enabled
+        {
+            return Ok(());
+        }
         id_map.clear();
         let mut list: Vec<HashMap<&str, Value<'_>>> = Vec::with_capacity(barriers.len());
         for (idx, seg) in barriers.iter().enumerate() {
@@ -696,144 +833,222 @@ fn run_wayland_capture(
             ));
         }
         let empty: HashMap<&str, Value<'_>> = HashMap::new();
-        if !barriers.is_empty() {
-            let _: () = proxy
-                .call("Enable", &(&session_handle, empty))
-                .map_err(|e| format!("InputCapture.Enable: {e}"))?;
-            *portal_enabled = true;
+        if want_enabled {
+            if !*portal_enabled {
+                let _: () = proxy
+                    .call("Enable", &(&session_handle, empty))
+                    .map_err(|e| format!("InputCapture.Enable: {e}"))?;
+                *portal_enabled = true;
+            }
         } else if *portal_enabled {
             let _: () = proxy
                 .call("Disable", &(&session_handle, empty))
                 .map_err(|e| format!("InputCapture.Disable: {e}"))?;
             *portal_enabled = false;
         }
+        *armed_signature = Some((zone_set, barriers.to_vec()));
         Ok(())
     };
 
+    if !current_barriers.is_empty()
+        && let Err(e) = arm_barriers(
+            &conn,
+            &proxy,
+            zone_set,
+            current_barriers,
+            &mut barrier_id_to_edge,
+            &mut portal_enabled,
+            &mut armed_signature,
+        )
+    {
+        let _ = events.send(CaptureEvent::BackendError(e));
+    }
+
+    let mut outcome = CaptureSessionOutcome::Stopped;
     while !stop.load(Ordering::Acquire) {
-        while let Ok(cmd) = cmd_rx.try_recv() {
-            match cmd {
-                WaylandCapCmd::SetBarriers(barriers) => {
-                    current_barriers = barriers;
+        let Ok(msg) = loop_rx.recv() else {
+            break;
+        };
+        match msg {
+            CapLoopMsg::Cmd(WaylandCapCmd::SetBarriers(barriers)) => {
+                *current_barriers = barriers;
+                if active_capture.is_some() && !current_barriers.is_empty() {
+                    // Defer re-arming while an input capture is live so KWin
+                    // does not interrupt the active remote session.
+                    pending_barriers_dirty = true;
+                } else {
+                    pending_barriers_dirty = false;
                     if let Err(e) = arm_barriers(
                         &conn,
                         &proxy,
                         zone_set,
-                        &current_barriers,
+                        current_barriers,
                         &mut barrier_id_to_edge,
                         &mut portal_enabled,
+                        &mut armed_signature,
                     ) {
                         let _ = events.send(CaptureEvent::BackendError(e));
                     }
                 }
-                WaylandCapCmd::ReleaseCapture(warp_x, warp_y) => {
-                    if let Some(act_id) = active_activation_id.take() {
-                        let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
-                        opts.insert("activation_id", Value::from(act_id));
-                        opts.insert(
-                            "cursor_position",
-                            Value::from((f64::from(warp_x), f64::from(warp_y))),
-                        );
-                        let _ = proxy.call::<_, _, ()>("Release", &(&session_handle, opts));
+            }
+            CapLoopMsg::Cmd(WaylandCapCmd::ReleaseCapture {
+                warp_x,
+                warp_y,
+                capture_id,
+            }) => {
+                if let Some((cur_cid, act_id)) = active_capture
+                    && capture_id.is_none_or(|expected| expected == cur_cid)
+                {
+                    active_capture = None;
+                    let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
+                    opts.insert("activation_id", Value::from(act_id));
+                    opts.insert(
+                        "cursor_position",
+                        Value::from((f64::from(warp_x), f64::from(warp_y))),
+                    );
+                    let _ = proxy.call::<_, _, ()>("Release", &(&session_handle, opts));
+                    if pending_barriers_dirty {
+                        pending_barriers_dirty = false;
+                        if let Err(e) = arm_barriers(
+                            &conn,
+                            &proxy,
+                            zone_set,
+                            current_barriers,
+                            &mut barrier_id_to_edge,
+                            &mut portal_enabled,
+                            &mut armed_signature,
+                        ) {
+                            let _ = events.send(CaptureEvent::BackendError(e));
+                        }
                     }
                 }
-                WaylandCapCmd::Stop => {
-                    stop.store(true, Ordering::Release);
-                    break;
-                }
             }
-        }
-
-        while let Ok(sig) = sig_rx.try_recv() {
-            match sig {
+            CapLoopMsg::Cmd(WaylandCapCmd::Stop) => {
+                stop.store(true, Ordering::Release);
+                outcome = CaptureSessionOutcome::Stopped;
+                break;
+            }
+            CapLoopMsg::Sig(msg_gen, _) | CapLoopMsg::EisDisconnected(msg_gen, _)
+                if msg_gen != session_gen =>
+            {
+                // Ignore leftover signals from a previously closed portal session.
+            }
+            CapLoopMsg::Sig(
+                _,
                 PortalSignal::Activated {
                     activation_id,
                     barrier_id,
                     cursor,
-                } => {
-                    active_activation_id = Some(activation_id);
-                    // Safety guardrail: never hold compositor input capture unless
-                    // the EIS receiver has bound at least one input device.
-                    if !eis_ready.load(Ordering::Acquire) {
-                        if let Some(act_id) = active_activation_id.take() {
-                            let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
-                            opts.insert("activation_id", Value::from(act_id));
-                            opts.insert("cursor_position", Value::from(cursor));
-                            let _ = proxy.call::<_, _, ()>("Release", &(&session_handle, opts));
-                        }
-                        let _ = events.send(CaptureEvent::BackendError(
-                            "Wayland EIS 输入设备未就绪，已自动释放捕获以防止本机鼠键锁定".into(),
-                        ));
-                        continue;
-                    }
-                    let edge = barrier_id_to_edge
-                        .get(&barrier_id)
-                        .copied()
-                        .or_else(|| infer_edge_from_barriers(&current_barriers, cursor));
-                    if let Some(edge) = edge {
-                        let displays = displays_shared.lock().unwrap().clone();
-                        let norm = position_to_norm_q16(
-                            &displays,
-                            edge,
-                            None,
-                            cursor.0.round() as i32,
-                            cursor.1.round() as i32,
-                        );
-                        let _ = events.send(CaptureEvent::EdgeCrossed {
-                            edge,
-                            norm_pos_q16: norm,
-                            lock_state: 0,
-                        });
-                    } else {
-                        let _ = events.send(CaptureEvent::CaptureCancelled);
-                    }
+                },
+            ) => {
+                // Safety guardrail: never hold compositor input capture unless
+                // the EIS receiver has bound at least one input device.
+                if !eis_ready.load(Ordering::Acquire) {
+                    let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
+                    opts.insert("activation_id", Value::from(activation_id));
+                    opts.insert("cursor_position", Value::from(cursor));
+                    let _ = proxy.call::<_, _, ()>("Release", &(&session_handle, opts));
+                    let _ = events.send(CaptureEvent::BackendError(
+                        "Wayland EIS 输入设备未就绪，已自动释放捕获以防止本机鼠键锁定".into(),
+                    ));
+                    continue;
                 }
-                PortalSignal::Deactivated => {
-                    if active_activation_id.take().is_some() {
-                        let _ = events.send(CaptureEvent::CaptureCancelled);
-                    }
+                let edge = barrier_id_to_edge
+                    .get(&barrier_id)
+                    .copied()
+                    .or_else(|| infer_edge_from_barriers(current_barriers, cursor));
+                if let Some(edge) = edge {
+                    let cid = *next_capture_id;
+                    *next_capture_id = next_capture_id.wrapping_add(1).max(1);
+                    active_capture = Some((cid, activation_id));
+                    let displays = displays_shared.lock().unwrap().clone();
+                    let norm = position_to_norm_q16(
+                        &displays,
+                        edge,
+                        None,
+                        cursor.0.round() as i32,
+                        cursor.1.round() as i32,
+                    );
+                    let _ = events.send(CaptureEvent::EdgeCrossed {
+                        capture_id: cid,
+                        edge,
+                        norm_pos_q16: norm,
+                        lock_state: 0,
+                    });
+                } else {
+                    let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
+                    opts.insert("activation_id", Value::from(activation_id));
+                    opts.insert("cursor_position", Value::from(cursor));
+                    let _ = proxy.call::<_, _, ()>("Release", &(&session_handle, opts));
+                    let _ = events.send(CaptureEvent::CaptureCancelled { capture_id: None });
                 }
-                PortalSignal::Disabled => {
-                    active_activation_id = None;
-                    portal_enabled = false;
-                    let _ = events.send(CaptureEvent::CaptureCancelled);
-                    if !current_barriers.is_empty() {
-                        let _ = arm_barriers(
+            }
+            CapLoopMsg::Sig(_, PortalSignal::Deactivated { activation_id }) => {
+                if let Some((cur_cid, cur_act)) = active_capture
+                    && activation_id.is_none_or(|id| id == cur_act)
+                {
+                    active_capture = None;
+                    let _ = events.send(CaptureEvent::CaptureCancelled {
+                        capture_id: Some(cur_cid),
+                    });
+                    if pending_barriers_dirty {
+                        pending_barriers_dirty = false;
+                        if let Err(e) = arm_barriers(
                             &conn,
                             &proxy,
                             zone_set,
-                            &current_barriers,
+                            current_barriers,
                             &mut barrier_id_to_edge,
                             &mut portal_enabled,
-                        );
-                    }
-                }
-                PortalSignal::ZonesChanged => {
-                    zone_generation = zone_generation.wrapping_add(1);
-                    let expected_gen = zone_generation;
-                    if let Ok((new_set, new_displays)) = fetch_zones(&conn, &proxy)
-                        && expected_gen == zone_generation
-                    {
-                        zone_set = new_set;
-                        *displays_shared.lock().unwrap() = new_displays.clone();
-                        let _ = events.send(CaptureEvent::DisplaysChanged(new_displays));
-                        if !current_barriers.is_empty() {
-                            let _ = arm_barriers(
-                                &conn,
-                                &proxy,
-                                zone_set,
-                                &current_barriers,
-                                &mut barrier_id_to_edge,
-                                &mut portal_enabled,
-                            );
+                            &mut armed_signature,
+                        ) {
+                            let _ = events.send(CaptureEvent::BackendError(e));
                         }
                     }
                 }
             }
+            CapLoopMsg::Sig(_, PortalSignal::Disabled) => {
+                let prev_cid = active_capture.take().map(|(cid, _)| cid);
+                portal_enabled = false;
+                armed_signature = None;
+                pending_barriers_dirty = false;
+                let _ = events.send(CaptureEvent::CaptureCancelled {
+                    capture_id: prev_cid,
+                });
+                if !current_barriers.is_empty() {
+                    let _ = arm_barriers(
+                        &conn,
+                        &proxy,
+                        zone_set,
+                        current_barriers,
+                        &mut barrier_id_to_edge,
+                        &mut portal_enabled,
+                        &mut armed_signature,
+                    );
+                }
+            }
+            CapLoopMsg::Sig(_, PortalSignal::ZonesChanged) => {
+                if let Ok((new_set, new_displays)) = fetch_zones(&conn, &proxy) {
+                    zone_set = new_set;
+                    armed_signature = None;
+                    *displays_shared.lock().unwrap() = new_displays.clone();
+                    // Let HubWorker recompute fresh EdgeSegments for the new layout
+                    // and send `SetBarriers` instead of re-arming stale coordinates.
+                    let _ = events.send(CaptureEvent::DisplaysChanged(new_displays));
+                }
+            }
+            CapLoopMsg::EisDisconnected(_, reason) => {
+                let prev_cid = active_capture.take().map(|(cid, _)| cid);
+                let _ = events.send(CaptureEvent::CaptureCancelled {
+                    capture_id: prev_cid,
+                });
+                outcome = CaptureSessionOutcome::Reconnect(reason);
+                break;
+            }
         }
-        thread::sleep(Duration::from_millis(10));
     }
 
+    session_stop.store(true, Ordering::Release);
     let empty: HashMap<&str, Value<'_>> = HashMap::new();
     let _ = proxy.call::<_, _, ()>("Disable", &(&session_handle, empty));
     close_portal_session(&conn, &session_handle);
@@ -842,13 +1057,16 @@ fn run_wayland_capture(
     // next signal arrives; do not block shutdown waiting for an idle D-Bus signal.
     drop(sig_thread);
     drop(sig_conn);
-    Ok(())
+    Ok(outcome)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eis_receiver_loop(
+    session_gen: u64,
     context: ei::Context,
     handshake: reis::handshake::HandshakeResp,
     events: Sender<CaptureEvent>,
+    loop_tx: Sender<CapLoopMsg>,
     eis_ready: Arc<AtomicBool>,
     permission_ok: Arc<AtomicBool>,
     permission_hint: Arc<Mutex<Option<String>>>,
@@ -858,6 +1076,8 @@ fn eis_receiver_loop(
     let fd = context.as_raw_fd();
     let mut scroll_acc_x = 0.0f64;
     let mut scroll_acc_y = 0.0f64;
+    let mut active_devices: usize = 0;
+    let mut disconnect_reason: Option<String> = None;
 
     while !stop.load(Ordering::Acquire) {
         // IMPORTANT: Always drain already-buffered events BEFORE polling the fd.
@@ -901,9 +1121,16 @@ fn eis_receiver_loop(
                         let _ = context.flush();
                     }
                     EiEvent::DeviceAdded(_) => {
+                        active_devices += 1;
                         eis_ready.store(true, Ordering::Release);
                         permission_ok.store(true, Ordering::Release);
                         *permission_hint.lock().unwrap() = None;
+                    }
+                    EiEvent::DeviceRemoved(_) => {
+                        active_devices = active_devices.saturating_sub(1);
+                        if active_devices == 0 {
+                            eis_ready.store(false, Ordering::Release);
+                        }
                     }
                     EiEvent::PointerMotion(m) => {
                         batch_dx += f64::from(m.dx);
@@ -954,16 +1181,20 @@ fn eis_receiver_loop(
                     }
                     EiEvent::Disconnected(_) => {
                         flush_batch_motion(&mut batch_dx, &mut batch_dy);
-                        eis_ready.store(false, Ordering::Release);
-                        permission_ok.store(false, Ordering::Release);
-                        let _ = events.send(CaptureEvent::CaptureCancelled);
-                        return;
+                        disconnect_reason = Some("Wayland EIS 连接已断开，正在重连".into());
+                        break;
                     }
                     _ => {}
                 }
             }
+            if disconnect_reason.is_some() {
+                break;
+            }
         }
         flush_batch_motion(&mut batch_dx, &mut batch_dy);
+        if disconnect_reason.is_some() {
+            break;
+        }
         if drained_any {
             continue;
         }
@@ -972,16 +1203,23 @@ fn eis_receiver_loop(
         }
         match context.read() {
             Ok(0) => {
-                eis_ready.store(false, Ordering::Release);
+                disconnect_reason = Some("Wayland EIS 通道关闭，正在重连".into());
                 break;
             }
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
-            Err(_) => {
-                eis_ready.store(false, Ordering::Release);
+            Err(e) => {
+                disconnect_reason = Some(format!("Wayland EIS 读取错误 ({e})，正在重连"));
                 break;
             }
         }
+    }
+
+    eis_ready.store(false, Ordering::Release);
+    if !stop.load(Ordering::Acquire) {
+        permission_ok.store(false, Ordering::Release);
+        let reason = disconnect_reason.unwrap_or_else(|| "Wayland EIS 会话中断，正在重连".into());
+        let _ = loop_tx.send(CapLoopMsg::EisDisconnected(session_gen, reason));
     }
 }
 
@@ -1061,6 +1299,7 @@ pub struct WaylandEmulateBackend {
     events: Option<Sender<EmulateEvent>>,
     cursor_x: f64,
     cursor_y: f64,
+    entry_guard: Option<(Edge, Instant)>,
     pressed_keys: HashSet<u32>,
     pressed_buttons: HashSet<u32>,
     stop: Arc<AtomicBool>,
@@ -1088,6 +1327,7 @@ impl WaylandEmulateBackend {
             events: None,
             cursor_x: 100.0,
             cursor_y: 100.0,
+            entry_guard: None,
             pressed_keys: HashSet::new(),
             pressed_buttons: HashSet::new(),
             stop: Arc::new(AtomicBool::new(false)),
@@ -1159,6 +1399,7 @@ impl EmulateBackend for WaylandEmulateBackend {
         let (x, y) = norm_q16_to_position(&displays, entry_edge, None, norm_pos_q16);
         self.cursor_x = f64::from(x);
         self.cursor_y = f64::from(y);
+        self.entry_guard = Some((entry_edge, Instant::now()));
         if let Some(s) = self.sender.lock().unwrap().as_mut() {
             s.start_emulating_all();
             if let Some((dev, abs)) = &s.pointer_abs {
@@ -1170,6 +1411,7 @@ impl EmulateBackend for WaylandEmulateBackend {
     }
 
     fn leave(&mut self) -> Result<(), String> {
+        self.entry_guard = None;
         self.release_all()?;
         if let Some(s) = self.sender.lock().unwrap().as_mut() {
             s.stop_emulating_all();
@@ -1182,36 +1424,36 @@ impl EmulateBackend for WaylandEmulateBackend {
         let dy = fp16_to_f64(dy_fp16);
         let nx = self.cursor_x + dx;
         let ny = self.cursor_y + dy;
-        let (min_x, min_y, max_x, max_y) = self.bounds();
-        let exit = if nx < f64::from(min_x) {
-            Some(Edge::Left)
-        } else if nx > f64::from(max_x) {
-            Some(Edge::Right)
-        } else if ny < f64::from(min_y) {
-            Some(Edge::Top)
-        } else if ny > f64::from(max_y) {
-            Some(Edge::Bottom)
-        } else {
-            None
-        };
+        let bounds = self.bounds();
+        let (min_x, min_y, max_x, max_y) = bounds;
+        let suppress = self
+            .entry_guard
+            .filter(|(_, at)| at.elapsed() < ENTRY_EDGE_GRACE)
+            .map(|(edge, _)| edge);
+        if suppress.is_none() {
+            self.entry_guard = None;
+        }
+        let (exits, exit_count) = detect_exit_edges(nx, ny, bounds, suppress);
         self.cursor_x = nx.clamp(f64::from(min_x), f64::from(max_x));
         self.cursor_y = ny.clamp(f64::from(min_y), f64::from(max_y));
 
-        if let Some(exit_edge) = exit
+        if exit_count > 0
             && let Some(tx) = &self.events
         {
             let displays = self.displays.lock().unwrap().clone();
-            let norm = position_to_norm_q16(
-                &displays,
-                exit_edge,
-                None,
-                self.cursor_x.round() as i32,
-                self.cursor_y.round() as i32,
-            );
-            let _ = tx.send(EmulateEvent::LeaveRequested {
-                exit_edge,
-                norm_pos_q16: norm,
-            });
+            for exit_edge in exits.into_iter().take(exit_count).flatten() {
+                let norm = position_to_norm_q16(
+                    &displays,
+                    exit_edge,
+                    None,
+                    self.cursor_x.round() as i32,
+                    self.cursor_y.round() as i32,
+                );
+                let _ = tx.send(EmulateEvent::LeaveRequested {
+                    exit_edge,
+                    norm_pos_q16: norm,
+                });
+            }
         }
 
         if let Some(s) = self.sender.lock().unwrap().as_ref() {

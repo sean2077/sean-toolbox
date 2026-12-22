@@ -39,6 +39,7 @@ impl Default for PlatformCapabilities {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CaptureEvent {
     EdgeCrossed {
+        capture_id: u64,
         edge: Edge,
         norm_pos_q16: u16,
         lock_state: u8,
@@ -62,7 +63,11 @@ pub enum CaptureEvent {
     },
     DisplaysChanged(Vec<DisplayRect>),
     /// Compositor or OS force-cancelled capture (e.g. Escape/portal disable).
-    CaptureCancelled,
+    /// When `capture_id` is `Some(id)`, only that specific capture activation
+    /// was cancelled so stale notifications never tear down a newer session.
+    CaptureCancelled {
+        capture_id: Option<u64>,
+    },
     BackendError(String),
 }
 
@@ -73,7 +78,12 @@ pub trait CaptureBackend: Send {
     fn start(&mut self, events: Sender<CaptureEvent>) -> Result<(), String>;
     fn set_barriers(&mut self, barriers: Vec<EdgeSegment>) -> Result<(), String>;
     fn begin_capture(&mut self) -> Result<(), String>;
-    fn release_capture(&mut self, warp_x: i32, warp_y: i32) -> Result<(), String>;
+    fn release_capture(
+        &mut self,
+        warp_x: i32,
+        warp_y: i32,
+        capture_id: Option<u64>,
+    ) -> Result<(), String>;
     fn set_prevent_sleep(&mut self, active: bool);
     fn stop(&mut self);
 }
@@ -115,7 +125,10 @@ struct FakeCaptureState {
     tx: Option<Sender<CaptureEvent>>,
     barriers: Vec<EdgeSegment>,
     captured: bool,
+    active_capture_id: Option<u64>,
     last_release: Option<(i32, i32)>,
+    release_count: usize,
+    fail_begin_capture: bool,
     prevent_sleep: bool,
 }
 
@@ -130,9 +143,18 @@ impl FakeCaptureBackend {
     }
 
     pub fn emit(&self, event: CaptureEvent) {
+        if let CaptureEvent::EdgeCrossed { capture_id, .. } = &event {
+            let mut s = self.state.lock().unwrap();
+            s.captured = true;
+            s.active_capture_id = Some(*capture_id);
+        }
         if let Some(tx) = self.state.lock().unwrap().tx.clone() {
             let _ = tx.send(event);
         }
+    }
+
+    pub fn set_fail_begin_capture(&self, fail: bool) {
+        self.state.lock().unwrap().fail_begin_capture = fail;
     }
 
     pub fn is_captured(&self) -> bool {
@@ -145,6 +167,10 @@ impl FakeCaptureBackend {
 
     pub fn last_release(&self) -> Option<(i32, i32)> {
         self.state.lock().unwrap().last_release
+    }
+
+    pub fn release_count(&self) -> usize {
+        self.state.lock().unwrap().release_count
     }
 }
 
@@ -171,14 +197,30 @@ impl CaptureBackend for FakeCaptureBackend {
     }
 
     fn begin_capture(&mut self) -> Result<(), String> {
-        self.state.lock().unwrap().captured = true;
+        let mut s = self.state.lock().unwrap();
+        if s.fail_begin_capture {
+            return Err("programmatic capture unsupported".into());
+        }
+        s.captured = true;
         Ok(())
     }
 
-    fn release_capture(&mut self, warp_x: i32, warp_y: i32) -> Result<(), String> {
+    fn release_capture(
+        &mut self,
+        warp_x: i32,
+        warp_y: i32,
+        capture_id: Option<u64>,
+    ) -> Result<(), String> {
         let mut s = self.state.lock().unwrap();
+        if let Some(expected) = capture_id
+            && s.active_capture_id.is_some_and(|cur| cur != expected)
+        {
+            return Ok(());
+        }
         s.captured = false;
+        s.active_capture_id = None;
         s.last_release = Some((warp_x, warp_y));
+        s.release_count += 1;
         Ok(())
     }
 
@@ -189,6 +231,7 @@ impl CaptureBackend for FakeCaptureBackend {
     fn stop(&mut self) {
         let mut s = self.state.lock().unwrap();
         s.captured = false;
+        s.active_capture_id = None;
         s.tx = None;
     }
 }

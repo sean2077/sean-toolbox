@@ -9,7 +9,8 @@ use crate::backend::{
 use crate::hid::{evdev_to_hid, hid_to_evdev};
 use crate::protocol::{DisplayRect, Edge, MouseButton, f64_to_fp16, fp16_to_f64};
 use crate::topology::{
-    EdgeSegment, norm_q16_to_position, position_to_norm_q16, primary_display_center,
+    EdgeSegment, detect_exit_edges, norm_q16_to_position, position_to_norm_q16,
+    primary_display_center,
 };
 use std::{
     collections::HashSet,
@@ -19,7 +20,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use x11rb::{
     connection::Connection,
@@ -32,6 +33,7 @@ use x11rb::{
 };
 
 const X11_KEYCODE_OFFSET: u32 = 8;
+const ENTRY_EDGE_GRACE: Duration = Duration::from_millis(120);
 
 fn query_x11_displays(
     conn: &RustConnection,
@@ -114,7 +116,11 @@ fn mouse_to_x11_button(button: MouseButton) -> u8 {
 enum X11CapCmd {
     SetBarriers(Vec<EdgeSegment>),
     BeginCapture,
-    ReleaseCapture(i32, i32),
+    ReleaseCapture {
+        x: i32,
+        y: i32,
+        capture_id: Option<u64>,
+    },
     Stop,
 }
 
@@ -193,9 +199,18 @@ impl CaptureBackend for X11CaptureBackend {
         Ok(())
     }
 
-    fn release_capture(&mut self, warp_x: i32, warp_y: i32) -> Result<(), String> {
+    fn release_capture(
+        &mut self,
+        warp_x: i32,
+        warp_y: i32,
+        capture_id: Option<u64>,
+    ) -> Result<(), String> {
         if let Some(tx) = &self.cmd_tx {
-            let _ = tx.send(X11CapCmd::ReleaseCapture(warp_x, warp_y));
+            let _ = tx.send(X11CapCmd::ReleaseCapture {
+                x: warp_x,
+                y: warp_y,
+                capture_id,
+            });
         }
         Ok(())
     }
@@ -233,6 +248,8 @@ fn x11_capture_loop(
 
     let mut barriers: Vec<EdgeSegment> = Vec::new();
     let mut captured = false;
+    let mut next_capture_id: u64 = 1;
+    let mut active_capture_id: Option<u64> = None;
     let mut center = primary_display_center(&displays_shared.lock().unwrap());
 
     let grab = |conn: &RustConnection, center: (i32, i32)| -> bool {
@@ -300,11 +317,19 @@ fn x11_capture_loop(
                     if !captured {
                         center = primary_display_center(&displays_shared.lock().unwrap());
                         captured = grab(&conn, center);
+                        if captured {
+                            let cid = next_capture_id;
+                            next_capture_id = next_capture_id.wrapping_add(1).max(1);
+                            active_capture_id = Some(cid);
+                        }
                     }
                 }
-                X11CapCmd::ReleaseCapture(x, y) => {
-                    if captured {
+                X11CapCmd::ReleaseCapture { x, y, capture_id } => {
+                    if captured
+                        && capture_id.is_none_or(|expected| active_capture_id == Some(expected))
+                    {
                         captured = false;
+                        active_capture_id = None;
                         ungrab(&conn, x, y);
                     }
                 }
@@ -428,7 +453,11 @@ fn x11_capture_loop(
                     center = primary_display_center(&displays);
                     if grab(&conn, center) {
                         captured = true;
+                        let cid = next_capture_id;
+                        next_capture_id = next_capture_id.wrapping_add(1).max(1);
+                        active_capture_id = Some(cid);
                         let _ = events.send(CaptureEvent::EdgeCrossed {
+                            capture_id: cid,
                             edge: seg.edge,
                             norm_pos_q16: norm,
                             lock_state: 0,
@@ -454,6 +483,7 @@ pub struct X11EmulateBackend {
     events: Option<Sender<EmulateEvent>>,
     cursor_x: f64,
     cursor_y: f64,
+    entry_guard: Option<(Edge, Instant)>,
     active: bool,
     pressed_keys: HashSet<u8>,
     pressed_buttons: HashSet<u8>,
@@ -477,6 +507,7 @@ impl X11EmulateBackend {
             events: None,
             cursor_x: f64::from(cx),
             cursor_y: f64::from(cy),
+            entry_guard: None,
             active: false,
             pressed_keys: HashSet::new(),
             pressed_buttons: HashSet::new(),
@@ -521,6 +552,7 @@ impl EmulateBackend for X11EmulateBackend {
         let (x, y) = norm_q16_to_position(&self.displays, entry_edge, None, norm_pos_q16);
         self.cursor_x = f64::from(x);
         self.cursor_y = f64::from(y);
+        self.entry_guard = Some((entry_edge, Instant::now()));
         self.active = true;
         let _ = xfixes::show_cursor(&self.conn, self.root);
         let _ = self
@@ -530,6 +562,7 @@ impl EmulateBackend for X11EmulateBackend {
     }
 
     fn leave(&mut self) -> Result<(), String> {
+        self.entry_guard = None;
         self.release_all()?;
         self.active = false;
         let _ = xfixes::hide_cursor(&self.conn, self.root);
@@ -539,37 +572,37 @@ impl EmulateBackend for X11EmulateBackend {
     fn motion_rel(&mut self, dx_fp16: i32, dy_fp16: i32) -> Result<(), String> {
         let nx = self.cursor_x + fp16_to_f64(dx_fp16);
         let ny = self.cursor_y + fp16_to_f64(dy_fp16);
-        let (min_x, min_y, max_x, max_y) = self.bounds();
-        let exit = if nx < f64::from(min_x) {
-            Some(Edge::Left)
-        } else if nx > f64::from(max_x) {
-            Some(Edge::Right)
-        } else if ny < f64::from(min_y) {
-            Some(Edge::Top)
-        } else if ny > f64::from(max_y) {
-            Some(Edge::Bottom)
-        } else {
-            None
-        };
+        let bounds = self.bounds();
+        let (min_x, min_y, max_x, max_y) = bounds;
+        let suppress = self
+            .entry_guard
+            .filter(|(_, at)| at.elapsed() < ENTRY_EDGE_GRACE)
+            .map(|(edge, _)| edge);
+        if suppress.is_none() {
+            self.entry_guard = None;
+        }
+        let (exits, exit_count) = detect_exit_edges(nx, ny, bounds, suppress);
         let clamped_x = nx.clamp(f64::from(min_x), f64::from(max_x));
         let clamped_y = ny.clamp(f64::from(min_y), f64::from(max_y));
         self.cursor_x = clamped_x;
         self.cursor_y = clamped_y;
 
-        if let Some(exit_edge) = exit
+        if exit_count > 0
             && let Some(tx) = &self.events
         {
-            let norm = position_to_norm_q16(
-                &self.displays,
-                exit_edge,
-                None,
-                clamped_x.round() as i32,
-                clamped_y.round() as i32,
-            );
-            let _ = tx.send(EmulateEvent::LeaveRequested {
-                exit_edge,
-                norm_pos_q16: norm,
-            });
+            for exit_edge in exits.into_iter().take(exit_count).flatten() {
+                let norm = position_to_norm_q16(
+                    &self.displays,
+                    exit_edge,
+                    None,
+                    clamped_x.round() as i32,
+                    clamped_y.round() as i32,
+                );
+                let _ = tx.send(EmulateEvent::LeaveRequested {
+                    exit_edge,
+                    norm_pos_q16: norm,
+                });
+            }
         }
 
         let _ = self.conn.xtest_fake_input(
