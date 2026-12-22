@@ -1,0 +1,500 @@
+// Overview (Home) hub page: live status strip, quick launch pad, DevTools picks & shortcut glance.
+import { ScrollView } from "std-widgets.slint";
+import { SharedMessages } from "common-messages.slint";
+import {
+    Theme, Metrics, Card, Icon, Caption, FieldLabel, SectionLabel,
+    Divider, Keycap, Badge, StatusDot, ActionButton, PillChip,
+} from "components.slint";
+
+component QuickLaunchTile inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> hotkey;
+    in property <image> icon;
+    in property <bool> active-enabled: true;
+    callback clicked;
+
+    min-height: Theme.compact ? 84px : 94px;
+    horizontal-stretch: 1;
+    border-radius: Metrics.radius-lg;
+    background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.surface-elevated : Theme.surface;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? Theme.focus
+        : touch.has-hover ? Theme.accent-border
+        : Theme.border;
+
+    animate background, border-color { duration: 120ms; easing: ease-out; }
+
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: keys;
+
+    VerticalLayout {
+        padding: Metrics.space-md;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 8px;
+                background: root.active-enabled ? Theme.accent-soft : Theme.raised;
+                border-width: 1px;
+                border-color: root.active-enabled ? Theme.accent-border : Theme.border;
+                Icon {
+                    x: 7px;
+                    y: 7px;
+                    width: 18px;
+                    min-height: 18px;
+                    source: root.icon;
+                    colorize: root.active-enabled ? Theme.accent : Theme.muted;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.hotkey != "": VerticalLayout {
+                alignment: center;
+                Keycap { text: root.hotkey; accent: touch.has-hover; }
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: root.title;
+                font-size: 13.5px;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.subtitle;
+                font-size: 11.5px;
+                color: Theme.muted;
+                overflow: elide;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { root.clicked(); }
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+component OverviewStatusCard inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> detail;
+    // 0=muted, 1=accent, 2=success, 3=warning, 4=danger
+    in property <int> tone: 0;
+    in property <image> icon;
+    callback clicked;
+
+    min-height: Theme.compact ? 74px : 82px;
+    horizontal-stretch: 1;
+    border-radius: Metrics.radius-lg;
+    background: touch.has-hover ? Theme.surface-elevated : Theme.surface;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.strong-border : Theme.border;
+
+    animate background, border-color { duration: 120ms; easing: ease-out; }
+
+    HorizontalLayout {
+        padding: Metrics.space-md;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 9px;
+                background: root.tone == 2 ? Theme.success-soft
+                    : root.tone == 3 ? Theme.warning-soft
+                    : root.tone == 4 ? Theme.danger-soft
+                    : root.tone == 1 ? Theme.accent-soft
+                    : Theme.panel;
+                border-width: 1px;
+                border-color: root.tone == 2 ? Theme.success-border
+                    : root.tone == 3 ? Theme.warning-border
+                    : root.tone == 4 ? Theme.danger-border
+                    : root.tone == 1 ? Theme.accent-border
+                    : Theme.border;
+                Icon {
+                    x: 9px;
+                    y: 9px;
+                    width: 18px;
+                    min-height: 18px;
+                    source: root.icon;
+                    colorize: root.tone == 2 ? Theme.success
+                        : root.tone == 3 ? Theme.warning
+                        : root.tone == 4 ? Theme.danger
+                        : root.tone == 1 ? Theme.accent
+                        : Theme.muted;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            min-width: 0px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: root.label; font-size: 11.5px; color: Theme.muted; overflow: elide; vertical-alignment: center; }
+                VerticalLayout { alignment: center; StatusDot { tone: root.tone; } }
+            }
+            Text { text: root.value; font-size: 14px; font-weight: 600; color: Theme.text; overflow: elide; }
+            if root.detail != "": Text { text: root.detail; font-size: 11.5px; color: Theme.secondary; overflow: elide; }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ShortcutGlanceRow inherits Rectangle {
+    in property <string> name;
+    in property <string> hotkey;
+    in property <bool> active-enabled: true;
+    callback clicked;
+
+    height: Theme.compact ? 38px : 42px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: 110ms; easing: ease-out; }
+
+    HorizontalLayout {
+        padding-left: Metrics.space-md;
+        padding-right: Metrics.space-md;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            StatusDot { tone: root.active-enabled ? 2 : 0; }
+        }
+        Text {
+            text: root.name;
+            font-size: 13px;
+            font-weight: 500;
+            color: root.active-enabled ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.active-enabled && root.hotkey != "": VerticalLayout {
+            alignment: center;
+            Keycap { text: root.hotkey; }
+        }
+        if !root.active-enabled: VerticalLayout {
+            alignment: center;
+            Badge { text: SharedMessages.disabled; tone: 0; }
+        }
+        if root.active-enabled && root.hotkey == "": Caption {
+            text: @tr("ui.overview.unbound" => "Unbound");
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component OverviewPage inherits Rectangle {
+    in property <bool> loaded: false;
+    in property <bool> compact-layout: false;
+    in property <string> diagnostic-platform;
+    in property <string> diagnostic-backend;
+    in property <int> project-total: 0;
+    in property <int> profile-total: 0;
+    in property <int> skills-installed-count: 0;
+    in property <int> skills-problem-count: 0;
+    in property <bool> link-enabled: false;
+    in property <bool> link-connected: false;
+    in property <bool> link-suspended: false;
+    in property <string> link-active-device;
+    in property <int> link-peer-count: 0;
+    in property <bool> projects-enabled: true;
+    in property <string> projects-hotkey;
+    in property <bool> windows-enabled: true;
+    in property <bool> screenshot-enabled: true;
+    in property <string> screenshot-hotkey;
+    in property <bool> emoji-enabled: true;
+    in property <string> emoji-hotkey;
+    in property <bool> memos-enabled: true;
+    in property <string> memos-hotkey;
+    in property <bool> devtools-enabled: true;
+    in property <string> devtools-hotkey;
+
+    callback navigate(int);
+    callback open-settings-tab(int);
+    callback open-command-palette;
+    callback take-screenshot;
+    callback open-emoji-picker;
+    callback open-memo-panel;
+    callback open-devtools;
+    callback open-devtools-tool(string);
+    callback toggle-link-suspended;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+        horizontal-scrollbar-policy: always-off;
+
+        VerticalLayout {
+            padding-right: 8px;
+            spacing: Metrics.space-lg;
+            alignment: start;
+
+            // Live status summary row
+            HorizontalLayout {
+                spacing: 12px;
+                OverviewStatusCard {
+                    label: @tr("ui.overview.host_label" => "Resident Host");
+                    value: root.loaded ? @tr("ui.overview.host_running" => "Running locally") : @tr("ui.status.connecting" => "Connecting…");
+                    detail: root.diagnostic-platform != "" ? (root.diagnostic-platform + " · " + root.diagnostic-backend) : @tr("ui.main.on_your_device" => "On your device");
+                    tone: root.loaded ? 2 : 0;
+                    icon: @image-url("icons/activity.svg");
+                    clicked => { root.navigate(3); }
+                }
+                OverviewStatusCard {
+                    label: @tr("ui.navigation.link" => "Cross-machine link");
+                    value: !root.link-enabled ? SharedMessages.disabled
+                        : root.link-suspended ? @tr("ui.overview.link_paused" => "Paused")
+                        : root.link-connected ? @tr("ui.link.connected" => "Connected")
+                        : @tr("ui.link.disconnected" => "Disconnected");
+                    detail: !root.link-enabled ? @tr("ui.overview.link_setup_hint" => "Click to set up KVM & clipboard")
+                        : root.link-active-device != "" ? root.link-active-device
+                        : @tr("ui.overview.link_peers" => "{0} peers configured", root.link-peer-count);
+                    tone: !root.link-enabled ? 0 : root.link-suspended ? 3 : root.link-connected ? 2 : 1;
+                    icon: @image-url("icons/clipboard.svg");
+                    clicked => { root.navigate(5); }
+                }
+                OverviewStatusCard {
+                    label: SharedMessages.skills;
+                    value: root.skills-problem-count > 0
+                        ? @tr("ui.overview.skills_attention" => "{0} need attention", root.skills-problem-count)
+                        : @tr("ui.overview.skills_managed" => "{0} managed", root.skills-installed-count);
+                    detail: @tr("ui.overview.apps_count" => "{0} app profiles · {1} recent projects", root.profile-total, root.project-total);
+                    tone: root.skills-problem-count > 0 ? 3 : 1;
+                    icon: @image-url("icons/code.svg");
+                    clicked => { root.navigate(4); }
+                }
+            }
+
+            // Quick launch pad
+            VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    SectionLabel { text: @tr("ui.overview.quick_launch" => "QUICK LAUNCH"); horizontal-stretch: 1; }
+                    ActionButton {
+                        text: @tr("ui.overview.open_palette" => "Command palette");
+                        small: true;
+                        subtle: true;
+                        with-icon: true;
+                        icon: @image-url("icons/command.svg");
+                        clicked => { root.open-command-palette(); }
+                    }
+                }
+                if !root.compact-layout: HorizontalLayout {
+                    spacing: 10px;
+                    QuickLaunchTile {
+                        title: @tr("ui.screenshot.start_capture" => "Capture now");
+                        subtitle: @tr("ui.overview.tile_screenshot" => "Annotate, OCR & pin");
+                        hotkey: root.screenshot-hotkey;
+                        icon: @image-url("icons/screenshot.svg");
+                        active-enabled: root.screenshot-enabled;
+                        clicked => { root.take-screenshot(); }
+                    }
+                    QuickLaunchTile {
+                        title: SharedMessages.emoji;
+                        subtitle: @tr("ui.overview.tile_emoji" => "Pinyin & semantic picker");
+                        hotkey: root.emoji-hotkey;
+                        icon: @image-url("icons/emoji.svg");
+                        active-enabled: root.emoji-enabled;
+                        clicked => { root.open-emoji-picker(); }
+                    }
+                    QuickLaunchTile {
+                        title: SharedMessages.memos;
+                        subtitle: @tr("ui.overview.tile_memos" => "Snippets & quick-paste");
+                        hotkey: root.memos-hotkey;
+                        icon: @image-url("icons/memo.svg");
+                        active-enabled: root.memos-enabled;
+                        clicked => { root.open-memo-panel(); }
+                    }
+                    QuickLaunchTile {
+                        title: SharedMessages.devtools;
+                        subtitle: @tr("ui.overview.tile_devtools" => "13 offline dev utilities");
+                        hotkey: root.devtools-hotkey;
+                        icon: @image-url("icons/devtools.svg");
+                        active-enabled: root.devtools-enabled;
+                        clicked => { root.open-devtools(); }
+                    }
+                    QuickLaunchTile {
+                        title: SharedMessages.recent-projects;
+                        subtitle: @tr("ui.overview.tile_projects" => "{0} VS Code entries", root.project-total);
+                        hotkey: root.projects-hotkey;
+                        icon: @image-url("icons/folder.svg");
+                        active-enabled: root.projects-enabled;
+                        clicked => { root.navigate(0); }
+                    }
+                }
+                if root.compact-layout: VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        QuickLaunchTile {
+                            title: @tr("ui.screenshot.start_capture" => "Capture now");
+                            subtitle: @tr("ui.overview.tile_screenshot" => "Annotate, OCR & pin");
+                            hotkey: root.screenshot-hotkey;
+                            icon: @image-url("icons/screenshot.svg");
+                            active-enabled: root.screenshot-enabled;
+                            clicked => { root.take-screenshot(); }
+                        }
+                        QuickLaunchTile {
+                            title: SharedMessages.emoji;
+                            subtitle: @tr("ui.overview.tile_emoji" => "Pinyin & semantic picker");
+                            hotkey: root.emoji-hotkey;
+                            icon: @image-url("icons/emoji.svg");
+                            active-enabled: root.emoji-enabled;
+                            clicked => { root.open-emoji-picker(); }
+                        }
+                        QuickLaunchTile {
+                            title: SharedMessages.memos;
+                            subtitle: @tr("ui.overview.tile_memos" => "Snippets & quick-paste");
+                            hotkey: root.memos-hotkey;
+                            icon: @image-url("icons/memo.svg");
+                            active-enabled: root.memos-enabled;
+                            clicked => { root.open-memo-panel(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        QuickLaunchTile {
+                            title: SharedMessages.devtools;
+                            subtitle: @tr("ui.overview.tile_devtools" => "13 offline dev utilities");
+                            hotkey: root.devtools-hotkey;
+                            icon: @image-url("icons/devtools.svg");
+                            active-enabled: root.devtools-enabled;
+                            clicked => { root.open-devtools(); }
+                        }
+                        QuickLaunchTile {
+                            title: SharedMessages.recent-projects;
+                            subtitle: @tr("ui.overview.tile_projects" => "{0} VS Code entries", root.project-total);
+                            hotkey: root.projects-hotkey;
+                            icon: @image-url("icons/folder.svg");
+                            active-enabled: root.projects-enabled;
+                            clicked => { root.navigate(0); }
+                        }
+                    }
+                }
+            }
+
+            // Bottom split: Active Global Shortcuts glance + Popular DevTools direct picks
+            HorizontalLayout {
+                spacing: 14px;
+
+                Card {
+                    horizontal-stretch: 3;
+                    VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            padding-left: Metrics.space-md;
+                            padding-right: 10px;
+                            padding-top: 10px;
+                            padding-bottom: 10px;
+                            spacing: 8px;
+                            SectionLabel { text: @tr("ui.overview.shortcuts_glance" => "GLOBAL SHORTCUTS"); horizontal-stretch: 1; }
+                            ActionButton {
+                                text: @tr("ui.overview.manage_shortcuts" => "Manage");
+                                small: true;
+                                subtle: true;
+                                clicked => { root.open-settings-tab(1); }
+                            }
+                        }
+                        Divider {}
+                        ShortcutGlanceRow { name: SharedMessages.recent-projects; hotkey: root.projects-hotkey; active-enabled: root.projects-enabled; clicked => { root.open-settings-tab(1); } }
+                        Divider {}
+                        ShortcutGlanceRow { name: SharedMessages.screenshot; hotkey: root.screenshot-hotkey; active-enabled: root.screenshot-enabled; clicked => { root.navigate(6); } }
+                        Divider {}
+                        ShortcutGlanceRow { name: SharedMessages.emoji; hotkey: root.emoji-hotkey; active-enabled: root.emoji-enabled; clicked => { root.navigate(7); } }
+                        Divider {}
+                        ShortcutGlanceRow { name: SharedMessages.memos; hotkey: root.memos-hotkey; active-enabled: root.memos-enabled; clicked => { root.navigate(8); } }
+                        Divider {}
+                        ShortcutGlanceRow { name: SharedMessages.devtools; hotkey: root.devtools-hotkey; active-enabled: root.devtools-enabled; clicked => { root.navigate(9); } }
+                    }
+                }
+
+                Card {
+                    horizontal-stretch: 2;
+                    VerticalLayout {
+                        padding: Metrics.space-md;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            SectionLabel { text: @tr("ui.overview.devtools_picks" => "DEVTOOLS QUICK PICKS"); horizontal-stretch: 1; }
+                            ActionButton {
+                                text: @tr("ui.overview.all_13" => "All 13");
+                                small: true;
+                                subtle: true;
+                                clicked => { root.navigate(9); }
+                            }
+                        }
+                        Caption {
+                            text: @tr("ui.overview.devtools_picks_hint" => "Jump directly into a developer utility window.");
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PillChip { text: "JSON / TOML"; clicked => { root.open-devtools-tool("json"); } }
+                            PillChip { text: "Base64 / URL"; clicked => { root.open-devtools-tool("codec"); } }
+                            PillChip { text: "JWT"; clicked => { root.open-devtools-tool("jwt"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PillChip { text: @tr("ui.overview.tool_time" => "Timestamp"); clicked => { root.open-devtools-tool("time"); } }
+                            PillChip { text: @tr("ui.overview.tool_regex" => "Regex"); clicked => { root.open-devtools-tool("regex"); } }
+                            PillChip { text: @tr("ui.overview.tool_diff" => "Diff"); clicked => { root.open-devtools-tool("diff"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PillChip { text: "Hash / HMAC"; clicked => { root.open-devtools-tool("hash"); } }
+                            PillChip { text: "IP / CIDR"; clicked => { root.open-devtools-tool("network"); } }
+                            PillChip { text: @tr("ui.overview.tool_qr" => "QR Code"); clicked => { root.open-devtools-tool("qrcode"); } }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        if root.link-enabled: Divider {}
+                        if root.link-enabled: HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: root.link-suspended
+                                    ? @tr("ui.overview.link_is_paused" => "Cross-machine Link is paused")
+                                    : @tr("ui.overview.link_is_active" => "Cross-machine Link is active");
+                                font-size: 12px;
+                                color: Theme.secondary;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            ActionButton {
+                                text: root.link-suspended ? @tr("ui.link.resume" => "Resume") : @tr("ui.link.pause" => "Pause");
+                                small: true;
+                                clicked => { root.toggle-link-suspended(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

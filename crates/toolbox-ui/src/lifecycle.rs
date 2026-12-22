@@ -185,7 +185,13 @@ impl Controller {
         if refresh {
             self.send(Work::Load { force: false });
         }
-        if page == UiPage::Diagnostics || page == UiPage::Link {
+        if page == UiPage::Overview {
+            self.refresh_status();
+            self.render_skills();
+            if ui.get_loaded() && !refresh {
+                self.refresh_projects();
+            }
+        } else if page == UiPage::Diagnostics || page == UiPage::Link {
             self.refresh_status();
         } else if page == UiPage::Skills {
             self.render_skills();
@@ -208,7 +214,13 @@ impl Controller {
         self.end_shortcut_capture();
         ui.set_page(target);
         ui.invoke_focus_page();
-        if changed && target == 0 && ui.get_loaded() {
+        if changed && target == page_index(UiPage::Overview) {
+            self.refresh_status();
+            self.render_skills();
+            if ui.get_loaded() {
+                self.refresh_projects();
+            }
+        } else if changed && target == 0 && ui.get_loaded() {
             self.refresh_projects();
         } else if changed && (target == 3 || target == page_index(UiPage::Link)) {
             self.refresh_status();
@@ -227,6 +239,10 @@ impl Controller {
     pub(crate) fn dismiss(&self) {
         self.end_shortcut_capture();
         let ui = self.ui();
+        if ui.get_palette_visible() {
+            self.close_command_palette();
+            return;
+        }
         if ui.get_saving()
             || ui.get_project_opening()
             || self.state.borrow().dialog_open

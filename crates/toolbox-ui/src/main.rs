@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod command_palette;
 mod devtools;
 mod emoji;
 mod i18n;
@@ -196,6 +197,7 @@ pub(crate) struct Controller {
     pub(crate) skills_timer: Timer,
     pub(crate) link_timer: Timer,
     pub(crate) shortcut_timer: Timer,
+    pub(crate) toast_timer: Timer,
     pub(crate) emoji_debounce_timer: Timer,
     pub(crate) emoji_semantic_idle_timer: Timer,
     pub(crate) profiles_model: Rc<VecModel<ProfileRow>>,
@@ -244,6 +246,7 @@ impl Controller {
             skills_timer: Timer::default(),
             link_timer: Timer::default(),
             shortcut_timer: Timer::default(),
+            toast_timer: Timer::default(),
             emoji_debounce_timer: Timer::default(),
             emoji_semantic_idle_timer: Timer::default(),
             profiles_model,
@@ -327,10 +330,35 @@ impl Controller {
 
     pub(crate) fn status(&self, message: impl Into<UiText>, error: bool) {
         let message = message.into();
-        self.ui()
-            .set_status_message(message.render(self.locale()).into());
+        let rendered = message.render(self.locale());
+        self.ui().set_status_message(rendered.clone().into());
         self.ui().set_status_error(error);
         self.state.borrow_mut().status_text = Some(message);
+        if error {
+            self.show_toast(rendered, 3, false);
+        }
+    }
+
+    pub(crate) fn show_toast(&self, text: impl Into<SharedString>, tone: i32, auto_hide: bool) {
+        let ui = self.ui();
+        ui.set_toast_message(text.into());
+        ui.set_toast_tone(tone);
+        ui.set_toast_visible(true);
+        self.toast_timer.stop();
+        if auto_hide {
+            self.toast_timer.start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::from_millis(3200),
+                || {
+                    with_controller(Controller::dismiss_toast);
+                },
+            );
+        }
+    }
+
+    pub(crate) fn dismiss_toast(&self) {
+        self.toast_timer.stop();
+        self.ui().set_toast_visible(false);
     }
 
     pub(crate) fn error(&self, message: impl Into<UiText>) {
@@ -349,7 +377,11 @@ impl Controller {
         let ui = self.ui();
         let state = self.state.borrow();
         if let Some(message) = &state.status_text {
-            ui.set_status_message(message.render(locale).into());
+            let rendered = message.render(locale);
+            ui.set_status_message(rendered.clone().into());
+            if ui.get_toast_visible() {
+                ui.set_toast_message(rendered.into());
+            }
         }
         if let Some((title, message)) = &state.confirmation_text {
             ui.set_confirm_title(title.render(locale).into());
@@ -370,6 +402,10 @@ impl Controller {
         self.sync_ocr_model_ui();
         self.sync_emoji_language();
         self.refresh_devtools_locale();
+        if ui.get_palette_visible() {
+            let q = ui.get_palette_query();
+            self.update_palette_results(q.as_str());
+        }
         self.sync_diagnostics();
         self.render_skills();
         self.sync_launcher();
@@ -647,7 +683,9 @@ impl Controller {
                         if kind == SaveKind::Import {
                             self.cancel_import();
                         }
-                        self.say(messages::status_configuration_saved_and_applied());
+                        let saved_msg = messages::status_configuration_saved_and_applied();
+                        self.show_toast(saved_msg.render(self.locale()), 1, true);
+                        self.say(saved_msg);
                         if kind == SaveKind::Settings || kind == SaveKind::Import {
                             self.refresh_projects();
                         }
@@ -912,7 +950,7 @@ impl Controller {
 }
 
 fn arguments() -> Result<(UiPage, String), String> {
-    let mut page = UiPage::Windows;
+    let mut page = UiPage::Overview;
     let mut endpoint = "sean-toolbox-ui-v1".to_owned();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -1007,6 +1045,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     controller.bind_devtools_window();
     ui.on_navigate(|page| with_controller(|c| c.navigate(page)));
     ui.on_dismiss(|| with_controller(Controller::dismiss));
+    ui.on_dismiss_toast(|| with_controller(Controller::dismiss_toast));
+    ui.on_open_command_palette(|| with_controller(Controller::open_command_palette));
+    ui.on_close_command_palette(|| with_controller(Controller::close_command_palette));
+    ui.on_palette_query_changed(|q| with_controller(|c| c.update_palette_results(q.as_str())));
+    ui.on_palette_move(|delta| with_controller(|c| c.move_palette_selection(delta)));
+    ui.on_palette_run(|id| with_controller(|c| c.run_palette_command(id.as_str())));
     ui.on_query_changed(|query| with_controller(|c| c.query_changed(query.into())));
     ui.on_refresh_projects(|| with_controller(Controller::refresh_projects));
     ui.on_open_project(|index| with_controller(|c| c.open_project(index)));
@@ -1030,6 +1074,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_add_candidate(|| with_controller(Controller::add_candidate));
     ui.on_remove_candidate(|| with_controller(Controller::remove_candidate));
     ui.on_browse_path(|kind| with_controller(|c| c.start_dialog(DialogKind::Browse(kind))));
+    ui.on_instant_setting_changed(|| with_controller(Controller::instant_setting_changed));
     ui.on_settings_changed(|| with_controller(Controller::settings_changed));
     ui.on_save_settings(|| with_controller(Controller::save_settings));
     ui.on_reset_settings(|| with_controller(Controller::reset_settings));
@@ -1082,9 +1127,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     });
+    ui.on_open_memo_panel(|| {
+        with_controller(|c| {
+            if let Err(err) = c.show_memo_panel() {
+                c.error(err);
+            }
+        });
+    });
     ui.on_open_devtools(|| {
         with_controller(|c| {
             if let Err(err) = c.show_devtools() {
+                c.error(err);
+            }
+        });
+    });
+    ui.on_open_devtools_tool(|id| {
+        with_controller(|c| {
+            if let Some(tool) = toolbox_devtools::ToolId::parse(id.as_str())
+                && let Err(err) = c.show_devtools_tool(tool)
+            {
                 c.error(err);
             }
         });
@@ -3681,7 +3742,7 @@ mod tests {
             assert_eq!(added.get(), 1, "the first mouse click must activate Add");
             click(336.0, 228.0);
             assert_eq!(edited.get(), 0, "the first mouse click must activate Edit");
-            click(100.0, 635.0);
+            click(100.0, 673.0);
             assert_eq!(navigated.get(), 2, "navigation must accept its first click");
 
             ui.set_saving(true);

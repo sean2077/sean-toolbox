@@ -1,99 +1,160 @@
-import { ComboBox } from "std-widgets.slint";
+// Management page for Memo Quick-Paste, with inline Storage & Sync Settings tab.
+import { ScrollView } from "std-widgets.slint";
 import { SharedMessages } from "common-messages.slint";
-import { Theme, Caption, Divider, ActionButton } from "components.slint";
+import { Theme, Metrics, Caption, Divider, ActionButton, SelectBox, SegmentedControl } from "components.slint";
 import { MemoState } from "memo-types.slint";
 import { MemoWorkspace } from "memo-panel.slint";
+import { MemosSettingsCard } from "workspace-pages.slint";
 
 export component MemosPage inherits Rectangle {
     background: Theme.canvas;
-    callback open-memo-settings;
+    in-out property <int> active-tab: 0;
+    in-out property <bool> memos-enabled: true;
+    in-out property <string> hotkey;
+    in property <string> hotkey-error;
+    in property <bool> recording: false;
+    in property <bool> starting: false;
+    in-out property <string> data-dir;
+    in-out property <string> sync-repo-url;
+    in-out property <string> sync-branch: "main";
+    in-out property <string> sync-interval: "10";
+    in property <string> sync-error;
+    in property <bool> editable: true;
+
+    callback changed;
+    callback record-shortcut;
+    callback browse-data-dir;
 
     public function focus-search() {
-        workspace.focus-search();
+        if root.active-tab == 0 {
+            workspace.focus-search();
+        }
     }
 
     VerticalLayout {
-        spacing: 0px;
+        spacing: Metrics.space-md;
 
-        // Management page header toolbar.
-        Rectangle {
-            background: Theme.surface;
-            HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-top: 12px;
-                padding-bottom: 12px;
-                spacing: 8px;
+        // Top tab + quick controls bar
+        HorizontalLayout {
+            spacing: 8px;
 
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text {
-                        text: SharedMessages.memos;
-                        font-size: 16px;
-                        font-weight: 600;
-                        color: Theme.text;
-                    }
-                    Caption {
-                        text: MemoState.sync-status-text;
-                    }
-                }
+            SegmentedControl {
+                options: [
+                    @tr("ui.memo.tab_workspace" => "Workspace"),
+                    @tr("ui.memo.tab_sync_settings" => "Sync & Settings"),
+                ];
+                current-index <=> root.active-tab;
+            }
 
-                ActionButton {
-                    text: MemoState.view-trash
-                        ? @tr("ui.memo.back_to_active" => "Active memos")
-                        : @tr("ui.memo.view_trash" => "Trash ({0})", MemoState.trash-count);
-                    clicked => { MemoState.set-view-trash(!MemoState.view-trash); }
-                }
+            if root.active-tab == 0: Caption {
+                text: MemoState.sync-status-text;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.active-tab != 0: Rectangle { horizontal-stretch: 1; }
 
-                if MemoState.view-trash && MemoState.trash-count > 0: ActionButton {
-                    text: @tr("ui.memo.empty_trash_btn" => "Empty trash");
-                    danger: true;
-                    clicked => { MemoState.empty-trash(); }
-                }
+            if root.active-tab == 0: ActionButton {
+                text: MemoState.view-trash
+                    ? @tr("ui.memo.back_to_active" => "Active memos")
+                    : @tr("ui.memo.view_trash" => "Trash ({0})", MemoState.trash-count);
+                small: true;
+                subtle: !MemoState.view-trash;
+                clicked => { MemoState.set-view-trash(!MemoState.view-trash); }
+            }
 
-                if !MemoState.view-trash: ComboBox {
-                    width: 130px;
-                    model: [
-                        @tr("ui.memo.sort_frecency" => "Most used"),
-                        @tr("ui.memo.sort_updated" => "Recently updated"),
-                    ];
-                    current-index: MemoState.sort-mode;
-                    selected => { MemoState.set-sort-mode(self.current-index); }
-                }
+            if root.active-tab == 0 && MemoState.view-trash && MemoState.trash-count > 0: ActionButton {
+                text: @tr("ui.memo.empty_trash_btn" => "Empty trash");
+                small: true;
+                danger: true;
+                clicked => { MemoState.empty-trash(); }
+            }
 
-                if MemoState.sync-configured: ActionButton {
-                    text: MemoState.syncing
-                        ? @tr("ui.memo.syncing" => "Syncing…")
-                        : @tr("ui.memo.sync_now" => "Sync now");
-                    enabled: !MemoState.syncing;
-                    clicked => { MemoState.sync-now(); }
-                }
+            if root.active-tab == 0 && !MemoState.view-trash: SelectBox {
+                width: 128px;
+                model: [
+                    @tr("ui.memo.sort_frecency" => "Most used"),
+                    @tr("ui.memo.sort_updated" => "Recently updated"),
+                ];
+                current-index: MemoState.sort-mode;
+                selected(idx) => { MemoState.set-sort-mode(idx); }
+            }
 
-                ActionButton {
-                    text: @tr("ui.memo.import_btn" => "Import");
-                    clicked => { MemoState.import-backup(); }
-                }
-                ActionButton {
-                    text: @tr("ui.memo.export_zip_btn" => "Export ZIP");
-                    clicked => { MemoState.export-zip(); }
-                }
-                ActionButton {
-                    text: @tr("ui.memo.export_json_btn" => "Export JSON");
-                    clicked => { MemoState.export-json(); }
-                }
-                ActionButton {
-                    text: SharedMessages.settings;
-                    clicked => { root.open-memo-settings(); }
-                }
+            if root.active-tab == 0 && MemoState.sync-configured: ActionButton {
+                text: MemoState.syncing
+                    ? @tr("ui.memo.syncing" => "Syncing…")
+                    : @tr("ui.memo.sync_now" => "Sync now");
+                small: true;
+                enabled: !MemoState.syncing;
+                clicked => { MemoState.sync-now(); }
+            }
+
+            if root.active-tab == 0: ActionButton {
+                text: @tr("ui.memo.import_btn" => "Import");
+                small: true;
+                subtle: true;
+                clicked => { MemoState.import-backup(); }
+            }
+            if root.active-tab == 0: ActionButton {
+                text: @tr("ui.memo.export_zip_btn" => "Export ZIP");
+                small: true;
+                subtle: true;
+                clicked => { MemoState.export-zip(); }
+            }
+            if root.active-tab == 0: ActionButton {
+                text: @tr("ui.memo.export_json_btn" => "Export JSON");
+                small: true;
+                subtle: true;
+                clicked => { MemoState.export-json(); }
             }
         }
 
-        Divider {}
-
-        workspace := MemoWorkspace {
+        Rectangle {
             vertical-stretch: 1;
-            is-floating: false;
+            min-height: 0px;
+
+            Rectangle {
+                visible: root.active-tab == 0;
+                width: 100%;
+                height: 100%;
+                border-radius: Metrics.radius-lg;
+                border-width: 1px;
+                border-color: Theme.border;
+                background: Theme.surface;
+                clip: true;
+                workspace := MemoWorkspace {
+                    width: 100%;
+                    height: 100%;
+                    is-floating: false;
+                }
+            }
+
+            if root.active-tab == 1: ScrollView {
+                width: 100%;
+                height: 100%;
+                horizontal-scrollbar-policy: always-off;
+                VerticalLayout {
+                    padding-right: 8px;
+                    spacing: 12px;
+                    alignment: start;
+                    MemosSettingsCard {
+                        memos-enabled <=> root.memos-enabled;
+                        hotkey <=> root.hotkey;
+                        hotkey-error: root.hotkey-error;
+                        recording: root.recording;
+                        starting: root.starting;
+                        data-dir <=> root.data-dir;
+                        sync-repo-url <=> root.sync-repo-url;
+                        sync-branch <=> root.sync-branch;
+                        sync-interval <=> root.sync-interval;
+                        sync-error: root.sync-error;
+                        editable: root.editable;
+                        changed => { root.changed(); }
+                        record-shortcut => { root.record-shortcut(); }
+                        browse-data-dir => { root.browse-data-dir(); }
+                    }
+                    Rectangle { height: 56px; }
+                }
+            }
         }
     }
 }

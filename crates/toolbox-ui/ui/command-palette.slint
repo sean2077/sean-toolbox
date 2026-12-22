@@ -1,0 +1,291 @@
+// In-window Ctrl+K Command Palette modal with bilingual & pinyin fuzzy search.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Metrics, Icon, Caption, Divider, Keycap, Badge } from "components.slint";
+
+export struct CommandPaletteRow {
+    id: string,
+    title: string,
+    subtitle: string,
+    group: string,
+    shortcut: string,
+    // 0=home, 1=folder, 2=windows, 3=memo, 4=emoji, 5=screenshot, 6=devtools, 7=skills, 8=link, 9=settings, 10=status, 11=command
+    icon-kind: int,
+}
+
+export component CommandPaletteModal inherits Rectangle {
+    in-out property <string> query;
+    in property <[CommandPaletteRow]> items;
+    in-out property <int> selected-index: 0;
+
+    callback query-changed(string);
+    callback move-selection(int);
+    callback run-command(string);
+    callback close;
+
+    private property <length> row-height: 46px;
+
+    public function focus-search() {
+        search.focus();
+    }
+
+    public function reveal-selection() {
+        if root.selected-index < 0 || root.items.length == 0 { return; }
+        let top = root.selected-index * root.row-height;
+        let bottom = (root.selected-index + 1) * root.row-height;
+        if top + results-scroll.content-y < 0px {
+            results-scroll.content-y = -top;
+        }
+        if bottom + results-scroll.content-y > results-scroll.visible-height {
+            results-scroll.content-y = results-scroll.visible-height - bottom;
+        }
+    }
+
+    background: Theme.scrim;
+
+    // Click outside to close
+    TouchArea {
+        clicked => { root.close(); }
+    }
+
+    palette-keys := FocusScope {
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                root.move-selection(1);
+                return accept;
+            }
+            if event.text == Key.UpArrow {
+                root.move-selection(-1);
+                return accept;
+            }
+            if event.text == Key.Return {
+                if !event.repeat && root.selected-index >= 0 && root.selected-index < root.items.length {
+                    root.run-command(root.items[root.selected-index].id);
+                }
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: max(48px, (parent.height - self.height) * 0.24);
+            width: min(580px, parent.width - 48px);
+            height: min(456px, parent.height - 96px);
+            border-radius: Metrics.radius-xl;
+            background: Theme.surface-elevated;
+            border-width: 1px;
+            border-color: Theme.strong-border;
+            drop-shadow-blur: 28px;
+            drop-shadow-offset-y: 12px;
+            drop-shadow-color: Theme.shadow-strong;
+            clip: true;
+
+            // Block outside click propagation inside modal card
+            TouchArea {}
+
+            VerticalLayout {
+                spacing: 0px;
+
+                // Frameless top search bar
+                Rectangle {
+                    height: 52px;
+                    background: Theme.panel;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                width: 18px;
+                                min-height: 18px;
+                                source: @image-url("icons/command.svg");
+                                colorize: Theme.accent;
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            clip: true;
+                            Text {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: parent.height;
+                                visible: root.query == "";
+                                text: @tr("ui.palette.placeholder" => "Jump to a page, DevTool, or action…");
+                                font-size: 15px;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            search := TextInput {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: parent.height;
+                                text <=> root.query;
+                                single-line: true;
+                                font-size: 15px;
+                                color: Theme.text;
+                                selection-background-color: Theme.selection;
+                                selection-foreground-color: Theme.text;
+                                vertical-alignment: center;
+                                accessible-label: @tr("ui.palette.placeholder" => "Jump to a page, DevTool, or action…");
+                                edited => { root.query-changed(self.text); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Keycap { text: "Esc"; }
+                        }
+                    }
+                }
+
+                Divider {}
+
+                // Filtered results
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.surface-elevated;
+
+                    if root.items.length == 0: VerticalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        padding: 24px;
+                        Text {
+                            text: @tr("ui.palette.empty" => "No matching commands");
+                            font-size: 14px;
+                            font-weight: 600;
+                            color: Theme.secondary;
+                            horizontal-alignment: center;
+                        }
+                        Caption {
+                            text: @tr("ui.palette.empty_hint" => "Try a page name, DevTool (JSON, JWT, CIDR), pinyin, or action like theme or screenshot.");
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    results-scroll := ScrollView {
+                        visible: root.items.length > 0;
+                        width: parent.width;
+                        height: parent.height;
+                        horizontal-scrollbar-policy: always-off;
+                        VerticalLayout {
+                            padding: 6px;
+                            spacing: 2px;
+                            alignment: start;
+                            for item[idx] in root.items: Rectangle {
+                                height: root.row-height;
+                                border-radius: Metrics.radius-md;
+                                background: idx == root.selected-index
+                                    ? Theme.accent-soft
+                                    : row-touch.has-hover ? Theme.hover : transparent;
+                                animate background { duration: 100ms; easing: ease-out; }
+
+                                if idx == root.selected-index: Rectangle {
+                                    x: 0px;
+                                    y: 11px;
+                                    width: 3px;
+                                    height: 24px;
+                                    border-radius: 1.5px;
+                                    background: Theme.accent;
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Icon {
+                                            width: 17px;
+                                            min-height: 17px;
+                                            source: item.icon-kind == 0 ? @image-url("icons/home.svg")
+                                                : item.icon-kind == 1 ? @image-url("icons/folder.svg")
+                                                : item.icon-kind == 2 ? @image-url("icons/windows.svg")
+                                                : item.icon-kind == 3 ? @image-url("icons/memo.svg")
+                                                : item.icon-kind == 4 ? @image-url("icons/emoji.svg")
+                                                : item.icon-kind == 5 ? @image-url("icons/screenshot.svg")
+                                                : item.icon-kind == 6 ? @image-url("icons/devtools.svg")
+                                                : item.icon-kind == 7 ? @image-url("icons/code.svg")
+                                                : item.icon-kind == 8 ? @image-url("icons/clipboard.svg")
+                                                : item.icon-kind == 9 ? @image-url("icons/settings.svg")
+                                                : item.icon-kind == 10 ? @image-url("icons/activity.svg")
+                                                : @image-url("icons/command.svg");
+                                            colorize: idx == root.selected-index ? Theme.accent : Theme.muted;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        min-width: 0px;
+                                        Text {
+                                            text: item.title;
+                                            font-size: 13.5px;
+                                            font-weight: idx == root.selected-index ? 600 : 500;
+                                            color: Theme.text;
+                                            overflow: elide;
+                                        }
+                                        if item.subtitle != "": Text {
+                                            text: item.subtitle;
+                                            font-size: 11.5px;
+                                            color: Theme.muted;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    if item.group != "": VerticalLayout {
+                                        alignment: center;
+                                        Badge { text: item.group; tone: idx == root.selected-index ? 1 : 0; }
+                                    }
+                                    if item.shortcut != "": VerticalLayout {
+                                        alignment: center;
+                                        Keycap { text: item.shortcut; accent: idx == root.selected-index; }
+                                    }
+                                }
+
+                                row-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    moved => {
+                                        if self.has-hover && root.selected-index != idx {
+                                            root.selected-index = idx;
+                                        }
+                                    }
+                                    clicked => {
+                                        root.selected-index = idx;
+                                        root.run-command(item.id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Divider {}
+
+                // Compact keycap footer
+                Rectangle {
+                    height: 34px;
+                    background: Theme.panel;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 8px;
+                        VerticalLayout { alignment: center; Keycap { text: "↑ ↓"; } }
+                        Caption { text: @tr("ui.action.select" => "Select"); }
+                        VerticalLayout { alignment: center; Keycap { text: "Enter"; } }
+                        Caption { text: @tr("ui.palette.run" => "Run"); }
+                        Rectangle { horizontal-stretch: 1; }
+                        Caption {
+                            text: @tr("ui.palette.count" => "{0} commands", root.items.length);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
