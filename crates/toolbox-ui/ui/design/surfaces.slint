@@ -266,8 +266,8 @@ export component CapabilityCard inherits Card {
                 border-width: 1px;
                 border-color: !root.ready ? Theme.border : root.available ? Theme.success-border : Theme.warning-border;
                 Icon {
-                    x: 9px;
-                    y: 9px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
                     width: 20px;
                     height: 20px;
                     source: root.icon;

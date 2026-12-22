@@ -285,10 +285,10 @@ export component LauncherWindow inherits Window {
                                             border-width: 1px;
                                             border-color: index == root.selected-project ? Theme.accent-border : Theme.subtle-border;
                                             Icon {
-                                                x: 5px;
-                                                y: 5px;
+                                                x: (parent.width - self.width) / 2;
+                                                y: (parent.height - self.height) / 2;
                                                 width: 16px;
-                                                min-height: 16px;
+                                                height: 16px;
                                                 source: item.remote ? @image-url("icons/external.svg") : @image-url("icons/folder.svg");
                                                 colorize: index == root.selected-project ? Theme.accent : Theme.muted;
                                             }
