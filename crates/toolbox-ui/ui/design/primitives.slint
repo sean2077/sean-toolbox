@@ -33,10 +33,10 @@ export component Icon inherits Rectangle {
     min-height: 18px;
     accessible-role: none;
     Image {
-        x: 0px;
+        x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: parent.width;
-        height: parent.width;
+        width: min(parent.width, parent.height);
+        height: min(parent.width, parent.height);
         source: root.source;
         colorize: root.colorize;
         image-fit: contain;

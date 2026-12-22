@@ -118,11 +118,10 @@ export component Checkbox inherits Rectangle {
                 animate background, border-color { duration: 120ms; easing: ease-out; }
 
                 if root.checked: Icon {
-                    x: 3px;
-                    y: 3px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
                     width: 12px;
                     height: 12px;
-                    min-height: 12px;
                     source: @image-url("../icons/check.svg");
                     colorize: Theme.on-accent;
                 }
@@ -452,7 +451,7 @@ export component NumericStepper inherits Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 width: 13px;
-                min-height: 13px;
+                height: 13px;
                 source: @image-url("../icons/minus.svg");
                 colorize: root.value > root.minimum ? Theme.secondary : Theme.disabled;
             }
@@ -485,7 +484,7 @@ export component NumericStepper inherits Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 width: 13px;
-                min-height: 13px;
+                height: 13px;
                 source: @image-url("../icons/plus.svg");
                 colorize: root.value < root.maximum ? Theme.secondary : Theme.disabled;
             }
@@ -564,11 +563,10 @@ export component AccentSwatch inherits Rectangle {
         border-width: 1px;
         border-color: Theme.border;
         if root.selected: Icon {
-            x: 5px;
-            y: 5px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
             width: 12px;
             height: 12px;
-            min-height: 12px;
             source: @image-url("../icons/check.svg");
             colorize: root.light-dot ? #0d0f13 : #ffffff;
         }

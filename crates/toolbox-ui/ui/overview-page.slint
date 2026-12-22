@@ -43,10 +43,10 @@ component QuickLaunchTile inherits Rectangle {
                 border-width: 1px;
                 border-color: root.active-enabled ? Theme.accent-border : Theme.border;
                 Icon {
-                    x: 7px;
-                    y: 7px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
                     width: 18px;
-                    min-height: 18px;
+                    height: 18px;
                     source: root.icon;
                     colorize: root.active-enabled ? Theme.accent : Theme.muted;
                 }
@@ -130,10 +130,10 @@ component OverviewStatusCard inherits Rectangle {
                     : root.tone == 1 ? Theme.accent-border
                     : Theme.border;
                 Icon {
-                    x: 9px;
-                    y: 9px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
                     width: 18px;
-                    min-height: 18px;
+                    height: 18px;
                     source: root.icon;
                     colorize: root.tone == 2 ? Theme.success
                         : root.tone == 3 ? Theme.warning
