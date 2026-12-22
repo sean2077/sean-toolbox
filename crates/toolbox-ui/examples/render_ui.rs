@@ -722,6 +722,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
+    let showcase_win = if matches!(scene, "design-showcase" | "design-showcase-compact") {
+        Some(DesignShowcaseWindow::new()?)
+    } else {
+        None
+    };
     let adapter = windows
         .borrow()
         .last()
@@ -743,8 +748,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         if let Some(devtools_win) = &devtools_win {
             devtools_win.set_platform_font_family(font.into());
         }
+        if let Some(showcase_win) = &showcase_win {
+            showcase_win.set_platform_font_family(font.into());
+        }
     }
-    if let Some(emoji_win) = &emoji_win {
+    if let Some(showcase_win) = &showcase_win {
+        showcase_win.global::<Palette>().set_color_scheme(theme);
+        showcase_win
+            .global::<Theme>()
+            .set_compact(scene == "design-showcase-compact");
+        showcase_win.show()?;
+    } else if let Some(emoji_win) = &emoji_win {
         emoji_win.global::<Palette>().set_color_scheme(theme);
         emoji_win.set_panel_width(width as f32);
         emoji_win.set_panel_height(height as f32);

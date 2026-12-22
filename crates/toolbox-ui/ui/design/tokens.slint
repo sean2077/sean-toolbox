@@ -1,0 +1,162 @@
+// Design System Tokens: Obsidian Dark / Alabaster Light surfaces,
+// 6 curated accent presets, semantic colors, and density-aware metrics.
+import { Palette } from "std-widgets.slint";
+
+export global Theme {
+    // Shortcut prefix shown in hints: "Ctrl+" here, "⌘" on macOS (set by Rust).
+    in-out property <string> command-key: "Ctrl+";
+    // Accent preset: 0=Indigo, 1=Blue, 2=Emerald, 3=Amber, 4=Rose, 5=Monochrome.
+    in-out property <int> accent-preset: 0;
+    // Density toggle: false=Comfortable, true=Compact.
+    in-out property <bool> compact: false;
+
+    // The resolved widget background also handles ColorScheme.unknown (system).
+    private property <color> widget-background: Palette.background;
+    out property <bool> dark: widget-background.to-oklch().lightness < 0.5;
+
+    // Neutral surface hierarchy (Obsidian Dark / Alabaster Light)
+    out property <color> canvas: dark ? #0d0f13 : #f4f5f8;
+    out property <color> sidebar: dark ? #11141a : #eceef3;
+    out property <color> surface: dark ? #161a22 : #ffffff;
+    out property <color> surface-elevated: dark ? #1d222c : #ffffff;
+    out property <color> raised: dark ? #212734 : #eef1f6;
+    out property <color> panel: dark ? #12151c : #f8f9fc;
+    out property <color> input-bg: dark ? #10131a : #ffffff;
+
+    // Typography neutral ramp
+    out property <color> text: dark ? #f1f5f9 : #111827;
+    out property <color> secondary: dark ? #b4bfd2 : #475569;
+    out property <color> muted: dark ? #7c879b : #64748b;
+    out property <color> disabled: dark ? #555f73 : #9ca3af;
+
+    // Hairline borders & interactive state layers
+    out property <color> border: dark ? #ffffff16 : #0f172a16;
+    out property <color> subtle-border: dark ? #ffffff0e : #0f172a0e;
+    out property <color> strong-border: dark ? #ffffff2b : #0f172a2c;
+    out property <color> hover: dark ? #ffffff0f : #0f172a0a;
+    out property <color> pressed: dark ? #ffffff18 : #0f172a14;
+
+    // Accent palette (6 curated presets, WCAG AA calibrated for both modes)
+    out property <color> accent:
+        accent-preset == 1 ? (dark ? #60a5fa : #2563eb)
+      : accent-preset == 2 ? (dark ? #34d399 : #059669)
+      : accent-preset == 3 ? (dark ? #fbbf24 : #b45309)
+      : accent-preset == 4 ? (dark ? #fb7185 : #e11d48)
+      : accent-preset == 5 ? (dark ? #e2e8f0 : #18181b)
+      : (dark ? #818cf8 : #4f46e5);
+
+    out property <color> focus: accent;
+
+    out property <color> button:
+        accent-preset == 1 ? (dark ? #2563eb : #2563eb)
+      : accent-preset == 2 ? (dark ? #059669 : #059669)
+      : accent-preset == 3 ? (dark ? #d97706 : #d97706)
+      : accent-preset == 4 ? (dark ? #e11d48 : #e11d48)
+      : accent-preset == 5 ? (dark ? #e2e8f0 : #18181b)
+      : (dark ? #5e6ad2 : #4f46e5);
+
+    out property <color> button-hover:
+        accent-preset == 1 ? (dark ? #3b82f6 : #1d4ed8)
+      : accent-preset == 2 ? (dark ? #10b981 : #047857)
+      : accent-preset == 3 ? (dark ? #f59e0b : #b45309)
+      : accent-preset == 4 ? (dark ? #f43f5e : #be123c)
+      : accent-preset == 5 ? (dark ? #f8fafc : #27272a)
+      : (dark ? #6d79e0 : #4338ca);
+
+    out property <color> button-pressed:
+        accent-preset == 1 ? (dark ? #1d4ed8 : #1e40af)
+      : accent-preset == 2 ? (dark ? #047857 : #065f46)
+      : accent-preset == 3 ? (dark ? #b45309 : #92400e)
+      : accent-preset == 4 ? (dark ? #be123c : #9f1239)
+      : accent-preset == 5 ? (dark ? #cbd5e1 : #09090b)
+      : (dark ? #4f5bc2 : #3730a3);
+
+    out property <color> accent-soft:
+        accent-preset == 1 ? (dark ? #2563eb2c : #eff6ff)
+      : accent-preset == 2 ? (dark ? #0596692c : #ecfdf5)
+      : accent-preset == 3 ? (dark ? #d977062c : #fffbeb)
+      : accent-preset == 4 ? (dark ? #e11d482c : #fff1f2)
+      : accent-preset == 5 ? (dark ? #ffffff18 : #18181b10)
+      : (dark ? #5e6ad22e : #eef2ff);
+
+    out property <color> accent-border:
+        accent-preset == 1 ? (dark ? #60a5fa55 : #bfdbfe)
+      : accent-preset == 2 ? (dark ? #34d39955 : #a7f3d0)
+      : accent-preset == 3 ? (dark ? #fbbf2455 : #fde68a)
+      : accent-preset == 4 ? (dark ? #fb718555 : #fecdd3)
+      : accent-preset == 5 ? (dark ? #ffffff36 : #18181b2b)
+      : (dark ? #818cf858 : #c7d2fe);
+
+    out property <color> selection:
+        accent-preset == 1 ? (dark ? #2563eb48 : #dbeafe)
+      : accent-preset == 2 ? (dark ? #05966948 : #d1fae5)
+      : accent-preset == 3 ? (dark ? #d9770648 : #fef3c7)
+      : accent-preset == 4 ? (dark ? #e11d4848 : #ffe4e6)
+      : accent-preset == 5 ? (dark ? #ffffff28 : #18181b1c)
+      : (dark ? #5e6ad24c : #e0e7ff);
+
+    out property <color> on-accent:
+        (dark && (accent-preset == 3 || accent-preset == 5)) ? #0d0f13 : #ffffff;
+    out property <color> on-accent-muted:
+        (dark && (accent-preset == 3 || accent-preset == 5)) ? #1e293b : #e7efff;
+
+    // Semantic feedback tokens
+    out property <color> success: dark ? #34d399 : #059669;
+    out property <color> success-soft: dark ? #05966929 : #ecfdf5;
+    out property <color> success-border: dark ? #34d3994d : #a7f3d0;
+    out property <color> danger: dark ? #fb7185 : #dc2626;
+    out property <color> danger-soft: dark ? #e11d4829 : #fef2f2;
+    out property <color> danger-border: dark ? #fb71854d : #fecaca;
+    out property <color> warning: dark ? #fbbf24 : #b45309;
+    out property <color> warning-soft: dark ? #d9770629 : #fffbeb;
+    out property <color> warning-border: dark ? #fbbf244d : #fde68a;
+
+    // Scrims, shadows, tooltips & dark overlay capsules (Screenshot/Pin)
+    out property <color> scrim: dark ? #00000099 : #0f172a66;
+    out property <color> busy-scrim: dark ? #0d0f13dd : #f4f5f8dd;
+    out property <color> shadow: dark ? #00000088 : #0f172a20;
+    out property <color> shadow-strong: dark ? #000000b3 : #0f172a30;
+    out property <color> tooltip: dark ? #232937 : #181c26;
+    out property <color> tooltip-border: dark ? #ffffff24 : #ffffff18;
+    out property <color> tooltip-text: #f8fafc;
+    out property <color> overlay-capsule: #151923f2;
+    out property <color> overlay-border: #ffffff24;
+
+    // Syntax highlighting palette for code previews
+    out property <color> code-keyword: dark ? #c084fc : #7c3aed;
+    out property <color> code-type: dark ? #fbbf24 : #b45309;
+    out property <color> code-string: dark ? #86efac : #15803d;
+    out property <color> code-number: dark ? #fb923c : #c2410c;
+    out property <color> code-comment: dark ? #7c879b : #64748b;
+    out property <color> code-property: dark ? #93c5fd : #1d4ed8;
+    out property <color> code-operator: dark ? #67e8f9 : #0f766e;
+
+    // Swatch preview colors for the 6 accent presets (independent of current selection)
+    out property <color> swatch-indigo: #6366f1;
+    out property <color> swatch-blue: #3b82f6;
+    out property <color> swatch-emerald: #10b981;
+    out property <color> swatch-amber: #f59e0b;
+    out property <color> swatch-rose: #f43f5e;
+    out property <color> swatch-mono: dark ? #e2e8f0 : #27272a;
+}
+
+export global Metrics {
+    out property <length> control-height: Theme.compact ? 30px : 34px;
+    out property <length> control-height-sm: Theme.compact ? 26px : 28px;
+    out property <length> input-height: Theme.compact ? 32px : 36px;
+    out property <length> search-height: Theme.compact ? 36px : 40px;
+    out property <length> nav-height: Theme.compact ? 34px : 38px;
+    out property <length> row-min-height: Theme.compact ? 52px : 60px;
+
+    out property <length> space-xs: Theme.compact ? 4px : 6px;
+    out property <length> space-sm: Theme.compact ? 6px : 8px;
+    out property <length> space-md: Theme.compact ? 10px : 14px;
+    out property <length> space-lg: Theme.compact ? 14px : 18px;
+    out property <length> space-xl: Theme.compact ? 18px : 24px;
+
+    out property <length> radius-xs: 4px;
+    out property <length> radius-sm: 6px;
+    out property <length> radius-md: 8px;
+    out property <length> radius-lg: 10px;
+    out property <length> radius-xl: 14px;
+}

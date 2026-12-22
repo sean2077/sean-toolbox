@@ -1,0 +1,442 @@
+// Design System Surfaces & Layout Patterns:
+// Card, NavButton, SettingRow, SettingsHeading, ThemeChoice, QuakePreview,
+// CapabilityCard, FloatingShell, ToastBanner, DirtySaveBar, and ModalDialog.
+import { Theme, Metrics } from "tokens.slint";
+import { Icon, Caption, Hint, StatusDot, Keycap } from "primitives.slint";
+import { ActionButton, IconButton } from "buttons.slint";
+
+export component Card inherits Rectangle {
+    in property <bool> elevated: false;
+    background: root.elevated ? Theme.surface-elevated : Theme.surface;
+    border-radius: Metrics.radius-lg;
+    border-width: 1px;
+    border-color: root.elevated ? Theme.strong-border : Theme.border;
+    drop-shadow-blur: root.elevated ? 14px : 0px;
+    drop-shadow-offset-y: root.elevated ? 4px : 0px;
+    drop-shadow-color: root.elevated ? Theme.shadow : transparent;
+}
+
+export component NavButton inherits Rectangle {
+    in property <string> text;
+    in property <string> shortcut;
+    in property <bool> compact: false;
+    in property <image> icon;
+    in property <bool> selected;
+    in property <bool> dirty: false;
+    callback clicked;
+
+    height: Metrics.nav-height;
+    border-radius: Metrics.radius-md;
+    background: root.selected ? Theme.accent-soft : touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
+    border-width: focus-scope.has-focus ? 2px : 0px;
+    border-color: Theme.focus;
+
+    animate background { duration: 120ms; easing: ease-out; }
+
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-description: root.shortcut == "" ? "" : Theme.command-key + root.shortcut;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: focus-scope;
+
+    HorizontalLayout {
+        padding-left: root.compact ? 12px : 11px;
+        padding-right: root.compact ? 12px : 9px;
+        spacing: 9px;
+        Icon {
+            source: root.icon;
+            colorize: root.selected ? Theme.accent : Theme.muted;
+            width: 17px;
+            min-height: 17px;
+        }
+        if !root.compact: Text {
+            text: root.text;
+            font-size: 13px;
+            font-weight: root.selected ? 600 : 400;
+            color: root.selected ? Theme.text : Theme.secondary;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.selected: Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 18px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+    if root.dirty: Rectangle {
+        x: parent.width - 8px;
+        y: 6px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.warning;
+    }
+
+    touch := TouchArea { mouse-cursor: pointer; clicked => { focus-scope.focus(); root.clicked(); } }
+    focus-scope := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { root.clicked(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    Tooltip { Hint { text: root.text + (root.shortcut == "" ? "" : " · " + Theme.command-key + root.shortcut); } }
+}
+
+/// Title of a settings category, shown above its card.
+export component SettingsHeading inherits VerticalLayout {
+    in property <string> title;
+    in property <string> description;
+    spacing: 3px;
+    Text { text: root.title; color: Theme.text; font-size: 15px; font-weight: 600; }
+    if root.description != "": Caption { text: root.description; }
+}
+
+export component SettingRow inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in property <length> control-width: 180px;
+    min-height: Metrics.row-min-height;
+    HorizontalLayout {
+        padding: Metrics.space-md;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Text { text: root.title; font-size: 13.5px; font-weight: 600; color: Theme.text; wrap: word-wrap; }
+            if root.description != "": Caption { text: root.description; }
+        }
+        VerticalLayout {
+            width: root.control-width;
+            alignment: center;
+            HorizontalLayout {
+                alignment: end;
+                @children
+            }
+        }
+    }
+}
+
+export component ThemeChoice inherits Rectangle {
+    in property <string> text;
+    // 0 = system, 1 = light, 2 = dark. Preview colors stay independent of selection.
+    in property <int> scheme;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    height: 78px;
+    min-width: 120px;
+    border-radius: Metrics.radius-md;
+    border-width: root.selected || keys.has-focus ? 2px : 1px;
+    border-color: root.selected || keys.has-focus ? Theme.focus : Theme.border;
+    background: root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : Theme.panel;
+    opacity: root.enabled ? 1.0 : 0.5;
+
+    animate background, border-color { duration: 130ms; easing: ease-out; }
+
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-checked: root.selected;
+    accessible-checkable: true;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: keys;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 5px;
+        Rectangle {
+            height: 35px;
+            border-radius: 5px;
+            border-width: 1px;
+            border-color: root.scheme == 2 ? #ffffff22 : #0f172a1c;
+            background: root.scheme == 2 ? #161a22 : #ffffff;
+            clip: true;
+            // Mini sidebar
+            Rectangle { width: 28%; height: 100%; background: root.scheme == 2 ? #11141a : #eceef3; }
+            Rectangle { x: 6px; y: 8px; width: 14%; height: 3px; border-radius: 1.5px; background: Theme.button; }
+            Rectangle { x: 6px; y: 16px; width: 11%; height: 3px; border-radius: 1.5px; background: root.scheme == 2 ? #ffffff30 : #cbd5e1; }
+            Rectangle { x: 6px; y: 24px; width: 12%; height: 3px; border-radius: 1.5px; background: root.scheme == 2 ? #ffffff20 : #d8dee9; }
+            // Mini content cards
+            Rectangle { x: parent.width * 0.35; y: 7px; width: 34%; height: 4px; border-radius: 2px; background: root.scheme == 2 ? #cbd5e1 : #334155; }
+            Rectangle { x: parent.width * 0.35; y: 17px; width: 56%; height: 11px; border-radius: 3px; background: root.scheme == 2 ? #212734 : #f1f5f9; border-width: 1px; border-color: root.scheme == 2 ? #ffffff18 : #e2e8f0; }
+            // Split half for System theme
+            if root.scheme == 0: Rectangle {
+                x: parent.width / 2; width: parent.width / 2; height: parent.height;
+                background: #161a22;
+                Rectangle { x: 0px; y: 7px; width: 42%; height: 4px; border-radius: 2px; background: #cbd5e1; }
+                Rectangle { x: 0px; y: 17px; width: 82%; height: 11px; border-radius: 3px; background: #212734; border-width: 1px; border-color: #ffffff18; }
+            }
+        }
+        HorizontalLayout {
+            height: 20px;
+            spacing: 6px;
+            Text {
+                text: root.text;
+                color: root.selected ? Theme.accent : Theme.secondary;
+                font-size: 12.5px;
+                font-weight: root.selected ? 600 : 500;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Icon { visible: root.selected; width: 14px; min-height: 14px; source: @image-url("../icons/check.svg"); colorize: Theme.accent; }
+        }
+    }
+
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { keys.focus(); root.clicked(); } }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => { if event.text == Key.Return || event.text == Key.Space { root.clicked(); return accept; } reject }
+    }
+}
+
+export component QuakePreview inherits Rectangle {
+    in property <int> edge;
+    in property <int> alignment: 1;
+    in property <int> width-percent: 100;
+    in property <int> height-percent: 50;
+    height: 102px;
+    border-radius: Metrics.radius-md;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+    accessible-role: none;
+    screen := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 10px;
+        width: min(parent.width - 24px, 236px);
+        height: 80px;
+        border-width: 1px;
+        border-color: Theme.strong-border;
+        border-radius: 6px;
+        background: Theme.canvas;
+        clip: true;
+        // Taskbar strip
+        Rectangle { x: 0px; y: parent.height - 8px; height: 8px; width: parent.width; background: Theme.raised; }
+        area := Rectangle {
+            x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 15px;
+            dock := Rectangle {
+                width: parent.width * root.width-percent / 100;
+                height: parent.height * root.height-percent / 100;
+                x: root.edge == 2 ? 0px : root.edge == 3 ? parent.width - self.width : root.alignment == 0 ? 0px : root.alignment == 2 ? parent.width - self.width : (parent.width - self.width) / 2;
+                y: root.edge == 0 ? 0px : root.edge == 1 ? parent.height - self.height : root.alignment == 0 ? 0px : root.alignment == 2 ? parent.height - self.height : (parent.height - self.height) / 2;
+                background: Theme.accent-soft;
+                border-width: 1.5px;
+                border-color: Theme.accent;
+                border-radius: 3px;
+                clip: true;
+                animate x, y, width, height { duration: 150ms; easing: ease-out; }
+                Text { text: "›_"; color: Theme.accent; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+    }
+}
+
+export component CapabilityCard inherits Card {
+    in property <string> title;
+    in property <string> value;
+    in property <image> icon;
+    in property <bool> ready;
+    in property <bool> available;
+    height: 84px;
+    HorizontalLayout {
+        padding: Metrics.space-md;
+        spacing: 12px;
+        VerticalLayout {
+            width: 38px;
+            alignment: center;
+            Rectangle {
+                height: 38px;
+                border-radius: 10px;
+                background: !root.ready ? Theme.panel : root.available ? Theme.success-soft : Theme.warning-soft;
+                border-width: 1px;
+                border-color: !root.ready ? Theme.border : root.available ? Theme.success-border : Theme.warning-border;
+                Icon {
+                    x: 9px;
+                    y: 9px;
+                    width: 20px;
+                    height: 20px;
+                    source: root.icon;
+                    colorize: !root.ready ? Theme.muted : root.available ? Theme.success : Theme.warning;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            Text { text: root.title; font-size: 12px; color: Theme.muted; overflow: elide; }
+            Text {
+                text: root.value;
+                font-size: 14px;
+                font-weight: 600;
+                color: !root.ready ? Theme.muted : root.available ? Theme.success : Theme.warning;
+            }
+        }
+    }
+}
+
+// Raycast-grade floating surface shell (true rounded card + shadow on transparent windows,
+// or crisp flat-mode fallback for non-composited environments).
+export component FloatingShell inherits Rectangle {
+    in property <bool> flat-mode: false;
+    in property <length> inset: root.flat-mode ? 0px : 10px;
+
+    background: transparent;
+
+    Rectangle {
+        x: root.inset;
+        y: root.inset;
+        width: parent.width - root.inset * 2;
+        height: parent.height - root.inset * 2;
+        border-radius: root.flat-mode ? 0px : Metrics.radius-xl;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.strong-border;
+        drop-shadow-blur: root.flat-mode ? 0px : 22px;
+        drop-shadow-offset-y: root.flat-mode ? 0px : 6px;
+        drop-shadow-color: root.flat-mode ? transparent : Theme.shadow-strong;
+        clip: true;
+
+        @children
+    }
+}
+
+// Floating notification toast (tone: 0=info, 1=success, 2=warning, 3=danger).
+export component ToastBanner inherits Rectangle {
+    in property <string> message;
+    in property <int> tone: 0;
+    in property <string> action-label;
+    in property <bool> show-close: true;
+    callback action-clicked;
+    callback dismissed;
+
+    min-height: 40px;
+    border-radius: Metrics.radius-lg;
+    background: Theme.surface-elevated;
+    border-width: 1px;
+    border-color: root.tone == 1 ? Theme.success-border
+        : root.tone == 2 ? Theme.warning-border
+        : root.tone == 3 ? Theme.danger-border
+        : Theme.strong-border;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.shadow-strong;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            StatusDot {
+                tone: root.tone == 1 ? 2 : root.tone == 2 ? 3 : root.tone == 3 ? 4 : 1;
+                halo: true;
+            }
+        }
+        Text {
+            text: root.message;
+            font-size: 12.5px;
+            font-weight: 500;
+            color: Theme.text;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if root.action-label != "": VerticalLayout {
+            alignment: center;
+            ActionButton {
+                text: root.action-label;
+                small: true;
+                subtle: true;
+                clicked => { root.action-clicked(); }
+            }
+        }
+        if root.show-close: VerticalLayout {
+            alignment: center;
+            IconButton {
+                size: 26px;
+                icon: @image-url("../icons/close.svg");
+                clicked => { root.dismissed(); }
+            }
+        }
+    }
+}
+
+// Floating bottom dirty-state bar (Linear/Discord pattern).
+export component DirtySaveBar inherits Rectangle {
+    in property <string> message;
+    in property <string> discard-label;
+    in property <string> save-label;
+    in property <bool> saving: false;
+    in property <bool> can-save: true;
+    callback discard;
+    callback save;
+
+    height: 48px;
+    border-radius: Metrics.radius-xl;
+    background: Theme.surface-elevated;
+    border-width: 1px;
+    border-color: Theme.strong-border;
+    drop-shadow-blur: 22px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: Theme.shadow-strong;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            StatusDot { tone: 3; halo: true; }
+        }
+        Text {
+            text: root.message;
+            font-size: 13px;
+            font-weight: 500;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            Keycap { text: Theme.command-key + "S"; }
+        }
+        VerticalLayout {
+            alignment: center;
+            ActionButton {
+                text: root.discard-label;
+                small: true;
+                subtle: true;
+                enabled: !root.saving;
+                clicked => { root.discard(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            ActionButton {
+                text: root.save-label;
+                small: true;
+                primary: true;
+                enabled: root.can-save && !root.saving;
+                clicked => { root.save(); }
+            }
+        }
+    }
+}

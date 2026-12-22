@@ -32,6 +32,26 @@ pub enum ThemePreference {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum AccentPreference {
+    #[default]
+    Indigo,
+    Blue,
+    Emerald,
+    Amber,
+    Rose,
+    Monochrome,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiDensity {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum QuakeEdge {
     #[default]
     Top,
@@ -169,6 +189,8 @@ impl AppProfile {
 pub struct GeneralConfig {
     pub language: String,
     pub theme: ThemePreference,
+    pub accent: AccentPreference,
+    pub density: UiDensity,
     pub autostart: bool,
 }
 
@@ -177,6 +199,8 @@ impl Default for GeneralConfig {
         Self {
             language: "zh-CN".into(),
             theme: ThemePreference::System,
+            accent: AccentPreference::Indigo,
+            density: UiDensity::Comfortable,
             autostart: false,
         }
     }
@@ -616,6 +640,8 @@ impl From<LegacyConfig> for Config {
             general: GeneralConfig {
                 language: config.language,
                 theme: config.theme,
+                accent: AccentPreference::default(),
+                density: UiDensity::default(),
                 autostart: config.autostart,
             },
             projects: ProjectsConfig {
@@ -1256,6 +1282,53 @@ mod tests {
         assert!(serde_json::from_str::<QuakeConfig>(r#"{"edge":"diagonal"}"#).is_err());
         assert!(serde_json::from_str::<QuakeConfig>(r#"{"heigth_percent":50}"#).is_err());
         assert!(serde_json::from_str::<Config>(r#"{"theme":"auto"}"#).is_err());
+    }
+
+    #[test]
+    fn accent_and_density_default_compatibly_and_round_trip() {
+        let old: Config = serde_json::from_str(
+            r#"{"schema_version":2,"general":{"language":"en","theme":"dark"}}"#,
+        )
+        .unwrap();
+        old.validate().unwrap();
+        assert_eq!(old.general.accent, AccentPreference::Indigo);
+        assert_eq!(old.general.density, UiDensity::Comfortable);
+
+        for (accent, accent_tag) in [
+            (AccentPreference::Indigo, "indigo"),
+            (AccentPreference::Blue, "blue"),
+            (AccentPreference::Emerald, "emerald"),
+            (AccentPreference::Amber, "amber"),
+            (AccentPreference::Rose, "rose"),
+            (AccentPreference::Monochrome, "monochrome"),
+        ] {
+            for (density, density_tag) in [
+                (UiDensity::Comfortable, "comfortable"),
+                (UiDensity::Compact, "compact"),
+            ] {
+                let cfg = Config {
+                    general: GeneralConfig {
+                        accent,
+                        density,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                cfg.validate().unwrap();
+                let raw = serde_json::to_string(&cfg).unwrap();
+                assert!(raw.contains(&format!(r#""accent":"{accent_tag}""#)));
+                assert!(raw.contains(&format!(r#""density":"{density_tag}""#)));
+                assert_eq!(serde_json::from_str::<Config>(&raw).unwrap(), cfg);
+            }
+        }
+        assert!(
+            serde_json::from_str::<Config>(r#"{"schema_version":2,"general":{"accent":"neon"}}"#)
+                .is_err()
+        );
+        assert!(
+            serde_json::from_str::<Config>(r#"{"schema_version":2,"general":{"density":"dense"}}"#)
+                .is_err()
+        );
     }
 
     #[test]

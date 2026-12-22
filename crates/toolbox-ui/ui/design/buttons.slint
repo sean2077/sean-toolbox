@@ -1,0 +1,214 @@
+// Design System Buttons: ActionButton, IconButton, and PillChip with smooth transitions.
+import { Theme, Metrics } from "tokens.slint";
+import { Icon, Hint } from "primitives.slint";
+
+export component ActionButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> with-icon: false;
+    in property <bool> icon-only: false;
+    in property <bool> primary: false;
+    in property <bool> subtle: false;
+    in property <bool> danger: false;
+    in property <bool> small: false;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: focus-scope.has-focus;
+    callback clicked;
+
+    height: root.small ? Metrics.control-height-sm : Metrics.control-height;
+    min-width: root.icon-only
+        ? (root.small ? 28px : 32px)
+        : label.preferred-width + (root.with-icon ? (root.small ? 38px : 44px) : (root.small ? 20px : 26px));
+    horizontal-stretch: 0;
+    border-radius: root.small ? Metrics.radius-sm : Metrics.radius-md;
+    opacity: root.enabled ? 1.0 : 0.45;
+    border-width: focus-scope.has-focus ? 2px : root.subtle || root.primary ? 0px : 1px;
+    border-color: focus-scope.has-focus ? Theme.focus
+        : root.danger ? Theme.danger-border
+        : touch.has-hover ? Theme.strong-border
+        : Theme.border;
+    background: root.primary ? Theme.button
+        : root.subtle ? transparent
+        : Theme.surface-elevated;
+    clip: true;
+
+    animate border-color { duration: 110ms; easing: ease-out; }
+
+    // Smooth interactive state layer; semantic primary/theme fills update immediately on frame 0.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: parent.border-radius;
+        background: root.primary
+            ? (touch.pressed ? Theme.button-pressed : touch.has-hover ? Theme.button-hover : transparent)
+            : root.danger && !root.subtle
+                ? (touch.pressed ? Theme.danger-border : touch.has-hover ? Theme.danger-soft : transparent)
+            : touch.pressed ? Theme.pressed
+            : touch.has-hover ? Theme.hover
+            : transparent;
+        animate background { duration: 110ms; easing: ease-out; }
+    }
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: focus-scope;
+
+    HorizontalLayout {
+        alignment: center;
+        padding-left: root.icon-only ? 6px : root.small ? 10px : 12px;
+        padding-right: root.icon-only ? 6px : root.small ? 10px : 12px;
+        spacing: root.small ? 5px : 7px;
+        if root.with-icon: Icon {
+            width: root.small ? 14px : 15px;
+            min-height: root.small ? 14px : 15px;
+            source: root.icon;
+            colorize: root.primary ? Theme.on-accent : root.danger ? Theme.danger : Theme.secondary;
+        }
+        label := Text {
+            visible: !root.icon-only;
+            text: root.icon-only ? "" : root.text;
+            font-size: root.small ? 12px : 13px;
+            font-weight: 600;
+            color: root.primary ? Theme.on-accent : root.danger ? Theme.danger : Theme.text;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { focus-scope.focus(); root.clicked(); }
+    }
+    focus-scope := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { root.clicked(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    if root.icon-only: Tooltip { Hint { text: root.text; } }
+}
+
+// Unified square icon button for floating panels, toolbars & headers.
+export component IconButton inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    in property <length> size: 30px;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked;
+
+    width: root.size;
+    height: root.size;
+    border-radius: Metrics.radius-sm;
+    background: root.active ? Theme.accent-soft
+        : touch.pressed ? Theme.pressed
+        : touch.has-hover ? (root.danger ? Theme.danger-soft : Theme.hover)
+        : transparent;
+    border-width: keys.has-focus ? 2px : root.active ? 1px : 0px;
+    border-color: keys.has-focus ? Theme.focus : Theme.accent-border;
+    opacity: root.enabled ? 1.0 : 0.4;
+
+    animate background, border-color { duration: 120ms; easing: ease-out; }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: keys;
+
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 15px;
+        height: 15px;
+        min-height: 15px;
+        source: root.icon;
+        colorize: root.danger ? Theme.danger : root.active ? Theme.accent : Theme.secondary;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { root.clicked(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    if root.label != "": Tooltip { Hint { text: root.label; } }
+}
+
+// Unified filter / mode / tag chip replacing MemoPill, ModeChip, and SkillChip.
+export component PillChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected: false;
+    in property <bool> accent: false;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    height: 26px;
+    min-width: label.preferred-width + 20px;
+    horizontal-stretch: 0;
+    border-radius: 13px;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? Theme.focus
+        : root.selected ? Theme.accent-border
+        : touch.has-hover ? Theme.strong-border
+        : Theme.border;
+    background: root.selected ? Theme.accent-soft
+        : touch.pressed ? Theme.pressed
+        : touch.has-hover ? Theme.hover
+        : Theme.panel;
+    opacity: root.enabled ? 1.0 : 0.45;
+
+    animate background, border-color { duration: 120ms; easing: ease-out; }
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: keys;
+
+    label := Text {
+        text: root.text;
+        font-size: 12px;
+        font-weight: root.selected ? 600 : 500;
+        color: root.selected || root.accent ? Theme.accent : Theme.secondary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { root.clicked(); }
+                return accept;
+            }
+            reject
+        }
+    }
+}

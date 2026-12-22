@@ -1,0 +1,667 @@
+// Bespoke interactive controls replacing stock Fluent widgets:
+// ToggleSwitch, Checkbox, RadioDot, SegmentedControl, SelectBox, NumericStepper,
+// AccentSwatch, and DensityChoice.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Metrics } from "tokens.slint";
+import { Icon, Hint } from "primitives.slint";
+
+export component ToggleSwitch inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    width: 40px;
+    height: 22px;
+    horizontal-stretch: 0;
+    border-radius: 11px;
+    background: root.checked
+        ? (touch.pressed ? Theme.button-pressed : touch.has-hover ? Theme.button-hover : Theme.button)
+        : (touch.pressed ? Theme.pressed : touch.has-hover ? Theme.strong-border : Theme.raised);
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? Theme.focus
+        : root.checked ? transparent
+        : Theme.strong-border;
+    opacity: root.enabled ? 1.0 : 0.45;
+
+    animate background, border-color { duration: 140ms; easing: ease-out; }
+
+    accessible-role: switch;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        if root.enabled {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+    forward-focus: keys;
+
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.checked ? Theme.on-accent : (Theme.dark ? #cbd5e1 : #ffffff);
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000033;
+
+        animate x, background { duration: 140ms; easing: ease-out; }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            keys.focus();
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat {
+                    root.checked = !root.checked;
+                    root.toggled(root.checked);
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+export component Checkbox inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked: false;
+    in property <bool> indeterminate: false;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    height: 24px;
+    horizontal-stretch: 0;
+    opacity: root.enabled ? 1.0 : 0.45;
+
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        if root.enabled {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+    forward-focus: keys;
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 5px;
+                background: (root.checked || root.indeterminate)
+                    ? (touch.has-hover ? Theme.button-hover : Theme.button)
+                    : (touch.has-hover ? Theme.hover : Theme.input-bg);
+                border-width: keys.has-focus ? 2px : (root.checked || root.indeterminate) ? 0px : 1.5px;
+                border-color: keys.has-focus ? Theme.focus
+                    : touch.has-hover ? Theme.accent
+                    : Theme.strong-border;
+                animate background, border-color { duration: 120ms; easing: ease-out; }
+
+                if root.checked: Icon {
+                    x: 3px;
+                    y: 3px;
+                    width: 12px;
+                    height: 12px;
+                    min-height: 12px;
+                    source: @image-url("../icons/check.svg");
+                    colorize: Theme.on-accent;
+                }
+                if !root.checked && root.indeterminate: Rectangle {
+                    x: 4px;
+                    y: 8px;
+                    width: 10px;
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Theme.on-accent;
+                }
+            }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            font-size: 13px;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            keys.focus();
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat {
+                    root.checked = !root.checked;
+                    root.toggled(root.checked);
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+export component RadioDot inherits Rectangle {
+    in property <bool> selected: false;
+    width: 16px;
+    height: 16px;
+    border-radius: 8px;
+    border-width: root.selected ? 2px : 1.5px;
+    border-color: root.selected ? Theme.accent : Theme.strong-border;
+    background: transparent;
+    animate border-color { duration: 120ms; easing: ease-out; }
+    if root.selected: Rectangle {
+        x: 4px;
+        y: 4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.accent;
+    }
+}
+
+export component SegmentedControl inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current-index: 0;
+    in property <bool> enabled: true;
+    in property <bool> expand: false;
+    callback selected(int);
+
+    height: Metrics.control-height;
+    horizontal-stretch: root.expand ? 1 : 0;
+    border-radius: Metrics.radius-md;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+    opacity: root.enabled ? 1.0 : 0.5;
+
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for option[idx] in root.options: Rectangle {
+            horizontal-stretch: root.expand ? 1 : 0;
+            min-width: seg-txt.preferred-width + 20px;
+            border-radius: Metrics.radius-sm;
+            background: idx == root.current-index
+                ? Theme.surface-elevated
+                : seg-touch.has-hover ? Theme.hover : transparent;
+            border-width: idx == root.current-index ? 1px : 0px;
+            border-color: Theme.strong-border;
+            drop-shadow-blur: idx == root.current-index ? 4px : 0px;
+            drop-shadow-offset-y: idx == root.current-index ? 1px : 0px;
+            drop-shadow-color: idx == root.current-index ? Theme.shadow : transparent;
+
+            animate background, border-color { duration: 130ms; easing: ease-out; }
+
+            seg-txt := Text {
+                text: option;
+                font-size: 12.5px;
+                font-weight: idx == root.current-index ? 600 : 500;
+                color: idx == root.current-index ? Theme.text : Theme.secondary;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            seg-touch := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => {
+                    if root.current-index != idx {
+                        root.current-index = idx;
+                        root.selected(idx);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Bespoke dropdown replacing stock Fluent ComboBox.
+export component SelectBox inherits Rectangle {
+    in property <[string]> model;
+    in-out property <int> current-index: 0;
+    in property <string> placeholder-text;
+    in property <bool> enabled: true;
+    callback selected(int);
+
+    private property <bool> menu-open: false;
+    private property <string> current-label:
+        root.current-index >= 0 && root.current-index < root.model.length
+            ? root.model[root.current-index]
+            : root.placeholder-text;
+    private property <length> popup-height: min(max(root.model.length, 1) * 32px + 10px, 234px);
+
+    height: Metrics.input-height;
+    min-width: 110px;
+    border-radius: Metrics.radius-md;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? Theme.focus
+        : trigger-touch.has-hover ? Theme.strong-border
+        : Theme.border;
+    background: trigger-touch.pressed ? Theme.pressed
+        : trigger-touch.has-hover ? Theme.hover
+        : Theme.input-bg;
+    opacity: root.enabled ? 1.0 : 0.5;
+
+    animate background, border-color { duration: 120ms; easing: ease-out; }
+
+    accessible-role: combobox;
+    accessible-value: root.current-label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.menu-open = true; menu.show(); } }
+    forward-focus: keys;
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 9px;
+        spacing: 8px;
+        Text {
+            text: root.current-label;
+            font-size: 13px;
+            color: root.current-index >= 0 && root.current-index < root.model.length ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+        Icon {
+            width: 14px;
+            min-height: 14px;
+            source: @image-url("../icons/chevron-down.svg");
+            colorize: Theme.muted;
+        }
+    }
+
+    trigger-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            keys.focus();
+            root.menu-open = true;
+            menu.show();
+        }
+    }
+
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape && root.menu-open {
+                root.menu-open = false;
+                menu.close();
+                return accept;
+            }
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat {
+                    if root.menu-open {
+                        root.menu-open = false;
+                        menu.close();
+                    } else {
+                        root.menu-open = true;
+                        menu.show();
+                    }
+                }
+                return accept;
+            }
+            if event.text == Key.DownArrow && root.current-index + 1 < root.model.length {
+                root.current-index += 1;
+                root.selected(root.current-index);
+                return accept;
+            }
+            if event.text == Key.UpArrow && root.current-index > 0 {
+                root.current-index -= 1;
+                root.selected(root.current-index);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    menu := PopupWindow {
+        x: 0px;
+        y: root.height + 4px;
+        width: max(root.width, 160px);
+        height: root.popup-height;
+        close-policy: PopupClosePolicy.close-on-click-outside;
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: Metrics.radius-lg;
+            background: Theme.surface-elevated;
+            border-width: 1px;
+            border-color: Theme.strong-border;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: Theme.shadow-strong;
+            clip: true;
+
+            ScrollView {
+                width: 100%;
+                height: 100%;
+                horizontal-scrollbar-policy: always-off;
+                VerticalLayout {
+                    padding: 4px;
+                    spacing: 1px;
+                    alignment: start;
+                    for option[idx] in root.model: Rectangle {
+                        height: 30px;
+                        border-radius: Metrics.radius-sm;
+                        background: idx == root.current-index
+                            ? Theme.accent-soft
+                            : item-touch.has-hover ? Theme.hover : transparent;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            Text {
+                                text: option;
+                                font-size: 13px;
+                                font-weight: idx == root.current-index ? 600 : 400;
+                                color: idx == root.current-index ? Theme.accent : Theme.text;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                overflow: elide;
+                            }
+                            if idx == root.current-index: Icon {
+                                width: 13px;
+                                min-height: 13px;
+                                source: @image-url("../icons/check.svg");
+                                colorize: Theme.accent;
+                            }
+                        }
+                        item-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.current-index = idx;
+                                root.selected(idx);
+                                root.menu-open = false;
+                                menu.close();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Bespoke numeric stepper replacing stock Fluent SpinBox.
+export component NumericStepper inherits Rectangle {
+    in-out property <int> value: 0;
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    in property <int> step-size: 1;
+    in property <string> suffix;
+    in property <bool> enabled: true;
+    callback edited(int);
+
+    height: Metrics.input-height;
+    min-width: 112px;
+    border-radius: Metrics.radius-md;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? Theme.focus : Theme.border;
+    background: Theme.input-bg;
+    opacity: root.enabled ? 1.0 : 0.5;
+    clip: true;
+
+    accessible-role: spinbox;
+    accessible-value: root.value + root.suffix;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-enabled: root.enabled;
+    forward-focus: keys;
+
+    HorizontalLayout {
+        spacing: 0px;
+        Rectangle {
+            width: 32px;
+            background: minus-touch.pressed ? Theme.pressed : minus-touch.has-hover ? Theme.hover : transparent;
+            animate background { duration: 110ms; easing: ease-out; }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 13px;
+                min-height: 13px;
+                source: @image-url("../icons/minus.svg");
+                colorize: root.value > root.minimum ? Theme.secondary : Theme.disabled;
+            }
+            minus-touch := TouchArea {
+                enabled: root.enabled && root.value > root.minimum;
+                mouse-cursor: pointer;
+                clicked => {
+                    keys.focus();
+                    root.value = max(root.minimum, root.value - root.step-size);
+                    root.edited(root.value);
+                }
+            }
+        }
+        Rectangle { width: 1px; background: Theme.subtle-border; }
+        Text {
+            horizontal-stretch: 1;
+            text: root.value + root.suffix;
+            font-size: 13px;
+            font-weight: 500;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Rectangle { width: 1px; background: Theme.subtle-border; }
+        Rectangle {
+            width: 32px;
+            background: plus-touch.pressed ? Theme.pressed : plus-touch.has-hover ? Theme.hover : transparent;
+            animate background { duration: 110ms; easing: ease-out; }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 13px;
+                min-height: 13px;
+                source: @image-url("../icons/plus.svg");
+                colorize: root.value < root.maximum ? Theme.secondary : Theme.disabled;
+            }
+            plus-touch := TouchArea {
+                enabled: root.enabled && root.value < root.maximum;
+                mouse-cursor: pointer;
+                clicked => {
+                    keys.focus();
+                    root.value = min(root.maximum, root.value + root.step-size);
+                    root.edited(root.value);
+                }
+            }
+        }
+    }
+
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.UpArrow || event.text == Key.RightArrow {
+                if root.value < root.maximum {
+                    root.value = min(root.maximum, root.value + root.step-size);
+                    root.edited(root.value);
+                }
+                return accept;
+            }
+            if event.text == Key.DownArrow || event.text == Key.LeftArrow {
+                if root.value > root.minimum {
+                    root.value = max(root.minimum, root.value - root.step-size);
+                    root.edited(root.value);
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// Curated accent color swatch with animated selection ring.
+export component AccentSwatch inherits Rectangle {
+    in property <string> label;
+    in property <color> swatch;
+    in property <bool> selected: false;
+    in property <bool> light-dot: false;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    border-width: root.selected || keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? Theme.focus
+        : root.selected ? root.swatch
+        : touch.has-hover ? Theme.strong-border
+        : transparent;
+    background: touch.has-hover ? Theme.hover : transparent;
+    opacity: root.enabled ? 1.0 : 0.45;
+
+    animate border-color, background { duration: 130ms; easing: ease-out; }
+
+    accessible-role: radio-button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: keys;
+
+    Rectangle {
+        x: 5px;
+        y: 5px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: root.swatch;
+        border-width: 1px;
+        border-color: Theme.border;
+        if root.selected: Icon {
+            x: 5px;
+            y: 5px;
+            width: 12px;
+            height: 12px;
+            min-height: 12px;
+            source: @image-url("../icons/check.svg");
+            colorize: root.light-dot ? #0d0f13 : #ffffff;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { root.clicked(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    if root.label != "": Tooltip { Hint { text: root.label; } }
+}
+
+// Visual density card matching ThemeChoice geometry.
+export component DensityChoice inherits Rectangle {
+    in property <string> text;
+    in property <bool> is-compact: false;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    height: 48px;
+    min-width: 128px;
+    border-radius: Metrics.radius-md;
+    border-width: root.selected || keys.has-focus ? 2px : 1px;
+    border-color: root.selected || keys.has-focus ? Theme.focus : Theme.border;
+    background: root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : Theme.panel;
+    opacity: root.enabled ? 1.0 : 0.5;
+
+    animate background, border-color { duration: 130ms; easing: ease-out; }
+
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: keys;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        // Mini bar graphic communicating row rhythm
+        VerticalLayout {
+            width: 30px;
+            alignment: center;
+            spacing: root.is-compact ? 3px : 5px;
+            Rectangle { height: root.is-compact ? 4px : 6px; border-radius: 2px; background: root.selected ? Theme.accent : Theme.strong-border; }
+            Rectangle { height: root.is-compact ? 4px : 6px; border-radius: 2px; background: root.selected ? Theme.accent-border : Theme.border; }
+            if root.is-compact: Rectangle { height: 4px; border-radius: 2px; background: root.selected ? Theme.accent-border : Theme.border; }
+        }
+        Text {
+            text: root.text;
+            font-size: 13px;
+            font-weight: root.selected ? 600 : 500;
+            color: root.selected ? Theme.accent : Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if root.selected: Icon {
+            width: 14px;
+            min-height: 14px;
+            source: @image-url("../icons/check.svg");
+            colorize: Theme.accent;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { root.clicked(); }
+                return accept;
+            }
+            reject
+        }
+    }
+}

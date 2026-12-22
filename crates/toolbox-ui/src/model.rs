@@ -1,8 +1,8 @@
 //! UI-owned input handling. Parsing is deliberately separate from execution.
 use crate::i18n::UiText;
 use toolbox_core::{
-    AppProfile, Config, HotkeySpec, LaunchCommand, Platform, QuakeAlignment, QuakeEdge,
-    QuakeMonitor, ThemePreference, UiPage,
+    AccentPreference, AppProfile, Config, HotkeySpec, LaunchCommand, Platform, QuakeAlignment,
+    QuakeEdge, QuakeMonitor, ThemePreference, UiDensity, UiPage,
 };
 use toolbox_i18n::{Locale, messages};
 
@@ -698,6 +698,42 @@ pub fn theme_from_index(index: i32) -> ThemePreference {
     }
 }
 
+pub fn accent_index(accent: AccentPreference) -> i32 {
+    match accent {
+        AccentPreference::Indigo => 0,
+        AccentPreference::Blue => 1,
+        AccentPreference::Emerald => 2,
+        AccentPreference::Amber => 3,
+        AccentPreference::Rose => 4,
+        AccentPreference::Monochrome => 5,
+    }
+}
+
+pub fn accent_from_index(index: i32) -> AccentPreference {
+    match index {
+        1 => AccentPreference::Blue,
+        2 => AccentPreference::Emerald,
+        3 => AccentPreference::Amber,
+        4 => AccentPreference::Rose,
+        5 => AccentPreference::Monochrome,
+        _ => AccentPreference::Indigo,
+    }
+}
+
+pub fn density_index(density: UiDensity) -> i32 {
+    match density {
+        UiDensity::Comfortable => 0,
+        UiDensity::Compact => 1,
+    }
+}
+
+pub fn density_from_index(index: i32) -> UiDensity {
+    match index {
+        1 => UiDensity::Compact,
+        _ => UiDensity::Comfortable,
+    }
+}
+
 pub fn quake_edge_index(edge: QuakeEdge) -> i32 {
     match edge {
         QuakeEdge::Top => 0,
@@ -749,7 +785,7 @@ pub fn quake_monitor_from_index(index: i32) -> QuakeMonitor {
 }
 pub fn page_index(page: UiPage) -> i32 {
     match page {
-        UiPage::Projects => 0,
+        UiPage::Overview | UiPage::Projects => 0,
         UiPage::Windows => 1,
         UiPage::Settings => 2,
         UiPage::Diagnostics => 3,
@@ -1060,6 +1096,7 @@ mod tests {
                     language: "en".into(),
                     theme: ThemePreference::Dark,
                     autostart: true,
+                    ..Default::default()
                 },
                 projects: ProjectsConfig {
                     enabled: false,

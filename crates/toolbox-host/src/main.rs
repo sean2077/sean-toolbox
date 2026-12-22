@@ -242,6 +242,7 @@ fn parse_link_command(args: &[String]) -> Result<Option<HostCommand>, String> {
 
 fn parse_page(page: &str) -> Result<UiPage, String> {
     match page {
+        "overview" => Ok(UiPage::Overview),
         "projects" => Ok(UiPage::Projects),
         "windows" => Ok(UiPage::Windows),
         "settings" => Ok(UiPage::Settings),

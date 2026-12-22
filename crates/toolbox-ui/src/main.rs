@@ -21,7 +21,8 @@ use launcher::DisplayArea;
 #[cfg(test)]
 use launcher::centered_position;
 use model::{
-    ImportedConfig, page_index, platform_name, project_display_path, text_matches, theme_from_index,
+    ImportedConfig, accent_from_index, accent_index, density_from_index, page_index, platform_name,
+    project_display_path, text_matches, theme_from_index,
 };
 #[cfg(test)]
 use shortcut::SHORTCUT_CAPTURE_TIMEOUT;
@@ -380,18 +381,53 @@ impl Controller {
             ThemePref::Light => slint::language::ColorScheme::Light,
             ThemePref::Dark => slint::language::ColorScheme::Dark,
         };
-        self.ui().global::<Palette>().set_color_scheme(scheme);
-        self.launcher().global::<Palette>().set_color_scheme(scheme);
-        self.emoji_window()
-            .global::<Palette>()
-            .set_color_scheme(scheme);
-        self.memo_panel()
-            .global::<Palette>()
-            .set_color_scheme(scheme);
-        self.devtools_window()
-            .global::<Palette>()
-            .set_color_scheme(scheme);
+        let accent = accent_index(accent_from_index(self.ui().get_setting_accent()));
+        let compact =
+            density_from_index(self.ui().get_setting_density()) == toolbox_core::UiDensity::Compact;
+        let apply_globals = |palette: Palette<'_>, theme: Theme<'_>| {
+            palette.set_color_scheme(scheme);
+            theme.set_accent_preset(accent);
+            theme.set_compact(compact);
+        };
+        apply_globals(self.ui().global::<Palette>(), self.ui().global::<Theme>());
+        apply_globals(
+            self.launcher().global::<Palette>(),
+            self.launcher().global::<Theme>(),
+        );
+        apply_globals(
+            self.emoji_window().global::<Palette>(),
+            self.emoji_window().global::<Theme>(),
+        );
+        apply_globals(
+            self.memo_panel().global::<Palette>(),
+            self.memo_panel().global::<Theme>(),
+        );
+        apply_globals(
+            self.devtools_window().global::<Palette>(),
+            self.devtools_window().global::<Theme>(),
+        );
+        if let Some(popup) = self.state.borrow().screenshot.ocr_popup.as_ref() {
+            apply_globals(
+                popup.window.global::<Palette>(),
+                popup.window.global::<Theme>(),
+            );
+        }
         self.apply_native_theme();
+    }
+
+    pub(crate) fn apply_theme_to_ocr_popup(&self, popup: &OcrResultWindow) {
+        let scheme = match theme_from_index(self.ui().get_setting_theme()) {
+            ThemePref::System => slint::language::ColorScheme::Unknown,
+            ThemePref::Light => slint::language::ColorScheme::Light,
+            ThemePref::Dark => slint::language::ColorScheme::Dark,
+        };
+        let accent = accent_index(accent_from_index(self.ui().get_setting_accent()));
+        let compact =
+            density_from_index(self.ui().get_setting_density()) == toolbox_core::UiDensity::Compact;
+        popup.global::<Palette>().set_color_scheme(scheme);
+        let theme = popup.global::<Theme>();
+        theme.set_accent_preset(accent);
+        theme.set_compact(compact);
     }
 
     pub(crate) fn apply_native_theme(&self) {
@@ -883,6 +919,7 @@ fn arguments() -> Result<(UiPage, String), String> {
         match arg.as_str() {
             "--page" => {
                 page = match args.next().as_deref() {
+                    Some("overview") => UiPage::Overview,
                     Some("projects") => UiPage::Projects,
                     Some("windows") => UiPage::Windows,
                     Some("settings") => UiPage::Settings,
