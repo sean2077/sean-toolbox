@@ -84,7 +84,7 @@ fn start(args: &[String]) -> Result<(), String> {
             return Ok(());
         }
         Some("--background") if args.len() == 1 => return run_host(),
-        None => HostCommand::Show(UiPage::Windows),
+        None => HostCommand::Show(UiPage::Overview),
         Some("show") if args.len() <= 2 => HostCommand::Show(parse_page(
             args.get(1).map(String::as_str).unwrap_or("windows"),
         )?),

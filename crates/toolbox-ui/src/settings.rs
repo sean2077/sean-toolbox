@@ -202,6 +202,33 @@ impl Controller {
         }
     }
 
+    /// Hybrid Smart Save for standalone preferences (theme, accent, density,
+    /// language, autostart, format, output mode, skin tone, clipboard detect).
+    /// Applies and persists immediately when no batch draft is pending; falls
+    /// back to keeping the floating dirty bar active when batch edits exist.
+    pub(crate) fn instant_setting_changed(&self) {
+        let ui = self.ui();
+        ui.set_settings_error("".into());
+        self.apply_theme();
+        if self.locale() != self.state.borrow().applied_language {
+            self.apply_language();
+        }
+        if ui.get_settings_dirty() || !ui.get_loaded() || ui.get_saving() {
+            self.validate_settings();
+            return;
+        }
+        if !self.validate_settings() {
+            ui.set_settings_dirty(true);
+            return;
+        }
+        match self.settings_config_unchecked() {
+            Ok(config) => self.save(config, SaveKind::Settings),
+            Err(_) => {
+                ui.set_settings_dirty(true);
+            }
+        }
+    }
+
     pub(crate) fn validate_settings(&self) -> bool {
         self.validate_settings_detail().0
     }
@@ -613,24 +640,18 @@ impl Controller {
             let emoji_mirror = !ui.get_setting_emoji_semantic_mirror_error().is_empty();
             let emoji_idle = !ui.get_setting_emoji_idle_minutes_error().is_empty();
             if hotkey || idle {
-                // If saving from the Clipboard page while an unrelated Settings
-                // field is invalid, switch to Settings so the invalid field is visible.
                 if ui.get_page() != page_index(UiPage::Settings) {
                     ui.set_page(page_index(UiPage::Settings));
                 }
                 ui.invoke_focus_settings_problem(if hotkey { 0 } else { 1 });
             } else if ss_hotkey || ss_mirror {
-                if ui.get_page() != page_index(UiPage::Settings)
-                    && ui.get_page() != page_index(UiPage::Screenshot)
-                {
-                    ui.set_page(page_index(UiPage::Settings));
+                if ui.get_page() != page_index(UiPage::Screenshot) {
+                    ui.set_page(page_index(UiPage::Screenshot));
                 }
                 ui.invoke_focus_settings_problem(if ss_hotkey { 6 } else { 7 });
             } else if emoji_hotkey || emoji_mirror || emoji_idle {
-                if ui.get_page() != page_index(UiPage::Settings)
-                    && ui.get_page() != page_index(UiPage::Emoji)
-                {
-                    ui.set_page(page_index(UiPage::Settings));
+                if ui.get_page() != page_index(UiPage::Emoji) {
+                    ui.set_page(page_index(UiPage::Emoji));
                 }
                 ui.invoke_focus_settings_problem(if emoji_hotkey {
                     8
@@ -902,7 +923,7 @@ mod tests {
             ui.set_page(page_index(UiPage::Link));
             controller.save_settings();
             assert_eq!(ui.get_page(), page_index(UiPage::Settings));
-            assert_eq!(ui.get_settings_category(), 1);
+            assert_eq!(ui.get_settings_category(), 0);
             assert!(!ui.get_setting_idle_error().is_empty());
             assert!(receive.try_recv().is_err());
         });
@@ -920,7 +941,7 @@ mod tests {
             controller.settings_changed();
             assert!(ui.get_link_error().contains("监听 IP"));
             controller.save_settings();
-            assert_eq!(ui.get_settings_category(), 5);
+            assert_eq!(ui.get_page(), page_index(UiPage::Link));
             assert!(ui.get_settings_query().is_empty());
             assert!(receive.try_recv().is_err());
 
@@ -1099,9 +1120,8 @@ mod tests {
             assert_eq!(ui.get_setting_screenshot_ocr_model(), "ppocrv6-medium");
             assert!(rows.row_data(0).unwrap().selected);
 
-            // Selecting an available PaddleOCR model marks settings dirty and updates selection.
+            // Selecting an available PaddleOCR model triggers hybrid instant save cleanly.
             controller.select_setting_ocr_model("ppocrv6-tiny");
-            assert!(ui.get_settings_dirty());
             assert_eq!(ui.get_setting_screenshot_ocr_model(), "ppocrv6-tiny");
             let updated_rows = ui.get_ocr_models();
             assert!(
@@ -1109,8 +1129,32 @@ mod tests {
                     .iter()
                     .any(|r| r.id == "ppocrv6-tiny" && r.selected)
             );
+            let Work::Save {
+                config: instant_cfg,
+                ..
+            } = receive.try_recv().unwrap()
+            else {
+                panic!("expected instant settings save");
+            };
+            assert_eq!(
+                instant_cfg.screenshot.ocr_model,
+                toolbox_core::OcrModel::PpOcrV6Tiny
+            );
+            // Simulate host acknowledging the instant save.
+            controller.handle(Event::Saved {
+                response: Ok(Response {
+                    ok: true,
+                    config: Some(*instant_cfg.clone()),
+                    revision: 2,
+                    ..Default::default()
+                }),
+                config: instant_cfg,
+                kind: SaveKind::Settings,
+            });
+            assert!(!ui.get_settings_dirty());
+            while receive.try_recv().is_ok() {}
 
-            // Toggle orientation flags and save.
+            // Toggle orientation flags and save via batch draft.
             ui.set_setting_screenshot_ocr_doc_ori(true);
             ui.set_setting_screenshot_ocr_textline_ori(true);
             controller.settings_changed();

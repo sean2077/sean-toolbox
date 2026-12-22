@@ -785,7 +785,7 @@ pub fn quake_monitor_from_index(index: i32) -> QuakeMonitor {
 }
 pub fn page_index(page: UiPage) -> i32 {
     match page {
-        UiPage::Overview | UiPage::Projects => 0,
+        UiPage::Projects => 0,
         UiPage::Windows => 1,
         UiPage::Settings => 2,
         UiPage::Diagnostics => 3,
@@ -795,6 +795,7 @@ pub fn page_index(page: UiPage) -> i32 {
         UiPage::Emoji => 7,
         UiPage::Memos | UiPage::MemosManager => 8,
         UiPage::DevTools => 9,
+        UiPage::Overview => 10,
     }
 }
 pub fn page_from_index(index: i32) -> UiPage {
@@ -808,6 +809,7 @@ pub fn page_from_index(index: i32) -> UiPage {
         7 => UiPage::Emoji,
         8 => UiPage::MemosManager,
         9 => UiPage::DevTools,
+        10 => UiPage::Overview,
         _ => UiPage::Projects,
     }
 }

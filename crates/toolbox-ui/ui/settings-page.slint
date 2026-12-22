@@ -1,0 +1,499 @@
+// Slimmed, single-source Settings page with 3 clean top tabs:
+// 0 = General & Appearance, 1 = Global Shortcuts Registry, 2 = Config & Backup.
+// Eliminates the old 10-item inner sidebar and duplicated per-module cards.
+import { ScrollView } from "std-widgets.slint";
+import { SharedMessages } from "common-messages.slint";
+import {
+    Theme, Metrics, Card, Caption, FieldLabel, SectionLabel, Divider,
+    ActionButton, SettingRow, SettingsHeading, ThemeChoice, AccentSwatch,
+    DensityChoice, ToggleSwitch, SelectBox, SegmentedControl, TextField,
+    Badge, Keycap,
+} from "components.slint";
+
+export component ShortcutEditor inherits Rectangle {
+    in-out property <string> text;
+    in property <string> label;
+    in property <bool> recording;
+    in property <bool> starting;
+    in property <bool> enabled: true;
+    callback edited;
+    callback record;
+
+    height: Metrics.input-height;
+    forward-focus: entry;
+
+    HorizontalLayout {
+        spacing: 8px;
+        entry := TextField {
+            text <=> root.text;
+            horizontal-stretch: 1;
+            min-width: 110px;
+            monospace: true;
+            enabled: root.enabled && !root.recording && !root.starting;
+            placeholder-text: "Ctrl+Alt+T";
+            label: root.label;
+            edited => { root.edited(); }
+        }
+        ActionButton {
+            text: root.recording || root.starting
+                ? @tr("ui.shortcut.cancel_recording" => "Cancel")
+                : @tr("ui.shortcut.record" => "Record");
+            enabled: root.enabled;
+            primary: root.recording;
+            clicked => { root.record(); }
+        }
+    }
+}
+
+component GlobalShortcutRow inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in-out property <bool> module-enabled: true;
+    in-out property <string> hotkey;
+    in property <string> hotkey-error;
+    in property <bool> recording: false;
+    in property <bool> starting: false;
+    in property <bool> editable: true;
+    callback toggled;
+    callback edited;
+    callback record;
+
+    public function focus-input() {
+        editor.focus();
+    }
+
+    VerticalLayout {
+        padding: Metrics.space-md;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                alignment: center;
+                Text { text: root.title; font-size: 13.5px; font-weight: 600; color: Theme.text; }
+                if root.description != "": Caption { text: root.description; }
+            }
+            VerticalLayout {
+                alignment: center;
+                width: 248px;
+                editor := ShortcutEditor {
+                    text <=> root.hotkey;
+                    label: root.title;
+                    recording: root.recording;
+                    starting: root.starting;
+                    enabled: root.editable;
+                    edited => { root.edited(); }
+                    record => { root.record(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ToggleSwitch {
+                    checked <=> root.module-enabled;
+                    accessible-label: root.title;
+                    enabled: root.editable;
+                    toggled => { root.toggled(); }
+                }
+            }
+        }
+        if root.starting: Caption { text: @tr("ui.shortcut.preparing" => "Preparing recorder…"); color: Theme.secondary; }
+        if root.recording: Caption { text: @tr("ui.shortcut.record_hint" => "Press a shortcut. Esc cancels; Backspace clears."); color: Theme.accent; }
+        if root.hotkey-error != "": Caption { text: root.hotkey-error; color: Theme.danger; }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    // 0 = General & Appearance, 1 = Global Shortcuts, 2 = Config & Backup
+    in-out property <int> active-tab: 0;
+    in property <bool> loaded: false;
+    in property <bool> saving: false;
+    in property <string> settings-error;
+
+    // General & Appearance
+    in-out property <int> setting-language: 0;
+    in-out property <int> setting-theme: 0;
+    in-out property <int> setting-accent: 0;
+    in-out property <int> setting-density: 0;
+    in-out property <bool> setting-autostart: false;
+    in-out property <string> setting-idle: "0";
+    in property <string> setting-idle-error;
+    in-out property <string> setting-code-path;
+
+    // Global Shortcuts Registry
+    in property <int> shortcut-recording: 0;
+    in property <int> shortcut-pending: 0;
+    in-out property <bool> setting-projects: true;
+    in-out property <string> setting-hotkey;
+    in property <string> setting-hotkey-error;
+    in-out property <bool> setting-windows: true;
+    in property <int> profile-total: 0;
+    in-out property <bool> setting-screenshot-enabled: true;
+    in-out property <string> setting-screenshot-hotkey;
+    in property <string> setting-screenshot-hotkey-error;
+    in-out property <bool> setting-emoji-enabled: true;
+    in-out property <string> setting-emoji-hotkey;
+    in property <string> setting-emoji-hotkey-error;
+    in-out property <bool> setting-memos-enabled: true;
+    in-out property <string> setting-memos-hotkey;
+    in property <string> setting-memos-hotkey-error;
+    in-out property <bool> setting-devtools-enabled: true;
+    in-out property <string> setting-devtools-hotkey;
+    in property <string> setting-devtools-hotkey-error;
+    in property <string> setting-link-lock-hotkey;
+    in property <string> setting-link-emergency-hotkey;
+
+    private property <int> focus-token: 0;
+    private property <int> focus-target: 0;
+
+    callback instant-changed;
+    callback settings-changed;
+    callback start-shortcut(int);
+    callback browse-code-path;
+    callback import-config;
+    callback export-config;
+    callback reload-config;
+    callback navigate(int);
+
+    public function focus-problem(field: int) {
+        if field == 1 {
+            root.active-tab = 0;
+        } else {
+            root.active-tab = 1;
+        }
+        root.focus-target = field;
+        root.focus-token += 1;
+    }
+
+    VerticalLayout {
+        spacing: Metrics.space-md;
+
+        // Clean 3-tab horizontal header
+        HorizontalLayout {
+            spacing: 12px;
+            SegmentedControl {
+                options: [
+                    @tr("ui.settings.tab_general" => "General & Appearance"),
+                    @tr("ui.settings.tab_shortcuts" => "Global Shortcuts"),
+                    @tr("ui.settings.tab_backup" => "Config & Backup"),
+                ];
+                current-index <=> root.active-tab;
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        if root.settings-error != "": Caption { text: root.settings-error; color: Theme.danger; }
+
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+            VerticalLayout {
+                padding-right: 8px;
+                spacing: 16px;
+                alignment: start;
+
+                // ==================== TAB 0: GENERAL & APPEARANCE ====================
+                if root.active-tab == 0: VerticalLayout {
+                    private property <int> tok: root.focus-token;
+                    function apply-focus() {
+                        if self.tok > 0 && root.focus-target == 1 {
+                            idle-input.focus();
+                        }
+                    }
+                    init => { self.apply-focus(); }
+                    changed tok => { self.apply-focus(); }
+                    spacing: 16px;
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        SettingsHeading {
+                            title: @tr("ui.settings.appearance_heading" => "Appearance & Language");
+                            description: @tr("ui.settings.appearance_desc" => "Changes preview and save automatically across all windows.");
+                        }
+                        Card {
+                            VerticalLayout {
+                                spacing: 0px;
+                                SettingRow {
+                                    title: @tr("ui.main.language" => "Language");
+                                    description: @tr("ui.settings.language_instant_hint" => "Applies immediately across menus, tray, and floating panels.");
+                                    SelectBox {
+                                        width: 170px;
+                                        model: ["简体中文", "English"];
+                                        current-index <=> root.setting-language;
+                                        accessible-label: @tr("ui.main.language" => "Language");
+                                        enabled: root.loaded && !root.saving;
+                                        selected => { root.instant-changed(); }
+                                    }
+                                }
+                                Divider {}
+                                VerticalLayout {
+                                    padding: Metrics.space-md;
+                                    spacing: 10px;
+                                    FieldLabel { text: @tr("ui.main.choose_your_theme" => "Choose your theme"); }
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        ThemeChoice { text: SharedMessages.system; scheme: 0; selected: root.setting-theme == 0; enabled: root.loaded && !root.saving; clicked => { root.setting-theme = 0; root.instant-changed(); } }
+                                        ThemeChoice { text: SharedMessages.light; scheme: 1; selected: root.setting-theme == 1; enabled: root.loaded && !root.saving; clicked => { root.setting-theme = 1; root.instant-changed(); } }
+                                        ThemeChoice { text: SharedMessages.dark; scheme: 2; selected: root.setting-theme == 2; enabled: root.loaded && !root.saving; clicked => { root.setting-theme = 2; root.instant-changed(); } }
+                                    }
+                                }
+                                Divider {}
+                                SettingRow {
+                                    title: @tr("ui.settings.accent_title" => "Accent color");
+                                    description: @tr("ui.settings.accent_hint" => "Choose the highlight tone used across buttons, active states and indicators.");
+                                    control-width: 240px;
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        AccentSwatch { label: @tr("ui.settings.accent_indigo" => "Indigo"); swatch: Theme.swatch-indigo; selected: root.setting-accent == 0; enabled: root.loaded && !root.saving; clicked => { root.setting-accent = 0; root.instant-changed(); } }
+                                        AccentSwatch { label: @tr("ui.settings.accent_blue" => "Blue"); swatch: Theme.swatch-blue; selected: root.setting-accent == 1; enabled: root.loaded && !root.saving; clicked => { root.setting-accent = 1; root.instant-changed(); } }
+                                        AccentSwatch { label: @tr("ui.settings.accent_emerald" => "Emerald"); swatch: Theme.swatch-emerald; selected: root.setting-accent == 2; enabled: root.loaded && !root.saving; clicked => { root.setting-accent = 2; root.instant-changed(); } }
+                                        AccentSwatch { label: @tr("ui.settings.accent_amber" => "Amber"); swatch: Theme.swatch-amber; selected: root.setting-accent == 3; light-dot: true; enabled: root.loaded && !root.saving; clicked => { root.setting-accent = 3; root.instant-changed(); } }
+                                        AccentSwatch { label: @tr("ui.settings.accent_rose" => "Rose"); swatch: Theme.swatch-rose; selected: root.setting-accent == 4; enabled: root.loaded && !root.saving; clicked => { root.setting-accent = 4; root.instant-changed(); } }
+                                        AccentSwatch { label: @tr("ui.settings.accent_mono" => "Monochrome"); swatch: Theme.swatch-mono; selected: root.setting-accent == 5; light-dot: Theme.dark; enabled: root.loaded && !root.saving; clicked => { root.setting-accent = 5; root.instant-changed(); } }
+                                    }
+                                }
+                                Divider {}
+                                VerticalLayout {
+                                    padding: Metrics.space-md;
+                                    spacing: 8px;
+                                    FieldLabel { text: @tr("ui.settings.density_title" => "Interface density"); }
+                                    Caption { text: @tr("ui.settings.density_hint" => "Compact mode trims row padding and control height to show more content at once."); }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        DensityChoice { text: @tr("ui.settings.density_comfortable" => "Comfortable"); is-compact: false; selected: root.setting-density == 0; enabled: root.loaded && !root.saving; clicked => { root.setting-density = 0; root.instant-changed(); } }
+                                        DensityChoice { text: @tr("ui.settings.density_compact" => "Compact"); is-compact: true; selected: root.setting-density == 1; enabled: root.loaded && !root.saving; clicked => { root.setting-density = 1; root.instant-changed(); } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        SettingsHeading {
+                            title: @tr("ui.settings.system_heading" => "Startup, Memory & Paths");
+                            description: @tr("ui.settings.system_desc" => "Control resident startup, idle UI unloading, and VS Code detection.");
+                        }
+                        Card {
+                            VerticalLayout {
+                                spacing: 0px;
+                                SettingRow {
+                                    title: @tr("ui.main.launch_at_sign_in" => "Launch at sign-in");
+                                    description: @tr("ui.settings.autostart_hint" => "Keep your shortcuts ready when you sign in.");
+                                    ToggleSwitch { checked <=> root.setting-autostart; accessible-label: @tr("ui.main.launch_at_sign_in" => "Launch at sign-in"); enabled: root.loaded && !root.saving; toggled => { root.instant-changed(); } }
+                                }
+                                Divider {}
+                                SettingRow {
+                                    title: @tr("ui.settings.cache_title" => "Keep the hidden launcher ready · seconds");
+                                    description: @tr("ui.settings.cache_hint" => "0 uses less memory. A short delay reopens faster; closing the window releases it immediately.");
+                                    control-width: 120px;
+                                    idle-input := TextField {
+                                        width: 112px;
+                                        text <=> root.setting-idle;
+                                        suffix: "s";
+                                        input-type: number;
+                                        error: root.setting-idle-error != "";
+                                        enabled: root.loaded && !root.saving;
+                                        edited => { root.settings-changed(); }
+                                    }
+                                }
+                                if root.setting-idle-error != "": VerticalLayout {
+                                    padding-left: Metrics.space-md;
+                                    padding-right: Metrics.space-md;
+                                    padding-bottom: 10px;
+                                    Caption { text: root.setting-idle-error; color: Theme.danger; }
+                                }
+                                Divider {}
+                                VerticalLayout {
+                                    padding: Metrics.space-md;
+                                    spacing: 8px;
+                                    FieldLabel { text: @tr("ui.main.vs_code_location" => "VS Code location"); }
+                                    Caption { text: @tr("ui.settings.code_path_hint" => "Leave empty to locate VS Code automatically."); }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        TextField {
+                                            horizontal-stretch: 1;
+                                            text <=> root.setting-code-path;
+                                            placeholder-text: @tr("ui.main.automatically_detect" => "Automatically detect");
+                                            enabled: root.loaded && !root.saving;
+                                            edited => { root.settings-changed(); }
+                                        }
+                                        ActionButton { text: @tr("ui.action.browse" => "Browse"); enabled: root.loaded && !root.saving; clicked => { root.browse-code-path(); } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ==================== TAB 1: GLOBAL SHORTCUTS REGISTRY ====================
+                if root.active-tab == 1: VerticalLayout {
+                    private property <int> tok: root.focus-token;
+                    function apply-focus() {
+                        if self.tok > 0 {
+                            if root.focus-target == 0 { row-projects.focus-input(); }
+                            else if root.focus-target == 6 { row-screenshot.focus-input(); }
+                            else if root.focus-target == 8 { row-emoji.focus-input(); }
+                        }
+                    }
+                    init => { self.apply-focus(); }
+                    changed tok => { self.apply-focus(); }
+                    spacing: 12px;
+                    SettingsHeading {
+                        title: @tr("ui.settings.shortcuts_heading" => "Global Shortcuts Registry");
+                        description: @tr("ui.settings.shortcuts_desc" => "View and edit every module shortcut in one place. Conflicts across modules and apps are detected automatically.");
+                    }
+                    Card {
+                        VerticalLayout {
+                            spacing: 0px;
+                            row-projects := GlobalShortcutRow {
+                                title: SharedMessages.recent-projects;
+                                description: @tr("ui.settings.projects_switch_hint" => "Turning this off also releases the panel shortcut.");
+                                module-enabled <=> root.setting-projects;
+                                hotkey <=> root.setting-hotkey;
+                                hotkey-error: root.setting-hotkey-error;
+                                recording: root.shortcut-recording == 2;
+                                starting: root.shortcut-pending == 2;
+                                editable: root.loaded && !root.saving;
+                                toggled => { root.settings-changed(); }
+                                edited => { root.settings-changed(); }
+                                record => { root.start-shortcut(root.shortcut-recording == 2 || root.shortcut-pending == 2 ? 0 : 2); }
+                            }
+                            Divider {}
+                            row-screenshot := GlobalShortcutRow {
+                                title: SharedMessages.screenshot;
+                                description: @tr("ui.settings.screenshot_enable_hint" => "Turning this off releases the global screenshot shortcut.");
+                                module-enabled <=> root.setting-screenshot-enabled;
+                                hotkey <=> root.setting-screenshot-hotkey;
+                                hotkey-error: root.setting-screenshot-hotkey-error;
+                                recording: root.shortcut-recording == 3;
+                                starting: root.shortcut-pending == 3;
+                                editable: root.loaded && !root.saving;
+                                toggled => { root.settings-changed(); }
+                                edited => { root.settings-changed(); }
+                                record => { root.start-shortcut(root.shortcut-recording == 3 || root.shortcut-pending == 3 ? 0 : 3); }
+                            }
+                            Divider {}
+                            row-emoji := GlobalShortcutRow {
+                                title: SharedMessages.emoji;
+                                description: @tr("ui.settings.emoji_enable_hint" => "Turning this off releases the global Emoji picker shortcut.");
+                                module-enabled <=> root.setting-emoji-enabled;
+                                hotkey <=> root.setting-emoji-hotkey;
+                                hotkey-error: root.setting-emoji-hotkey-error;
+                                recording: root.shortcut-recording == 4;
+                                starting: root.shortcut-pending == 4;
+                                editable: root.loaded && !root.saving;
+                                toggled => { root.settings-changed(); }
+                                edited => { root.settings-changed(); }
+                                record => { root.start-shortcut(root.shortcut-recording == 4 || root.shortcut-pending == 4 ? 0 : 4); }
+                            }
+                            Divider {}
+                            GlobalShortcutRow {
+                                title: SharedMessages.memos;
+                                description: @tr("ui.settings.memos_enable_hint" => "Turning this off releases the global memo panel shortcut and pauses background Git sync.");
+                                module-enabled <=> root.setting-memos-enabled;
+                                hotkey <=> root.setting-memos-hotkey;
+                                hotkey-error: root.setting-memos-hotkey-error;
+                                recording: root.shortcut-recording == 5;
+                                starting: root.shortcut-pending == 5;
+                                editable: root.loaded && !root.saving;
+                                toggled => { root.settings-changed(); }
+                                edited => { root.settings-changed(); }
+                                record => { root.start-shortcut(root.shortcut-recording == 5 || root.shortcut-pending == 5 ? 0 : 5); }
+                            }
+                            Divider {}
+                            GlobalShortcutRow {
+                                title: SharedMessages.devtools;
+                                description: @tr("ui.settings.devtools_enable_hint" => "Turning this off releases the global DevTools shortcut. You can still open DevTools from the tray or CLI.");
+                                module-enabled <=> root.setting-devtools-enabled;
+                                hotkey <=> root.setting-devtools-hotkey;
+                                hotkey-error: root.setting-devtools-hotkey-error;
+                                recording: root.shortcut-recording == 6;
+                                starting: root.shortcut-pending == 6;
+                                editable: root.loaded && !root.saving;
+                                toggled => { root.settings-changed(); }
+                                edited => { root.settings-changed(); }
+                                record => { root.start-shortcut(root.shortcut-recording == 6 || root.shortcut-pending == 6 ? 0 : 6); }
+                            }
+                        }
+                    }
+
+                    Card {
+                        VerticalLayout {
+                            spacing: 0px;
+                            SettingRow {
+                                title: @tr("ui.main.enable_window_switcher" => "Enable window switcher");
+                                description: @tr("ui.settings.windows_switch_hint" => "Turning this off releases every app shortcut and keeps their settings.");
+                                control-width: 240px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    ActionButton {
+                                        text: @tr("ui.settings.manage_apps_count" => "Manage apps ({0})", root.profile-total);
+                                        small: true;
+                                        subtle: true;
+                                        enabled: !root.saving;
+                                        clicked => { root.navigate(1); }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        ToggleSwitch { checked <=> root.setting-windows; accessible-label: @tr("ui.main.enable_window_switcher" => "Enable window switcher"); enabled: root.loaded && !root.saving; toggled => { root.settings-changed(); } }
+                                    }
+                                }
+                            }
+                            Divider {}
+                            SettingRow {
+                                title: @tr("ui.settings.link_hotkeys_row" => "Cross-machine KVM hotkeys");
+                                description: @tr("ui.settings.link_hotkeys_row_hint" => "Lock to screen and emergency escape keys are configured under Cross-machine link.");
+                                control-width: 280px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    if root.setting-link-lock-hotkey != "": VerticalLayout { alignment: center; Keycap { text: root.setting-link-lock-hotkey; } }
+                                    ActionButton {
+                                        text: @tr("ui.settings.open_link_page" => "Open cross-machine link");
+                                        small: true;
+                                        subtle: true;
+                                        enabled: !root.saving;
+                                        clicked => { root.navigate(5); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ==================== TAB 2: CONFIG & BACKUP ====================
+                if root.active-tab == 2: VerticalLayout {
+                    spacing: 12px;
+                    SettingsHeading {
+                        title: @tr("ui.settings.category.configuration" => "Configuration file");
+                        description: @tr("ui.settings.import_export_hint" => "Import a WinGuake INI or Toolbox JSON with a preview. Export backs up the configuration currently in use.");
+                    }
+                    Card {
+                        VerticalLayout {
+                            spacing: 0px;
+                            SettingRow {
+                                title: @tr("ui.settings.import_title" => "Import configuration");
+                                description: @tr("ui.settings.import_desc" => "Preview and merge or replace from WinGuake INI or a Sean Toolbox JSON backup.");
+                                ActionButton { text: @tr("ui.main.import" => "Import…"); icon: @image-url("icons/download.svg"); with-icon: true; enabled: root.loaded && !root.saving; clicked => { root.import-config(); } }
+                            }
+                            Divider {}
+                            SettingRow {
+                                title: @tr("ui.settings.export_title" => "Export backup");
+                                description: @tr("ui.settings.export_desc" => "Write the currently active configuration to a portable JSON file.");
+                                ActionButton { text: @tr("ui.main.export_json" => "Export JSON…"); icon: @image-url("icons/upload.svg"); with-icon: true; enabled: root.loaded && !root.saving; clicked => { root.export-config(); } }
+                            }
+                            Divider {}
+                            SettingRow {
+                                title: @tr("ui.main.reload_saved" => "Reload saved");
+                                description: @tr("ui.settings.reload_desc" => "Re-read config.json from the resident host and discard unapplied drafts.");
+                                ActionButton { text: @tr("ui.main.reload_saved" => "Reload saved"); subtle: true; enabled: !root.saving; clicked => { root.reload-config(); } }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: 56px; }
+            }
+        }
+    }
+}

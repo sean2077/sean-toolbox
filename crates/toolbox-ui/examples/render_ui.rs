@@ -203,6 +203,71 @@ fn configure_manager(
     ui.set_diagnostic_platform("Windows".into());
     ui.set_diagnostic_backend("Example capabilities".into());
     ui.set_diagnostic_last_action("Example: WezTerm activated successfully".into());
+    ui.set_setting_screenshot_hotkey("Ctrl+Alt+A".into());
+    ui.set_setting_emoji_hotkey("Ctrl+Alt+E".into());
+    ui.set_setting_memos_hotkey("Ctrl+Alt+M".into());
+    ui.set_setting_devtools_hotkey("Ctrl+Alt+D".into());
+    ui.set_link_enabled(true);
+    ui.set_link_loaded(true);
+    ui.set_link_connected(true);
+    ui.set_link_role_label("Hub".into());
+    ui.set_link_key_present(true);
+    ui.set_link_kvm_backend("Wayland EI".into());
+    ui.set_link_kvm_active_device("sean-win".into());
+    ui.set_link_sent_count("42".into());
+    ui.set_link_received_count("19".into());
+    ui.set_link_cache_size("14.2 MB".into());
+    ui.set_link_peers(model(vec![
+        LinkPeerRow {
+            device_id: "w11".into(),
+            device_name: "sean-win".into(),
+            status_text: if locale == Locale::ZhCn {
+                "KVM + 剪贴板 在线".into()
+            } else {
+                "KVM + Clipboard online".into()
+            },
+            kvm_online: true,
+            clipboard_online: true,
+        },
+        LinkPeerRow {
+            device_id: "mbp".into(),
+            device_name: "macbook-pro".into(),
+            status_text: if locale == Locale::ZhCn {
+                "离线".into()
+            } else {
+                "Offline".into()
+            },
+            kvm_online: false,
+            clipboard_online: false,
+        },
+    ]));
+    let mut cells = Vec::with_capacity(25);
+    for row in 0..5 {
+        for col in 0..5 {
+            let (occupied, is_hub, device_id, label, online, active, selected) = match (col, row) {
+                (2, 2) => (true, true, "u26", "sean-ubuntu", true, false, false),
+                (3, 2) => (true, false, "w11", "sean-win", true, true, true),
+                (1, 2) => (true, false, "mbp", "macbook-pro", false, false, false),
+                _ => (false, false, "", "", false, false, false),
+            };
+            cells.push(LinkGridCell {
+                x: col,
+                y: row,
+                occupied,
+                is_hub,
+                device_id: device_id.into(),
+                label: label.into(),
+                online,
+                active,
+                selected,
+            });
+        }
+    }
+    ui.set_link_grid_cells(model(cells));
+    ui.set_link_has_selected_peer(true);
+    ui.set_link_peer_device_id("w11".into());
+    ui.set_link_peer_device_name("sean-win".into());
+    ui.set_link_peer_switch_hotkey("Ctrl+Alt+2".into());
 }
 
 const SKILL_APPS: [(SkillApp, &str); SkillApp::ALL.len()] = [
@@ -952,6 +1017,91 @@ fn main() -> Result<(), Box<dyn Error>> {
         launcher.set_details_expanded(scene == "launcher-details");
     } else {
         match scene {
+            "overview" => {
+                manager.set_page(10);
+                configure_skills(&manager, locale, 0, "skills");
+            }
+            "palette" => {
+                manager.set_page(10);
+                configure_skills(&manager, locale, 0, "skills");
+                manager.set_palette_visible(true);
+                manager.set_palette_selected(0);
+                let zh = locale == Locale::ZhCn;
+                manager.set_palette_items(model(vec![
+                    CommandPaletteRow {
+                        id: "action:screenshot".into(),
+                        title: if zh {
+                            "立即截图"
+                        } else {
+                            "Capture screenshot now"
+                        }
+                        .into(),
+                        subtitle: if zh {
+                            "唤起实时透明截图与标注覆盖层"
+                        } else {
+                            "Start live-desktop capture overlay"
+                        }
+                        .into(),
+                        group: if zh { "动作" } else { "Action" }.into(),
+                        shortcut: "Ctrl+Alt+A".into(),
+                        icon_kind: 5,
+                    },
+                    CommandPaletteRow {
+                        id: "devtools:jwt".into(),
+                        title: if zh {
+                            "开发工具 · JWT 解析"
+                        } else {
+                            "DevTools · JWT Inspector"
+                        }
+                        .into(),
+                        subtitle: if zh {
+                            "解析 Header、Payload 与过期状态"
+                        } else {
+                            "Decode Header, Payload & expiry claims"
+                        }
+                        .into(),
+                        group: if zh { "开发工具" } else { "DevTools" }.into(),
+                        shortcut: "".into(),
+                        icon_kind: 6,
+                    },
+                    CommandPaletteRow {
+                        id: "page:settings_shortcuts".into(),
+                        title: if zh {
+                            "设置 · 全局快捷键总表"
+                        } else {
+                            "Settings · Global Shortcuts"
+                        }
+                        .into(),
+                        subtitle: if zh {
+                            "统一管理全部模块热键与冲突校验"
+                        } else {
+                            "Edit all module hotkeys and resolve conflicts"
+                        }
+                        .into(),
+                        group: if zh { "设置" } else { "Settings" }.into(),
+                        shortcut: "Ctrl+,".into(),
+                        icon_kind: 9,
+                    },
+                    CommandPaletteRow {
+                        id: "page:link".into(),
+                        title: if zh {
+                            "跨机协同"
+                        } else {
+                            "Cross-machine link"
+                        }
+                        .into(),
+                        subtitle: if zh {
+                            "跨机鼠键共享、5×5 拓扑与剪贴板同步"
+                        } else {
+                            "KVM input sharing, 2D topology & clipboard sync"
+                        }
+                        .into(),
+                        group: if zh { "页面" } else { "Page" }.into(),
+                        shortcut: "Ctrl+9".into(),
+                        icon_kind: 8,
+                    },
+                ]));
+            }
             "projects" => manager.set_page(0),
             "apps" | "apps-advanced" | "quake" => {
                 manager.set_page(1);
@@ -962,18 +1112,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                 manager.set_form_quake_auto_hide(true);
                 manager.set_form_advanced(scene == "apps-advanced");
             }
-            "settings" => manager.set_page(2),
-            "settings-projects" => {
+            "settings" => {
+                manager.set_page(2);
+                manager.set_settings_category(0);
+            }
+            "settings-projects" | "settings-shortcuts" => {
                 manager.set_page(2);
                 manager.set_settings_category(1);
+                manager.set_settings_dirty(true);
             }
+            "link" => manager.set_page(5),
+            "devtools-page" => manager.set_page(9),
             "settings-emoji" | "emoji-page" => {
-                if scene == "emoji-page" {
-                    manager.set_page(7);
-                } else {
-                    manager.set_page(2);
-                    manager.set_settings_category(7);
-                }
+                manager.set_page(7);
                 manager.set_emoji_semantic_status(
                     if locale == Locale::ZhCn {
                         "尚未下载（约 128.9 MB），下载一次即可离线按情绪或自然语言搜索。"

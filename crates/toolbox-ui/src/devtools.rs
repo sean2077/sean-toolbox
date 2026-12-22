@@ -90,6 +90,14 @@ impl Controller {
     }
 
     pub(crate) fn show_devtools(&self) -> Result<(), String> {
+        self.show_devtools_inner(None)
+    }
+
+    pub(crate) fn show_devtools_tool(&self, tool: ToolId) -> Result<(), String> {
+        self.show_devtools_inner(Some(tool))
+    }
+
+    fn show_devtools_inner(&self, explicit_tool: Option<ToolId>) -> Result<(), String> {
         let win = self.devtools_window();
         self.idle_timer.stop();
         let was_visible = {
@@ -101,8 +109,11 @@ impl Controller {
         };
 
         self.refresh_devtools_catalog(win.get_tool_query().as_str());
+        if let Some(tool) = explicit_tool {
+            self.select_devtools_tool(tool);
+        }
         self.devtools_refresh_clock();
-        if self.state.borrow().config.devtools.auto_detect_clipboard {
+        if explicit_tool.is_none() && self.state.borrow().config.devtools.auto_detect_clipboard {
             self.devtools_probe_clipboard();
         } else {
             win.set_detect_visible(false);

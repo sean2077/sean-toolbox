@@ -2301,7 +2301,7 @@ impl Controller {
             return;
         }
         ui.set_setting_screenshot_ocr_model(model.id().into());
-        self.settings_changed();
+        self.instant_setting_changed();
         self.sync_ocr_model_ui();
     }
 

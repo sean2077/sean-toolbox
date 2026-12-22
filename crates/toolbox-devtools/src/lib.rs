@@ -347,7 +347,7 @@ fn score_tool(spec: &ToolSpec, terms: &[&str]) -> Option<i32> {
     Some(total)
 }
 
-fn pinyin_keys(text: &str) -> (String, String) {
+pub fn pinyin_keys(text: &str) -> (String, String) {
     let mut full = String::new();
     let mut initials = String::new();
     for ch in text.chars() {

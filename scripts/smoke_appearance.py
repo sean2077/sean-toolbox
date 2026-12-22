@@ -43,20 +43,20 @@ LAUNCHER_SIZE = (760, 432)
 # Logical control centers at MANAGER_SIZE. render_ui.py can exercise these same
 # points against the production Slint components before the native smoke runs.
 APPEARANCE_POINTS = {
-    "profile-first": (285, 228),
-    # Settings open on the General category; y fits English and Chinese.
-    "settings-general": (316, 148),
-    "theme-system": (536, 345),
-    "theme-light": (754, 345),
-    "theme-dark": (971, 345),
-    "settings-language": (994, 208),
-    "settings-discard": (939, 705),
-    "profile-shortcut": (780, 325),
-    "profile-record": (1035, 325),
-    "profile-record-fill": (1066, 329),
-    "quake-toggle": (479, 435),
-    "quake-preview-fill": (770, 501),
-    "quake-right-preset": (753, 603),
+    "profile-first": (330, 238),
+    # Settings open on the General & Appearance tab; y fits English and Chinese.
+    "settings-general": (320, 99),
+    "theme-system": (380, 325),
+    "theme-light": (655, 325),
+    "theme-dark": (930, 325),
+    "settings-language": (980, 215),
+    "settings-discard": (768, 740),
+    "profile-shortcut": (860, 272),
+    "profile-record": (1038, 272),
+    "profile-record-fill": (1038, 272),
+    "quake-toggle": (508, 383),
+    "quake-preview-fill": (780, 468),
+    "quake-right-preset": (620, 560),
 }
 
 
@@ -223,10 +223,7 @@ class AppearanceDesktop(Desktop):
 
     def choose_theme(self, scheme: str) -> None:
         self.activate(self.manager)
-        self.key("ctrl+3")
-        self.key("ctrl+f")
-        self.key("ctrl+a")
-        self.key("BackSpace")
+        self.key("ctrl+comma")
         self.click_control("settings-general")
         self.click_control(f"theme-{scheme}")
         if scheme != "system":
@@ -256,7 +253,7 @@ class AppearanceDesktop(Desktop):
         expected = tuple(self.point(value) for value in MANAGER_SIZE)
         wait_for("manager's preferred size", lambda: self.manager_size() == expected)
         self.activate(self.manager)
-        self.key("ctrl+3")
+        self.key("ctrl+comma")
         return self.ui_pid, endpoint
 
     def wait_popup_geometry(self, window: int) -> None:
@@ -536,7 +533,7 @@ class AppearanceDesktop(Desktop):
         return blue - red > 60
 
     def check_shortcut_recorder(self) -> None:
-        self.key("ctrl+2")
+        self.key("ctrl+3")
         self.edit_first_profile()
         require(self.saved()["windows"]["profiles"][0]["hotkey"] == "F8", "Recorder fixture must begin with registered F8")
         require(not self.windows(), "Recorder fixture unexpectedly has an application window")
@@ -577,7 +574,7 @@ class AppearanceDesktop(Desktop):
         print("PASS registered F8 routes to the recorder without launching; Escape cancels and preserves the manager", flush=True)
 
     def check_quake_editor(self) -> None:
-        self.key("ctrl+2")
+        self.key("ctrl+3")
         self.edit_first_profile()
         self.click_control("quake-toggle")
         require(self.probe is not None, "Native probe is not initialized")
@@ -604,12 +601,11 @@ class AppearanceDesktop(Desktop):
         self.edit_first_profile()
         self.scroll_editor(3)
         self.snapshot("en-light-quake-editor")
-        self.key("ctrl+3")
+        self.key("ctrl+comma")
         self.click_control("settings-general")
         self.click_control("settings-language")
         self.key("Up")
         self.key("Return")
-        self.key("ctrl+s")
         wait_for("Chinese language selected and saved through the UI", lambda: self.saved()["general"]["language"] == "zh-CN")
         self.save_theme("dark")
         self.save_theme("light")
@@ -622,7 +618,7 @@ class AppearanceDesktop(Desktop):
         popup = self.popup(True)
         self.snapshot("cn-dark-launcher", popup)
         self.dismiss_popup(popup)
-        self.key("ctrl+2")
+        self.key("ctrl+3")
         self.edit_first_profile()
         self.scroll_editor(3)
         self.snapshot("cn-dark-quake-editor")
@@ -663,26 +659,21 @@ class AppearanceDesktop(Desktop):
             print("PASS both native windows expose the new matching application icon", flush=True)
 
             self.save_theme("light")
-            self.key("ctrl+2")
+            self.key("ctrl+3")
             self.edit_first_profile()
             self.key("ctrl+a")
             self.command("xdotool", "type", "--clearmodifiers", "--delay", "2", "Terminal")
-            self.key("ctrl+3")
+            self.key("ctrl+comma")
             self.choose_theme("dark")
-            require(self.saved()["general"]["theme"] == "light", "Preview persisted without Save")
+            wait_for("instant dark theme saved while keeping application draft", lambda: self.saved()["general"]["theme"] == "dark")
             popup = self.popup(True)
             self.dismiss_popup(popup)
-            self.click_control("settings-discard")
-            wait_for("discard confirmation", lambda: max(self.theme_color()) < 30)
-            self.key("Tab")
-            self.key("Return")
-            self.wait_theme(False)
-            require(self.saved()["general"]["theme"] == "light", "Discard changed the saved theme")
-            self.key("ctrl+2")
+            self.save_theme("light")
+            self.key("ctrl+3")
             self.key("ctrl+s")
-            wait_for("application draft survived theme discard", lambda: self.saved()["windows"]["profiles"][0]["name"] == "Terminal")
+            wait_for("application draft survived instant theme save", lambda: self.saved()["windows"]["profiles"][0]["name"] == "Terminal")
             self.snapshot("en-light-draft-retained")
-            print("PASS theme preview is unsaved; Discard restores the saved theme and retains the application draft", flush=True)
+            print("PASS hybrid instant theme save preserves independent application drafts", flush=True)
             self.check_shortcut_recorder()
             self.check_quake_editor()
             self.check_close_lifecycle(previous, endpoint)

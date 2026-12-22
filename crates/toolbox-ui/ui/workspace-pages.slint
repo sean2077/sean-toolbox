@@ -1,0 +1,969 @@
+// Modular workspace pages with single-source tabbed settings and interactive hubs:
+// ScreenshotWorkspacePage, EmojiWorkspacePage, DevToolsWorkspacePage, MemosSettingsCard.
+import { ScrollView } from "std-widgets.slint";
+import { SharedMessages } from "common-messages.slint";
+import {
+    Theme, Metrics, Card, Icon, Caption, FieldLabel, SectionLabel, Divider,
+    Keycap, Badge, ActionButton, SettingRow, ToggleSwitch, SelectBox,
+    SegmentedControl, TextField, RadioDot,
+} from "components.slint";
+import { ShortcutEditor } from "settings-page.slint";
+import { EmojiCustomAliasRow } from "emoji.slint";
+import { MemoState } from "memo-types.slint";
+
+export struct OcrModelRow {
+    id: string,
+    name: string,
+    summary: string,
+    status: string,
+    action-label: string,
+    selected: bool,
+    available: bool,
+    downloadable: bool,
+    installed: bool,
+    downloading: bool,
+    percent: int,
+}
+
+// ==================== SCREENSHOT & OCR PAGE ====================
+
+export component ScreenshotWorkspacePage inherits Rectangle {
+    in-out property <int> active-tab: 0;
+    in-out property <bool> capture-enabled: true;
+    in-out property <string> hotkey;
+    in property <string> hotkey-error;
+    in property <bool> recording: false;
+    in property <bool> starting: false;
+    in-out property <string> save-dir;
+    in-out property <int> format: 0;
+    in property <[OcrModelRow]> models;
+    in property <bool> any-downloading: false;
+    in property <bool> show-system-languages: false;
+    in property <[string]> system-language-labels;
+    in-out property <int> system-language-index: 0;
+    in-out property <bool> doc-ori-enabled: false;
+    in property <string> doc-ori-status;
+    in property <string> doc-ori-action-label;
+    in property <bool> doc-ori-installed: false;
+    in property <bool> doc-ori-downloading: false;
+    in property <int> doc-ori-percent: 0;
+    in-out property <bool> textline-ori-enabled: false;
+    in property <string> textline-ori-status;
+    in property <string> textline-ori-action-label;
+    in property <bool> textline-ori-installed: false;
+    in property <bool> textline-ori-downloading: false;
+    in property <int> textline-ori-percent: 0;
+    in-out property <string> mirror;
+    in property <string> mirror-error;
+    in property <bool> editable: true;
+
+    private property <int> focus-token: 0;
+    private property <int> focus-target: 0;
+
+    callback changed;
+    callback instant-changed;
+    callback record-shortcut;
+    callback browse-save-dir;
+    callback take-screenshot;
+    callback open-save-dir;
+    callback select-model(string);
+    callback download-pack(string);
+    callback cancel-download;
+    callback delete-pack(string);
+
+    public function focus-shortcut() {
+        root.active-tab = 0;
+        root.focus-target = 0;
+        root.focus-token += 1;
+    }
+
+    public function focus-mirror() {
+        root.active-tab = 1;
+        root.focus-target = 1;
+        root.focus-token += 1;
+    }
+
+    VerticalLayout {
+        spacing: Metrics.space-md;
+
+        // Top action & tab bar
+        HorizontalLayout {
+            spacing: 10px;
+            SegmentedControl {
+                options: [
+                    @tr("ui.screenshot.tab_capture" => "Capture & Save"),
+                    @tr("ui.screenshot.tab_ocr" => "Offline OCR Models"),
+                ];
+                current-index <=> root.active-tab;
+            }
+            if root.capture-enabled && root.hotkey != "": VerticalLayout {
+                alignment: center;
+                Keycap { text: root.hotkey; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            ActionButton {
+                text: @tr("ui.screenshot.open_save_dir" => "Open save folder");
+                subtle: true;
+                with-icon: true;
+                icon: @image-url("icons/folder.svg");
+                enabled: root.editable;
+                clicked => { root.open-save-dir(); }
+            }
+            ActionButton {
+                text: @tr("ui.screenshot.start_capture" => "Capture now");
+                primary: true;
+                with-icon: true;
+                icon: @image-url("icons/screenshot.svg");
+                enabled: root.editable;
+                clicked => { root.take-screenshot(); }
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+            VerticalLayout {
+                padding-right: 8px;
+                spacing: 12px;
+                alignment: start;
+
+                if root.active-tab == 0: VerticalLayout {
+                    private property <int> tok: root.focus-token;
+                    changed tok => {
+                        if self.tok > 0 && root.focus-target == 0 {
+                            shortcut-field.focus();
+                        }
+                    }
+                    spacing: 12px;
+                    Card {
+                        VerticalLayout {
+                            spacing: 0px;
+                            SettingRow {
+                                title: @tr("ui.settings.screenshot_enable" => "Enable screenshot");
+                                description: @tr("ui.settings.screenshot_enable_hint" => "Turning this off releases the global screenshot shortcut.");
+                                ToggleSwitch { checked <=> root.capture-enabled; accessible-label: @tr("ui.settings.screenshot_enable" => "Enable screenshot"); enabled: root.editable; toggled => { root.changed(); } }
+                            }
+                            Divider {}
+                            VerticalLayout {
+                                padding: Metrics.space-md;
+                                spacing: 8px;
+                                FieldLabel { text: @tr("ui.settings.screenshot_shortcut" => "Screenshot shortcut"); }
+                                shortcut-field := ShortcutEditor {
+                                    text <=> root.hotkey;
+                                    label: @tr("ui.settings.screenshot_shortcut" => "Screenshot shortcut");
+                                    recording: root.recording;
+                                    starting: root.starting;
+                                    enabled: root.editable;
+                                    edited => { root.changed(); }
+                                    record => { root.record-shortcut(); }
+                                }
+                                if root.starting: Caption { text: @tr("ui.shortcut.preparing" => "Preparing recorder…"); color: Theme.secondary; }
+                                if root.recording: Caption { text: @tr("ui.shortcut.record_hint" => "Press a shortcut. Esc cancels; Backspace clears."); color: Theme.accent; }
+                                if root.hotkey-error != "": Caption { text: root.hotkey-error; color: Theme.danger; }
+                            }
+                            Divider {}
+                            VerticalLayout {
+                                padding: Metrics.space-md;
+                                spacing: 8px;
+                                FieldLabel { text: @tr("ui.settings.screenshot_save_dir" => "Quick-save folder"); }
+                                Caption { text: @tr("ui.settings.screenshot_save_dir_hint" => "Leave empty to save into your Pictures/Screenshots folder."); }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    TextField { horizontal-stretch: 1; text <=> root.save-dir; placeholder-text: @tr("ui.settings.screenshot_default_dir" => "Default Screenshots folder"); enabled: root.editable; edited => { root.changed(); } }
+                                    ActionButton { text: @tr("ui.action.browse" => "Browse"); enabled: root.editable; clicked => { root.browse-save-dir(); } }
+                                }
+                            }
+                            Divider {}
+                            SettingRow {
+                                title: @tr("ui.settings.screenshot_format" => "Quick-save format");
+                                description: @tr("ui.settings.screenshot_format_hint" => "PNG keeps sharp text and UI edges; JPEG produces smaller files.");
+                                control-width: 160px;
+                                SegmentedControl {
+                                    options: ["PNG", "JPEG"];
+                                    current-index <=> root.format;
+                                    enabled: root.editable;
+                                    selected => { root.instant-changed(); }
+                                }
+                            }
+                        }
+                    }
+
+                    Card {
+                        VerticalLayout {
+                            spacing: 0px;
+                            VerticalLayout {
+                                padding-left: Metrics.space-md;
+                                padding-right: Metrics.space-md;
+                                padding-top: 10px;
+                                padding-bottom: 8px;
+                                SectionLabel { text: @tr("ui.screenshot.shortcuts_section" => "SHORTCUTS & WORKFLOW"); }
+                            }
+                            Divider {}
+                            SettingRow {
+                                title: @tr("ui.screenshot.guide_select_title" => "Selection & fine-tuning");
+                                description: @tr("ui.screenshot.guide_select_desc" => "Click to snap a window, drag to draw a custom region, Arrow keys nudge 1 px, Shift+Arrow resizes.");
+                                control-width: 140px;
+                                Keycap { text: "↑↓←→ / Shift"; }
+                            }
+                            Divider {}
+                            SettingRow {
+                                title: @tr("ui.screenshot.guide_annotate_title" => "Annotations & color picker");
+                                description: @tr("ui.screenshot.guide_annotate_desc" => "Keys 1–9 switch tools · Ctrl+Z / Ctrl+Y undo/redo · Delete removes selected · C copies pixel HEX.");
+                                control-width: 140px;
+                                Keycap { text: "1–9 · C"; }
+                            }
+                            Divider {}
+                            SettingRow {
+                                title: @tr("ui.screenshot.guide_ocr_pin_title" => "Offline OCR, QR & pin");
+                                description: @tr("ui.screenshot.guide_ocr_pin_desc" => "O opens the movable text & QR popup · P pins on top (wheel zooms, Ctrl+wheel sets opacity, double-click closes).");
+                                control-width: 140px;
+                                HorizontalLayout { spacing: 4px; Keycap { text: "O"; } Keycap { text: "P"; } Keycap { text: "M"; } }
+                            }
+                        }
+                    }
+                }
+
+                if root.active-tab == 1: Card {
+                    private property <int> tok: root.focus-token;
+                    changed tok => {
+                        if self.tok > 0 && root.focus-target == 1 {
+                            mirror-field.focus();
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 0px;
+                        VerticalLayout {
+                            padding: Metrics.space-md;
+                            spacing: 4px;
+                            Text { text: @tr("ui.settings.ocr_models_title" => "Offline OCR models"); font-size: 14px; font-weight: 600; color: Theme.text; }
+                            Caption { text: @tr("ui.settings.ocr_models_desc" => "Choose the default recognition model. Multiple packs can coexist on disk and be switched in the OCR popup."); }
+                        }
+                        Divider {}
+                        for row in root.models: VerticalLayout {
+                            spacing: 0px;
+                            Rectangle {
+                                background: row.selected ? Theme.accent-soft : row-touch.has-hover && row.available ? Theme.hover : transparent;
+                                opacity: row.available ? 1.0 : 0.55;
+                                animate background { duration: 110ms; easing: ease-out; }
+                                row-touch := TouchArea {
+                                    enabled: root.editable && row.available;
+                                    mouse-cursor: row.available ? pointer : default;
+                                    clicked => { root.select-model(row.id); }
+                                }
+                                HorizontalLayout {
+                                    padding-left: Metrics.space-md;
+                                    padding-right: Metrics.space-md;
+                                    padding-top: 10px;
+                                    padding-bottom: 10px;
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        width: 18px;
+                                        RadioDot { selected: row.selected; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        alignment: center;
+                                        Text {
+                                            text: row.name;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            color: row.selected ? Theme.accent : Theme.text;
+                                            wrap: word-wrap;
+                                        }
+                                        Caption { text: row.summary; }
+                                        Text {
+                                            text: row.status;
+                                            font-size: 11px;
+                                            color: row.installed ? Theme.success : Theme.muted;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    if row.downloadable: VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            if !row.downloading && !row.installed: ActionButton {
+                                                text: row.action-label;
+                                                small: true;
+                                                primary: row.selected;
+                                                enabled: !root.any-downloading;
+                                                clicked => { root.download-pack(row.id); }
+                                            }
+                                            if row.downloading: ActionButton {
+                                                text: @tr("ui.action.cancel" => "Cancel");
+                                                small: true;
+                                                danger: true;
+                                                clicked => { root.cancel-download(); }
+                                            }
+                                            if !row.downloading && row.installed: ActionButton {
+                                                text: @tr("ui.action.delete" => "Delete");
+                                                small: true;
+                                                danger: true;
+                                                subtle: true;
+                                                enabled: !root.any-downloading;
+                                                clicked => { root.delete-pack(row.id); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if row.downloading: VerticalLayout {
+                                padding-left: 44px; padding-right: 14px; padding-bottom: 10px;
+                                Rectangle {
+                                    height: 5px; border-radius: 2.5px; background: Theme.raised;
+                                    Rectangle { x: 0px; y: 0px; height: 5px; border-radius: 2.5px; width: parent.width * clamp(row.percent, 0, 100) / 100; background: Theme.accent; }
+                                }
+                            }
+                            Divider {}
+                        }
+                        if root.show-system-languages: VerticalLayout {
+                            spacing: 0px;
+                            SettingRow {
+                                title: @tr("ui.settings.ocr_system_lang_title" => "System OCR language");
+                                description: @tr("ui.settings.ocr_system_lang_desc" => "Follows Windows user profile languages by default, or pick an installed OCR pack.");
+                                control-width: 240px;
+                                SelectBox {
+                                    width: 240px;
+                                    model: root.system-language-labels;
+                                    current-index <=> root.system-language-index;
+                                    accessible-label: @tr("ui.settings.ocr_system_lang_title" => "System OCR language");
+                                    enabled: root.editable;
+                                    selected => { root.instant-changed(); }
+                                }
+                            }
+                            Divider {}
+                        }
+                        SettingRow {
+                            title: @tr("ui.settings.ocr_doc_ori_title" => "Page orientation correction (0°/90°/180°/270°)");
+                            description: root.doc-ori-status;
+                            control-width: 220px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                if !root.doc-ori-downloading && !root.doc-ori-installed: ActionButton { text: root.doc-ori-action-label; small: true; subtle: true; enabled: !root.any-downloading; clicked => { root.download-pack("doc-ori"); } }
+                                if root.doc-ori-downloading: ActionButton { text: @tr("ui.action.cancel" => "Cancel"); small: true; danger: true; clicked => { root.cancel-download(); } }
+                                if !root.doc-ori-downloading && root.doc-ori-installed: ActionButton { text: @tr("ui.action.delete" => "Delete"); small: true; danger: true; subtle: true; enabled: !root.any-downloading; clicked => { root.delete-pack("doc-ori"); } }
+                                VerticalLayout { alignment: center; ToggleSwitch { checked <=> root.doc-ori-enabled; enabled: root.editable; toggled => { root.instant-changed(); } } }
+                            }
+                        }
+                        if root.doc-ori-downloading: VerticalLayout {
+                            padding-left: 14px; padding-right: 14px; padding-bottom: 10px;
+                            Rectangle {
+                                height: 5px; border-radius: 2.5px; background: Theme.raised;
+                                Rectangle { x: 0px; y: 0px; height: 5px; border-radius: 2.5px; width: parent.width * clamp(root.doc-ori-percent, 0, 100) / 100; background: Theme.accent; }
+                            }
+                        }
+                        Divider {}
+                        SettingRow {
+                            title: @tr("ui.settings.ocr_textline_ori_title" => "Text-line orientation correction (0°/180°)");
+                            description: root.textline-ori-status;
+                            control-width: 220px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                if !root.textline-ori-downloading && !root.textline-ori-installed: ActionButton { text: root.textline-ori-action-label; small: true; subtle: true; enabled: !root.any-downloading; clicked => { root.download-pack("textline-ori"); } }
+                                if root.textline-ori-downloading: ActionButton { text: @tr("ui.action.cancel" => "Cancel"); small: true; danger: true; clicked => { root.cancel-download(); } }
+                                if !root.textline-ori-downloading && root.textline-ori-installed: ActionButton { text: @tr("ui.action.delete" => "Delete"); small: true; danger: true; subtle: true; enabled: !root.any-downloading; clicked => { root.delete-pack("textline-ori"); } }
+                                VerticalLayout { alignment: center; ToggleSwitch { checked <=> root.textline-ori-enabled; enabled: root.editable; toggled => { root.instant-changed(); } } }
+                            }
+                        }
+                        if root.textline-ori-downloading: VerticalLayout {
+                            padding-left: 14px; padding-right: 14px; padding-bottom: 10px;
+                            Rectangle {
+                                height: 5px; border-radius: 2.5px; background: Theme.raised;
+                                Rectangle { x: 0px; y: 0px; height: 5px; border-radius: 2.5px; width: parent.width * clamp(root.textline-ori-percent, 0, 100) / 100; background: Theme.accent; }
+                            }
+                        }
+                        Divider {}
+                        VerticalLayout {
+                            padding: Metrics.space-md;
+                            spacing: 8px;
+                            FieldLabel { text: @tr("ui.settings.ocr_mirror" => "Model download mirror (optional)"); }
+                            Caption { text: @tr("ui.settings.ocr_mirror_hint" => "Leave empty to use Hugging Face with automatic hf-mirror fallback."); }
+                            mirror-field := TextField { text <=> root.mirror; monospace: true; placeholder-text: "https://hf-mirror.com"; error: root.mirror-error != ""; enabled: root.editable; edited => { root.changed(); } }
+                            if root.mirror-error != "": Caption { text: root.mirror-error; color: Theme.danger; }
+                        }
+                    }
+                }
+
+                Rectangle { height: 56px; }
+            }
+        }
+    }
+}
+
+// ==================== EMOJI WORKSPACE PAGE ====================
+
+export component EmojiWorkspacePage inherits Rectangle {
+    in-out property <int> active-tab: 0;
+    in-out property <bool> emoji-enabled: true;
+    in-out property <string> hotkey;
+    in property <string> hotkey-error;
+    in property <bool> recording: false;
+    in property <bool> starting: false;
+    in-out property <int> output-mode: 0;
+    in-out property <int> skin-tone: 0;
+    in-out property <string> idle-minutes: "5";
+    in property <string> idle-minutes-error;
+    in property <bool> semantic-installed: false;
+    in property <bool> semantic-downloading: false;
+    in property <int> semantic-percent: 0;
+    in property <string> semantic-status;
+    in-out property <string> mirror;
+    in property <string> mirror-error;
+    in-out property <string> target-input;
+    in-out property <string> aliases-input;
+    in property <string> alias-error;
+    in property <[EmojiCustomAliasRow]> custom-aliases;
+    in property <string> history-summary;
+    in property <bool> editable: true;
+
+    private property <int> focus-token: 0;
+    private property <int> focus-target: 0;
+
+    callback changed;
+    callback instant-changed;
+    callback record-shortcut;
+    callback open-picker;
+    callback download-semantic;
+    callback cancel-semantic;
+    callback delete-semantic;
+    callback add-alias(string, string);
+    callback remove-alias(string);
+    callback clear-history;
+
+    public function focus-shortcut() {
+        root.active-tab = 0;
+        root.focus-target = 0;
+        root.focus-token += 1;
+    }
+    public function focus-idle() {
+        root.active-tab = 0;
+        root.focus-target = 2;
+        root.focus-token += 1;
+    }
+    public function focus-mirror() {
+        root.active-tab = 1;
+        root.focus-target = 1;
+        root.focus-token += 1;
+    }
+
+    VerticalLayout {
+        spacing: Metrics.space-md;
+
+        HorizontalLayout {
+            spacing: 10px;
+            SegmentedControl {
+                options: [
+                    @tr("ui.emoji.tab_prefs" => "Preferences"),
+                    @tr("ui.emoji.tab_semantic" => "Semantic Model"),
+                    @tr("ui.emoji.tab_personal" => "Aliases & History"),
+                ];
+                current-index <=> root.active-tab;
+            }
+            if root.emoji-enabled && root.hotkey != "": VerticalLayout {
+                alignment: center;
+                Keycap { text: root.hotkey; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            ActionButton {
+                text: @tr("ui.settings.open_emoji_picker" => "Open Emoji picker");
+                primary: true;
+                with-icon: true;
+                icon: @image-url("icons/emoji.svg");
+                enabled: root.editable;
+                clicked => { root.open-picker(); }
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+            VerticalLayout {
+                padding-right: 8px;
+                spacing: 12px;
+                alignment: start;
+
+                if root.active-tab == 0: Card {
+                    private property <int> tok: root.focus-token;
+                    changed tok => {
+                        if self.tok > 0 {
+                            if root.focus-target == 0 { shortcut-field.focus(); }
+                            else if root.focus-target == 2 { idle-field.focus(); }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 0px;
+                        SettingRow {
+                            title: @tr("ui.settings.emoji_enable" => "Enable Emoji search");
+                            description: @tr("ui.settings.emoji_enable_hint" => "Turning this off releases the global Emoji picker shortcut.");
+                            ToggleSwitch { checked <=> root.emoji-enabled; enabled: root.editable; toggled => { root.changed(); } }
+                        }
+                        Divider {}
+                        VerticalLayout {
+                            padding: Metrics.space-md;
+                            spacing: 8px;
+                            FieldLabel { text: @tr("ui.settings.emoji_shortcut" => "Emoji shortcut"); }
+                            shortcut-field := ShortcutEditor {
+                                text <=> root.hotkey;
+                                label: @tr("ui.settings.emoji_shortcut" => "Emoji shortcut");
+                                recording: root.recording;
+                                starting: root.starting;
+                                enabled: root.editable;
+                                edited => { root.changed(); }
+                                record => { root.record-shortcut(); }
+                            }
+                            if root.starting: Caption { text: @tr("ui.shortcut.preparing" => "Preparing recorder…"); color: Theme.secondary; }
+                            if root.recording: Caption { text: @tr("ui.shortcut.record_hint" => "Press a shortcut. Esc cancels; Backspace clears."); color: Theme.accent; }
+                            if root.hotkey-error != "": Caption { text: root.hotkey-error; color: Theme.danger; }
+                        }
+                        Divider {}
+                        SettingRow {
+                            title: @tr("ui.settings.emoji_output_mode" => "Default action on Enter / click");
+                            description: @tr("ui.settings.emoji_output_mode_hint" => "Auto-paste inserts directly on Windows/macOS and falls back to clipboard copy on Linux Wayland. Shift+Enter always copies only.");
+                            control-width: 248px;
+                            SelectBox {
+                                width: 248px;
+                                model: [
+                                    @tr("ui.settings.emoji_output_auto" => "Auto-paste (copy fallback)"),
+                                    @tr("ui.settings.emoji_output_copy" => "Copy to clipboard only"),
+                                ];
+                                current-index <=> root.output-mode;
+                                enabled: root.editable;
+                                selected => { root.instant-changed(); }
+                            }
+                        }
+                        Divider {}
+                        SettingRow {
+                            title: @tr("ui.settings.emoji_skin_tone" => "Default skin tone");
+                            description: @tr("ui.settings.emoji_skin_tone_hint" => "Applies to people and hand emoji. Right-click any tile in the picker to override once.");
+                            control-width: 190px;
+                            SelectBox {
+                                width: 190px;
+                                model: [
+                                    @tr("ui.settings.emoji_tone_default" => "Default (Yellow)"),
+                                    @tr("ui.settings.emoji_tone_light" => "Light"),
+                                    @tr("ui.settings.emoji_tone_medium_light" => "Medium-Light"),
+                                    @tr("ui.settings.emoji_tone_medium" => "Medium"),
+                                    @tr("ui.settings.emoji_tone_medium_dark" => "Medium-Dark"),
+                                    @tr("ui.settings.emoji_tone_dark" => "Dark"),
+                                ];
+                                current-index <=> root.skin-tone;
+                                enabled: root.editable;
+                                selected => { root.instant-changed(); }
+                            }
+                        }
+                        Divider {}
+                        SettingRow {
+                            title: @tr("ui.settings.emoji_semantic_idle" => "Keep semantic model warm (minutes)");
+                            description: @tr("ui.settings.emoji_semantic_idle_hint" => "0–120 minutes. After being idle this long, the UI unloads the semantic model to reclaim memory.");
+                            control-width: 120px;
+                            idle-field := TextField {
+                                width: 112px;
+                                text <=> root.idle-minutes;
+                                suffix: "min";
+                                input-type: number;
+                                error: root.idle-minutes-error != "";
+                                enabled: root.editable;
+                                edited => { root.changed(); }
+                            }
+                        }
+                        if root.idle-minutes-error != "": VerticalLayout {
+                            padding-left: Metrics.space-md; padding-right: Metrics.space-md; padding-bottom: 10px;
+                            Caption { text: root.idle-minutes-error; color: Theme.danger; }
+                        }
+                    }
+                }
+
+                if root.active-tab == 1: Card {
+                    private property <int> tok: root.focus-token;
+                    changed tok => {
+                        if self.tok > 0 && root.focus-target == 1 {
+                            mirror-field.focus();
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 0px;
+                        SettingRow {
+                            title: @tr("ui.settings.emoji_semantic_title" => "Offline semantic search model (multilingual-e5-small)");
+                            description: root.semantic-status;
+                            control-width: 190px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                if !root.semantic-downloading && !root.semantic-installed: ActionButton { text: @tr("ui.settings.emoji_semantic_download" => "Download (~135 MB)"); small: true; primary: true; clicked => { root.download-semantic(); } }
+                                if root.semantic-downloading: ActionButton { text: @tr("ui.action.cancel" => "Cancel"); small: true; danger: true; clicked => { root.cancel-semantic(); } }
+                                if !root.semantic-downloading && root.semantic-installed: ActionButton { text: @tr("ui.action.delete" => "Delete"); small: true; danger: true; subtle: true; clicked => { root.delete-semantic(); } }
+                            }
+                        }
+                        if root.semantic-downloading: VerticalLayout {
+                            padding-left: 14px; padding-right: 14px; padding-bottom: 12px;
+                            Rectangle {
+                                height: 6px; border-radius: 3px; background: Theme.raised;
+                                Rectangle { x: 0px; y: 0px; height: 6px; border-radius: 3px; width: parent.width * clamp(root.semantic-percent, 0, 100) / 100; background: Theme.accent; }
+                            }
+                        }
+                        Divider {}
+                        VerticalLayout {
+                            padding: Metrics.space-md;
+                            spacing: 8px;
+                            FieldLabel { text: @tr("ui.settings.ocr_mirror" => "Model download mirror (optional)"); }
+                            Caption { text: @tr("ui.settings.ocr_mirror_hint" => "Leave empty to use Hugging Face with automatic hf-mirror fallback."); }
+                            mirror-field := TextField { text <=> root.mirror; monospace: true; placeholder-text: "https://hf-mirror.com"; error: root.mirror-error != ""; enabled: root.editable; edited => { root.changed(); } }
+                            if root.mirror-error != "": Caption { text: root.mirror-error; color: Theme.danger; }
+                        }
+                    }
+                }
+
+                if root.active-tab == 2: Card {
+                    VerticalLayout {
+                        spacing: 0px;
+                        VerticalLayout {
+                            padding: Metrics.space-md;
+                            spacing: 8px;
+                            FieldLabel { text: @tr("ui.settings.emoji_custom_aliases" => "Custom aliases"); }
+                            Caption { text: @tr("ui.settings.emoji_custom_aliases_hint" => "Saved in emoji/state.json (separate from config.json). Enter an emoji or :shortcode: and comma-separated keywords."); }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                TextField { width: 140px; text <=> root.target-input; placeholder-text: @tr("ui.settings.emoji_alias_target_ph" => "🚀 or :rocket:"); }
+                                TextField { horizontal-stretch: 1; text <=> root.aliases-input; placeholder-text: @tr("ui.settings.emoji_alias_words_ph" => "Keywords, e.g. ship it, 上线"); }
+                                ActionButton { text: @tr("ui.action.add" => "Add"); primary: true; clicked => { root.add-alias(root.target-input, root.aliases-input); } }
+                            }
+                            if root.alias-error != "": Caption { text: root.alias-error; color: Theme.danger; }
+                            if root.custom-aliases.length > 0: VerticalLayout {
+                                spacing: 4px;
+                                padding-top: 4px;
+                                for row in root.custom-aliases: Rectangle {
+                                    height: 36px;
+                                    border-radius: Metrics.radius-sm;
+                                    background: Theme.panel;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    HorizontalLayout {
+                                        padding-left: 10px; padding-right: 8px; spacing: 8px;
+                                        Text { text: row.glyph; font-size: 16px; vertical-alignment: center; }
+                                        Text { text: row.name; font-size: 12.5px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                                        Text { text: row.aliases; font-size: 12px; color: Theme.secondary; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                                        ActionButton { text: @tr("ui.action.delete" => "Delete"); small: true; subtle: true; danger: true; clicked => { root.remove-alias(row.id); } }
+                                    }
+                                }
+                            }
+                        }
+                        Divider {}
+                        SettingRow {
+                            title: @tr("ui.settings.emoji_history_title" => "Usage history & favorites");
+                            description: root.history-summary;
+                            ActionButton { text: @tr("ui.settings.emoji_clear_history" => "Clear history"); small: true; subtle: true; danger: true; clicked => { root.clear-history(); } }
+                        }
+                    }
+                }
+
+                Rectangle { height: 56px; }
+            }
+        }
+    }
+}
+
+// ==================== DEVTOOLS WORKSPACE HUB (13 LAUNCH CARDS) ====================
+
+component DevToolHubTile inherits Rectangle {
+    in property <string> tool-id;
+    in property <string> name;
+    in property <string> subtitle;
+    in property <string> tag;
+    callback open-tool(string);
+
+    min-height: Theme.compact ? 74px : 82px;
+    horizontal-stretch: 1;
+    border-radius: Metrics.radius-lg;
+    background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.surface-elevated : Theme.surface;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.accent-border : Theme.border;
+    animate background, border-color { duration: 120ms; easing: ease-out; }
+
+    VerticalLayout {
+        padding: Metrics.space-md;
+        spacing: 5px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.name;
+                font-size: 13.5px;
+                font-weight: 600;
+                color: touch.has-hover ? Theme.accent : Theme.text;
+                horizontal-stretch: 1;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            if root.tag != "": Badge { text: root.tag; tone: touch.has-hover ? 1 : 0; }
+        }
+        Text {
+            text: root.subtitle;
+            font-size: 11.5px;
+            color: Theme.muted;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open-tool(root.tool-id); }
+    }
+}
+
+export component DevToolsWorkspacePage inherits Rectangle {
+    in-out property <int> active-tab: 0;
+    in-out property <bool> devtools-enabled: true;
+    in-out property <string> hotkey;
+    in property <string> hotkey-error;
+    in property <bool> recording: false;
+    in property <bool> starting: false;
+    in-out property <bool> auto-detect-clipboard: true;
+    in property <bool> editable: true;
+
+    private property <int> focus-token: 0;
+
+    callback changed;
+    callback instant-changed;
+    callback record-shortcut;
+    callback open-devtools;
+    callback open-devtools-tool(string);
+
+    public function focus-shortcut() {
+        root.active-tab = 1;
+        root.focus-token += 1;
+    }
+
+    VerticalLayout {
+        spacing: Metrics.space-md;
+
+        HorizontalLayout {
+            spacing: 10px;
+            SegmentedControl {
+                options: [
+                    @tr("ui.devtools.tab_hub" => "Utilities (13)"),
+                    @tr("ui.devtools.tab_settings" => "Shortcut & Detection"),
+                ];
+                current-index <=> root.active-tab;
+            }
+            if root.devtools-enabled && root.hotkey != "": VerticalLayout {
+                alignment: center;
+                Keycap { text: root.hotkey; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            ActionButton {
+                text: @tr("ui.settings.open_devtools" => "Open DevTools");
+                primary: true;
+                with-icon: true;
+                icon: @image-url("icons/devtools.svg");
+                enabled: root.editable;
+                clicked => { root.open-devtools(); }
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+            VerticalLayout {
+                padding-right: 8px;
+                spacing: 14px;
+                alignment: start;
+
+                if root.active-tab == 0: VerticalLayout {
+                    spacing: 14px;
+
+                    // Group 1: Format & Codecs
+                    VerticalLayout {
+                        spacing: 8px;
+                        SectionLabel { text: @tr("ui.devtools.group_format" => "FORMAT & CODECS"); }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            DevToolHubTile { tool-id: "json"; name: "JSON / TOML"; tag: "Fmt"; subtitle: @tr("ui.devtools.card_json" => "Format, minify, sort keys, escape & TOML"); open-tool(id) => { root.open-devtools-tool(id); } }
+                            DevToolHubTile { tool-id: "codec"; name: @tr("ui.devtools.card_codec_name" => "Encode / Decode"); tag: "URL"; subtitle: @tr("ui.devtools.card_codec" => "Base64, URL query, Unicode, HTML, Hex & Gzip"); open-tool(id) => { root.open-devtools-tool(id); } }
+                            DevToolHubTile { tool-id: "radix"; name: @tr("ui.devtools.card_radix_name" => "Number Base"); tag: "128b"; subtitle: @tr("ui.devtools.card_radix" => "Bin, Oct, Dec, Hex & Base36 conversion"); open-tool(id) => { root.open-devtools-tool(id); } }
+                        }
+                    }
+
+                    // Group 2: Crypto, Tokens & Time
+                    VerticalLayout {
+                        spacing: 8px;
+                        SectionLabel { text: @tr("ui.devtools.group_crypto" => "CRYPTO, TOKENS & TIME"); }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            DevToolHubTile { tool-id: "hash"; name: "Hash & HMAC"; tag: "SHA"; subtitle: @tr("ui.devtools.card_hash" => "MD5, SHA-1/256/384/512, BLAKE2b & CRC32"); open-tool(id) => { root.open-devtools-tool(id); } }
+                            DevToolHubTile { tool-id: "jwt"; name: @tr("ui.devtools.card_jwt_name" => "JWT Inspector"); tag: "Auth"; subtitle: @tr("ui.devtools.card_jwt" => "Decode Header, Payload & expiry claims"); open-tool(id) => { root.open-devtools-tool(id); } }
+                            DevToolHubTile { tool-id: "time"; name: @tr("ui.devtools.card_time_name" => "Timestamp"); tag: "UTC"; subtitle: @tr("ui.devtools.card_time" => "Unix s/ms/µs/ns, ISO-8601 & RFC 2822"); open-tool(id) => { root.open-devtools-tool(id); } }
+                        }
+                    }
+
+                    // Group 3: Text, Regex, Diff & Generators
+                    VerticalLayout {
+                        spacing: 8px;
+                        SectionLabel { text: @tr("ui.devtools.group_text" => "TEXT, REGEX & GENERATORS"); }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            DevToolHubTile { tool-id: "regex"; name: @tr("ui.devtools.card_regex_name" => "Regex Tester"); tag: ".*"; subtitle: @tr("ui.devtools.card_regex" => "Live matches, capture groups & replace"); open-tool(id) => { root.open-devtools-tool(id); } }
+                            DevToolHubTile { tool-id: "diff"; name: @tr("ui.devtools.card_diff_name" => "Text Diff"); tag: "+/-"; subtitle: @tr("ui.devtools.card_diff" => "Line diff with unified patch export"); open-tool(id) => { root.open-devtools-tool(id); } }
+                            DevToolHubTile { tool-id: "generator"; name: @tr("ui.devtools.card_gen_name" => "UUID & Tokens"); tag: "v4/v7"; subtitle: @tr("ui.devtools.card_gen" => "UUID v4/v7, strong passwords & hex keys"); open-tool(id) => { root.open-devtools-tool(id); } }
+                            DevToolHubTile { tool-id: "text"; name: @tr("ui.devtools.card_text_name" => "Text & Case"); tag: "Aa"; subtitle: @tr("ui.devtools.card_text" => "camelCase, snake_case, dedupe & sort"); open-tool(id) => { root.open-devtools-tool(id); } }
+                        }
+                    }
+
+                    // Group 4: Network, Color & QR
+                    VerticalLayout {
+                        spacing: 8px;
+                        SectionLabel { text: @tr("ui.devtools.group_visual" => "NETWORK, COLOR & QR"); }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            DevToolHubTile { tool-id: "network"; name: @tr("ui.devtools.card_net_name" => "IP / CIDR"); tag: "v4/v6"; subtitle: @tr("ui.devtools.card_net" => "Subnet mask, host range & broadcast"); open-tool(id) => { root.open-devtools-tool(id); } }
+                            DevToolHubTile { tool-id: "color"; name: @tr("ui.devtools.card_color_name" => "Color & Contrast"); tag: "WCAG"; subtitle: @tr("ui.devtools.card_color" => "HEX, RGB, HSL, OKLCH & contrast ratios"); open-tool(id) => { root.open-devtools-tool(id); } }
+                            DevToolHubTile { tool-id: "qrcode"; name: @tr("ui.devtools.card_qr_name" => "QR Code"); tag: "PNG"; subtitle: @tr("ui.devtools.card_qr" => "Offline generator with copy & PNG save"); open-tool(id) => { root.open-devtools-tool(id); } }
+                        }
+                    }
+                }
+
+                if root.active-tab == 1: Card {
+                    private property <int> tok: root.focus-token;
+                    changed tok => {
+                        if self.tok > 0 { shortcut-field.focus(); }
+                    }
+                    VerticalLayout {
+                        spacing: 0px;
+                        SettingRow {
+                            title: @tr("ui.settings.devtools_enable" => "Enable DevTools shortcut");
+                            description: @tr("ui.settings.devtools_enable_hint" => "Turning this off releases the global DevTools shortcut. You can still open DevTools from the tray or CLI.");
+                            ToggleSwitch { checked <=> root.devtools-enabled; enabled: root.editable; toggled => { root.changed(); } }
+                        }
+                        Divider {}
+                        VerticalLayout {
+                            padding: Metrics.space-md;
+                            spacing: 8px;
+                            FieldLabel { text: @tr("ui.settings.devtools_shortcut" => "DevTools shortcut"); }
+                            Caption { text: @tr("ui.settings.devtools_shortcut_hint" => "Leave empty if you only open DevTools from the tray, settings, or CLI."); }
+                            shortcut-field := ShortcutEditor {
+                                text <=> root.hotkey;
+                                label: @tr("ui.settings.devtools_shortcut" => "DevTools shortcut");
+                                recording: root.recording;
+                                starting: root.starting;
+                                enabled: root.editable;
+                                edited => { root.changed(); }
+                                record => { root.record-shortcut(); }
+                            }
+                            if root.starting: Caption { text: @tr("ui.shortcut.preparing" => "Preparing recorder…"); color: Theme.secondary; }
+                            if root.recording: Caption { text: @tr("ui.shortcut.record_hint" => "Press a shortcut. Esc cancels; Backspace clears."); color: Theme.accent; }
+                            if root.hotkey-error != "": Caption { text: root.hotkey-error; color: Theme.danger; }
+                        }
+                        Divider {}
+                        SettingRow {
+                            title: @tr("ui.settings.devtools_auto_detect" => "Smart clipboard detection");
+                            description: @tr("ui.settings.devtools_auto_detect_hint" => "When DevTools opens, inspect clipboard text for JWT, JSON, timestamps, URLs, colors, CIDR, or Base64 and suggest the matching tool.");
+                            ToggleSwitch { checked <=> root.auto-detect-clipboard; enabled: root.editable; toggled => { root.instant-changed(); } }
+                        }
+                    }
+                }
+
+                Rectangle { height: 56px; }
+            }
+        }
+    }
+}
+
+// ==================== MEMOS INLINE SETTINGS CARD ====================
+
+export component MemosSettingsCard inherits Card {
+    in-out property <bool> memos-enabled: true;
+    in-out property <string> hotkey;
+    in property <string> hotkey-error;
+    in property <bool> recording: false;
+    in property <bool> starting: false;
+    in-out property <string> data-dir;
+    in-out property <string> sync-repo-url;
+    in-out property <string> sync-branch: "main";
+    in-out property <string> sync-interval: "10";
+    in property <string> sync-error;
+    in property <bool> editable: true;
+    callback changed();
+    callback record-shortcut();
+    callback browse-data-dir();
+
+    public function focus-shortcut() {
+        shortcut-field.focus();
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+        SettingRow {
+            title: @tr("ui.settings.memos_enable" => "Enable memo quick-paste");
+            description: @tr("ui.settings.memos_enable_hint" => "Turning this off releases the global memo panel shortcut and pauses background Git sync.");
+            ToggleSwitch { checked <=> root.memos-enabled; enabled: root.editable; toggled => { root.changed(); } }
+        }
+        Divider {}
+        VerticalLayout {
+            padding: Metrics.space-md;
+            spacing: 8px;
+            FieldLabel { text: @tr("ui.settings.memos_shortcut" => "Memo panel shortcut"); }
+            Caption { text: @tr("ui.settings.memos_shortcut_hint" => "Leave empty if you only open memo quick-paste from the tray or CLI."); }
+            shortcut-field := ShortcutEditor {
+                text <=> root.hotkey;
+                label: @tr("ui.settings.memos_shortcut" => "Memo panel shortcut");
+                recording: root.recording;
+                starting: root.starting;
+                enabled: root.editable;
+                edited => { root.changed(); }
+                record => { root.record-shortcut(); }
+            }
+            if root.starting: Caption { text: @tr("ui.shortcut.preparing" => "Preparing recorder…"); color: Theme.secondary; }
+            if root.recording: Caption { text: @tr("ui.shortcut.record_hint" => "Press a shortcut. Esc cancels; Backspace clears."); color: Theme.accent; }
+            if root.hotkey-error != "": Caption { text: root.hotkey-error; color: Theme.danger; }
+        }
+        Divider {}
+        VerticalLayout {
+            padding: Metrics.space-md;
+            spacing: 8px;
+            FieldLabel { text: @tr("ui.settings.memos_data_dir" => "Data directory (optional)"); }
+            Caption { text: @tr("ui.settings.memos_data_dir_hint" => "Leave empty to store memos in the default Sean Toolbox data folder."); }
+            HorizontalLayout {
+                spacing: 8px;
+                TextField { horizontal-stretch: 1; text <=> root.data-dir; placeholder-text: @tr("ui.settings.memos_default_dir" => "Default memos folder"); enabled: root.editable; edited => { root.changed(); } }
+                ActionButton { text: @tr("ui.action.browse" => "Browse"); enabled: root.editable; clicked => { root.browse-data-dir(); } }
+            }
+        }
+        Divider {}
+        VerticalLayout {
+            padding: Metrics.space-md;
+            spacing: 8px;
+            FieldLabel { text: @tr("ui.settings.memos_sync_repo" => "GitHub sync repository (optional)"); }
+            Caption { text: @tr("ui.settings.memos_sync_repo_hint" => "Use a PRIVATE GitHub repository (SSH or HTTPS via local git credentials). Items marked Local only are never pushed."); color: Theme.warning; }
+            TextField { text <=> root.sync-repo-url; monospace: true; placeholder-text: "git@github.com:user/my-private-memos.git"; enabled: root.editable; edited => { root.changed(); } }
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1; spacing: 4px;
+                    FieldLabel { text: @tr("ui.settings.memos_sync_branch" => "Branch"); }
+                    TextField { text <=> root.sync-branch; monospace: true; placeholder-text: "main"; enabled: root.editable; edited => { root.changed(); } }
+                }
+                VerticalLayout {
+                    width: 180px; spacing: 4px;
+                    FieldLabel { text: @tr("ui.settings.memos_sync_interval" => "Auto-pull interval (min)"); }
+                    TextField { text <=> root.sync-interval; suffix: "min"; input-type: number; placeholder-text: "10"; enabled: root.editable; edited => { root.changed(); } }
+                }
+            }
+            if root.sync-error != "": Caption { text: root.sync-error; color: Theme.danger; }
+        }
+        if MemoState.is-wayland: Divider {}
+        if MemoState.is-wayland: SettingRow {
+            title: @tr("ui.settings.memos_wayland_autopaste" => "Wayland auto-paste permission");
+            description: MemoState.wayland-portal-ready
+                ? @tr("ui.settings.memos_wayland_ready" => "Authorized via XDG RemoteDesktop Portal. Selecting a memo automatically pastes into the previous window.")
+                : @tr("ui.settings.memos_wayland_needed" => "Authorize once to let Sean Toolbox simulate Ctrl+V on Wayland. Without it, memos fall back to copying to clipboard.");
+            ActionButton {
+                text: MemoState.wayland-portal-ready
+                    ? @tr("ui.settings.memos_reauthorize" => "Re-authorize")
+                    : @tr("ui.settings.memos_authorize" => "Authorize");
+                small: true;
+                primary: !MemoState.wayland-portal-ready;
+                clicked => { MemoState.authorize-auto-paste(); }
+            }
+        }
+    }
+}
