@@ -1,58 +1,20 @@
 import { SharedMessages } from "common-messages.slint";
 import { ScrollView, TextEdit } from "std-widgets.slint";
-import { Theme, Icon, ActionButton, Keycap } from "components.slint";
+import {
+    Theme,
+    Metrics,
+    Icon,
+    ActionButton,
+    IconButton,
+    Badge,
+    Keycap,
+    Divider,
+    Hint,
+    FloatingShell,
+} from "components.slint";
 import { ProjectRow } from "project-types.slint";
 
-// Render paths as plain text; punctuation in a URI must not become Markdown.
-component HoverHint inherits Rectangle {
-    in property <string> text;
-    max-width: 620px;
-    border-radius: 5px;
-    background: Theme.tooltip;
-    VerticalLayout {
-        padding: 10px;
-        Text { text: root.text; color: Theme.on-accent; font-size: 12px; wrap: word-wrap; }
-    }
-}
-
-component PanelAction inherits Rectangle {
-    in property <string> label;
-    in property <image> icon;
-    in property <bool> enabled: true;
-    callback clicked;
-    width: 32px;
-    height: 32px;
-    border-radius: 5px;
-    background: touch.has-hover ? Theme.hover : transparent;
-    border-width: keys.has-focus ? 1px : 0px;
-    border-color: Theme.accent;
-    opacity: root.enabled ? 1 : 0.4;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-enabled: root.enabled;
-    accessible-action-default => { if root.enabled { root.clicked(); } }
-    forward-focus: keys;
-    Icon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: 16px; height: 16px; min-height: 16px; source: root.icon; colorize: Theme.secondary; }
-    touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: pointer;
-        clicked => { keys.focus(); root.clicked(); }
-    }
-    keys := FocusScope {
-        enabled: root.enabled;
-        focus-on-click: false;
-        key-pressed(event) => {
-            if event.text == Key.Return || event.text == Key.Space {
-                if !event.repeat { root.clicked(); }
-                return accept;
-            }
-            reject
-        }
-    }
-    Tooltip { HoverHint { text: root.label; } }
-}
-
-// A transient search surface. Configuration stays in the separate AppWindow.
+// A transient Raycast-style search surface. Configuration stays in AppWindow.
 export component LauncherWindow inherits Window {
     title: @tr("ui.launcher.title" => "Sean Toolbox · Recent Projects");
     icon: @image-url("../../../packaging/sean-toolbox.svg");
@@ -66,7 +28,7 @@ export component LauncherWindow inherits Window {
     max-height: root.panel-height;
     no-frame: true;
     always-on-top: true;
-    background: Theme.surface;
+    background: Theme.floating-flat ? Theme.surface : transparent;
     in property <string> platform-font-family;
     default-font-family: root.platform-font-family;
     default-font-size: 13px;
@@ -90,7 +52,8 @@ export component LauncherWindow inherits Window {
     callback refresh-projects;
     callback dismiss;
     callback open-settings;
-    private property <length> row-height: 36px;
+    private property <length> row-height: Theme.compact ? 38px : 44px;
+    private property <length> row-gap: 2px;
     private property <bool> can-open: root.loaded && root.projects-enabled && !root.project-loading && !root.project-opening;
     private property <string> selected-name: root.selected-project >= 0 && root.selected-project < root.projects.length ? root.projects[root.selected-project].name : "";
     private property <string> selected-path: root.selected-project >= 0 && root.selected-project < root.projects.length ? root.projects[root.selected-project].location : "";
@@ -98,16 +61,21 @@ export component LauncherWindow inherits Window {
     public function focus-search() { root.details-expanded = false; search.focus(); }
     public function reveal-selection() {
         if root.selected-project < 0 { return; }
-        if root.selected-project * root.row-height + results.content-y < 0px {
-            results.content-y = -root.selected-project * root.row-height;
+        let step = root.row-height + root.row-gap;
+        let top = 6px + root.selected-project * step;
+        let bottom = top + root.row-height;
+        if top + results.content-y < 6px {
+            results.content-y = -(top - 6px);
         }
-        if (root.selected-project + 1) * root.row-height + results.content-y > results.visible-height {
-            results.content-y = results.visible-height - (root.selected-project + 1) * root.row-height;
+        if bottom + results.content-y > results.visible-height - 6px {
+            results.content-y = results.visible-height - bottom - 6px;
         }
     }
 
     forward-focus: keys;
     keys := FocusScope {
+        width: 100%;
+        height: 100%;
         capture-key-pressed(event) => {
             if event.text == Key.Escape {
                 // Details hidden by an empty result set must not swallow Esc.
@@ -141,23 +109,40 @@ export component LauncherWindow inherits Window {
                     return accept;
                 }
                 if event.text == "," { root.open-settings(); return accept; }
+                if root.can-open && !event.repeat {
+                    if event.text == "1" && root.projects.length > 0 { root.open-project(0); return accept; }
+                    if event.text == "2" && root.projects.length > 1 { root.open-project(1); return accept; }
+                    if event.text == "3" && root.projects.length > 2 { root.open-project(2); return accept; }
+                    if event.text == "4" && root.projects.length > 3 { root.open-project(3); return accept; }
+                    if event.text == "5" && root.projects.length > 4 { root.open-project(4); return accept; }
+                    if event.text == "6" && root.projects.length > 5 { root.open-project(5); return accept; }
+                    if event.text == "7" && root.projects.length > 6 { root.open-project(6); return accept; }
+                    if event.text == "8" && root.projects.length > 7 { root.open-project(7); return accept; }
+                    if event.text == "9" && root.projects.length > 8 { root.open-project(8); return accept; }
+                }
             }
             reject
         }
-        Rectangle {
-            border-width: 1px;
-            border-color: Theme.strong-border;
+
+        FloatingShell {
+            width: 100%;
+            height: 100%;
+
             VerticalLayout {
-                padding: 1px;
                 spacing: 0px;
+
+                // Unified 52px Raycast-grade search header
                 Rectangle {
-                    height: 58px;
-                    background: Theme.panel;
+                    height: 52px;
+                    background: Theme.surface;
                     HorizontalLayout {
                         padding-left: 16px;
-                        padding-right: 12px;
+                        padding-right: 10px;
                         spacing: 10px;
-                        Icon { source: @image-url("icons/search.svg"); width: 19px; colorize: Theme.accent; }
+                        VerticalLayout {
+                            alignment: center;
+                            Icon { source: @image-url("icons/search.svg"); width: 18px; min-height: 18px; colorize: Theme.accent; }
+                        }
                         Rectangle {
                             horizontal-stretch: 1;
                             Text {
@@ -168,17 +153,21 @@ export component LauncherWindow inherits Window {
                                 visible: root.query == "";
                                 text: @tr("ui.launcher.search_recent_projects" => "Search recent projects…");
                                 color: Theme.muted;
-                                font-size: 16px;
+                                font-size: 15.5px;
                                 vertical-alignment: center;
                                 horizontal-alignment: left;
                                 overflow: elide;
                             }
                             search := TextInput {
+                                x: 0px;
+                                y: 0px;
+                                width: 100%;
+                                height: 100%;
                                 text <=> root.query;
                                 enabled: !root.loaded || root.projects-enabled;
                                 single-line: true;
                                 color: Theme.text;
-                                font-size: 16px;
+                                font-size: 15.5px;
                                 vertical-alignment: center;
                                 selection-background-color: Theme.selection;
                                 selection-foreground-color: Theme.text;
@@ -186,19 +175,27 @@ export component LauncherWindow inherits Window {
                                 edited => { root.query-changed(self.text); }
                             }
                         }
-                        Text {
-                            text: (root.selected-project >= 0 ? root.selected-project + 1 : 0) + " / " + root.projects.length;
-                            width: 56px;
-                            horizontal-alignment: right;
-                            vertical-alignment: center;
-                            font-size: 12px;
-                            color: Theme.muted;
-                            accessible-label: @tr("ui.launcher.selected_result_and_match_count" => "Selected result and match count");
+                        if root.query != "": VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                size: 28px;
+                                icon: @image-url("icons/close.svg");
+                                label: @tr("ui.action.clear_search" => "Clear search");
+                                clicked => { root.query = ""; root.query-changed(""); search.focus(); }
+                            }
                         }
                         VerticalLayout {
-                            width: 32px;
                             alignment: center;
-                            PanelAction {
+                            Badge {
+                                text: (root.selected-project >= 0 ? root.selected-project + 1 : 0) + " / " + root.projects.length;
+                                accessible-role: text;
+                                accessible-label: @tr("ui.launcher.selected_result_and_match_count" => "Selected result and match count");
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                size: 30px;
                                 label: SharedMessages.settings + " · " + Theme.command-key + ",";
                                 icon: @image-url("icons/settings.svg");
                                 clicked => { root.open-settings(); }
@@ -206,26 +203,53 @@ export component LauncherWindow inherits Window {
                         }
                     }
                 }
-                Rectangle { height: 1px; background: Theme.border; }
-                HorizontalLayout {
-                    height: 30px;
-                    padding-left: 15px; padding-right: 15px; spacing: 8px;
-                    Text { text: root.query == "" ? @tr("ui.launcher.recent_heading" => "Recent projects") : @tr("ui.launcher.results_heading" => "Search results"); color: Theme.muted; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
-                    Text { text: "VS Code"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+
+                Divider {}
+
+                // Subtle section meta header
+                Rectangle {
+                    height: 26px;
+                    background: Theme.panel;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 8px;
+                        Text {
+                            text: root.query == "" ? @tr("ui.launcher.recent_heading" => "Recent projects") : @tr("ui.launcher.results_heading" => "Search results");
+                            color: Theme.muted;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text { text: "VS Code"; color: Theme.muted; font-size: 11px; font-weight: 500; vertical-alignment: center; }
+                    }
                 }
+
+                Divider { subtle: true; }
+
+                // Project list body
                 Rectangle {
                     vertical-stretch: 1;
+                    background: Theme.surface;
                     accessible-role: list;
                     accessible-label: SharedMessages.recent-projects;
                     results := ScrollView {
                         visible: root.projects.length > 0;
+                        width: 100%;
+                        height: 100%;
                         horizontal-scrollbar-policy: always-off;
                         opacity: root.project-loading ? 0.45 : 1;
                         VerticalLayout {
-                            spacing: 0px;
+                            padding: 6px;
+                            spacing: root.row-gap;
                             for item[index] in root.projects: Rectangle {
                                 height: root.row-height;
-                                background: index == root.selected-project ? Theme.accent-soft : row-touch.has-hover ? Theme.hover : Theme.surface;
+                                border-radius: Metrics.radius-md;
+                                background: index == root.selected-project ? Theme.accent-soft : row-touch.has-hover ? Theme.hover : transparent;
+                                border-width: index == root.selected-project ? 1px : 0px;
+                                border-color: Theme.accent-border;
+                                animate background { duration: 100ms; easing: ease-out; }
                                 accessible-role: list-item;
                                 accessible-label: item.name + " " + item.location;
                                 accessible-enabled: root.can-open;
@@ -234,19 +258,49 @@ export component LauncherWindow inherits Window {
                                 accessible-item-index: index;
                                 accessible-item-count: root.projects.length;
                                 accessible-action-default => { if root.can-open { root.open-project(index); } }
+
+                                // Left active indicator pill
                                 if index == root.selected-project: Rectangle {
-                                    x: 0px; y: 8px; width: 3px; height: 20px; border-radius: 1.5px; background: Theme.accent;
+                                    x: 0px;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 3px;
+                                    height: 20px;
+                                    border-radius: 1.5px;
+                                    background: Theme.accent;
                                 }
+
                                 HorizontalLayout {
-                                    padding-left: 15px;
-                                    padding-right: 14px;
+                                    padding-left: 10px;
+                                    padding-right: 10px;
                                     spacing: 10px;
-                                    Icon { source: item.remote ? @image-url("icons/external.svg") : @image-url("icons/folder.svg"); width: 16px; colorize: index == root.selected-project ? Theme.accent : Theme.muted; }
+
+                                    // Icon container badge
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 26px;
+                                            height: 26px;
+                                            border-radius: Metrics.radius-sm;
+                                            background: index == root.selected-project ? Theme.surface : Theme.panel;
+                                            border-width: 1px;
+                                            border-color: index == root.selected-project ? Theme.accent-border : Theme.subtle-border;
+                                            Icon {
+                                                x: 5px;
+                                                y: 5px;
+                                                width: 16px;
+                                                min-height: 16px;
+                                                source: item.remote ? @image-url("icons/external.svg") : @image-url("icons/folder.svg");
+                                                colorize: index == root.selected-project ? Theme.accent : Theme.muted;
+                                            }
+                                        }
+                                    }
+
+                                    // Project name (prominent) + dimmed path (hierarchical)
                                     Text {
                                         text: item.name;
-                                        width: root.width * 0.34;
-                                        font-size: 14px;
-                                        font-weight: index == root.selected-project ? 600 : 400;
+                                        width: min(210px, root.width * 0.30);
+                                        font-size: 13.5px;
+                                        font-weight: index == root.selected-project ? 600 : 500;
                                         color: Theme.text;
                                         overflow: elide;
                                         vertical-alignment: center;
@@ -256,25 +310,38 @@ export component LauncherWindow inherits Window {
                                         horizontal-stretch: 1;
                                         min-width: 0px;
                                         font-size: 12px;
-                                        color: Theme.secondary;
+                                        color: index == root.selected-project ? Theme.secondary : Theme.muted;
                                         overflow: elide;
                                         vertical-alignment: center;
                                     }
-                                    if root.width >= 620px && item.remote: Text { text: @tr("ui.launcher.remote" => "Remote"); font-size: 12px; color: Theme.accent; vertical-alignment: center; }
+                                    if root.width >= 580px && item.remote: VerticalLayout {
+                                        alignment: center;
+                                        Badge {
+                                            text: @tr("ui.launcher.remote" => "Remote");
+                                            tone: 1;
+                                        }
+                                    }
+                                    if index < 9: VerticalLayout {
+                                        alignment: center;
+                                        Keycap {
+                                            text: Theme.command-key + (index + 1);
+                                            accent: index == root.selected-project;
+                                        }
+                                    }
                                 }
+
                                 row-touch := TouchArea {
                                     enabled: root.can-open;
                                     mouse-cursor: pointer;
                                     clicked => { root.select-project(index); search.focus(); }
                                     double-clicked => { root.open-project(index); }
                                 }
-                                // The transparent hover observer must precede the
-                                // pointer target during front-to-back hit testing.
-                                Tooltip { HoverHint { text: item.name + "\n" + item.location; } }
+                                Tooltip { Hint { text: item.name + "\n" + item.location; } }
                             }
                             Rectangle { min-height: 0px; vertical-stretch: 1; }
                         }
                     }
+
                     if root.projects.length == 0: VerticalLayout {
                         alignment: center;
                         padding: 24px;
@@ -296,6 +363,7 @@ export component LauncherWindow inherits Window {
                         if root.loaded && !root.project-loading: HorizontalLayout {
                             alignment: center;
                             ActionButton {
+                                small: true;
                                 text: !root.projects-enabled ? @tr("ui.action.open_settings" => "Open settings") : root.query != "" ? @tr("ui.action.clear_search" => "Clear search") : @tr("ui.action.refresh_projects" => "Refresh projects");
                                 clicked => {
                                     if !root.projects-enabled { root.open-settings(); }
@@ -306,49 +374,81 @@ export component LauncherWindow inherits Window {
                         }
                     }
                 }
+
+                // Expandable full path details drawer (Alt+Enter)
                 if root.details-expanded && root.selected-path != "": Rectangle {
                     background: Theme.panel;
-                    height: 100px;
+                    height: 98px;
                     VerticalLayout {
-                        padding: 10px;
-                        spacing: 6px;
-                        HorizontalLayout {
-                            height: 24px;
-                            Text { text: root.selected-name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; min-width: 0px; horizontal-stretch: 1; vertical-alignment: center; }
-                            PanelAction {
-                                label: @tr("ui.launcher.hide_details" => "Hide project details");
-                                icon: @image-url("icons/close.svg");
+                        spacing: 0px;
+                        Divider {}
+                        VerticalLayout {
+                            padding-left: 12px;
+                            padding-right: 10px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 6px;
+                            HorizontalLayout {
                                 height: 24px;
-                                clicked => { root.details-expanded = false; search.focus(); }
+                                spacing: 8px;
+                                Text { text: root.selected-name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; min-width: 0px; horizontal-stretch: 1; vertical-alignment: center; }
+                                IconButton {
+                                    size: 24px;
+                                    label: @tr("ui.launcher.hide_details" => "Hide project details");
+                                    icon: @image-url("icons/close.svg");
+                                    clicked => { root.details-expanded = false; search.focus(); }
+                                }
+                            }
+                            Rectangle {
+                                vertical-stretch: 1;
+                                border-radius: Metrics.radius-sm;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.input-bg;
+                                clip: true;
+                                TextEdit {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: root.selected-path;
+                                    read-only: true;
+                                    font-size: 12px;
+                                    accessible-label: @tr("ui.launcher.full_path" => "Full project path");
+                                }
                             }
                         }
-                        TextEdit {
-                            text: root.selected-path;
-                            read-only: true;
-                            vertical-stretch: 1;
-                            accessible-label: @tr("ui.launcher.full_path" => "Full project path");
-                        }
                     }
                 }
+
+                // Inline error alert strip
                 if root.status-error && root.projects.length > 0: Rectangle {
                     background: Theme.danger-soft;
-                    min-height: 46px;
-                    max-height: 88px;
+                    min-height: 40px;
+                    max-height: 76px;
                     HorizontalLayout {
-                        padding: 10px; spacing: 8px;
-                        Icon { source: @image-url("icons/warning.svg"); width: 16px; colorize: Theme.danger; }
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 7px;
+                        padding-bottom: 7px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon { source: @image-url("icons/warning.svg"); width: 15px; min-height: 15px; colorize: Theme.danger; }
+                        }
                         Text { text: root.status-message; font-size: 12px; color: Theme.danger; wrap: word-wrap; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
                     }
-                    Tooltip { HoverHint { text: root.status-message; } }
+                    Tooltip { Hint { text: root.status-message; } }
                 }
-                Rectangle { height: 1px; background: Theme.border; }
+
+                Divider {}
+
+                // Unified 36px Raycast footer
                 Rectangle {
-                    height: 40px;
+                    height: 36px;
                     background: Theme.panel;
                     HorizontalLayout {
                         padding-left: 14px;
-                        padding-right: 10px;
-                        spacing: 10px;
+                        padding-right: 8px;
+                        spacing: 6px;
                         if root.project-opening || root.project-loading: Text {
                             text: root.project-opening ? @tr("ui.launcher.opening_in_vs_code" => "Opening in VS Code…") : @tr("ui.launcher.updating" => "Updating…");
                             color: Theme.secondary; font-size: 12px; horizontal-stretch: 1; vertical-alignment: center;
@@ -356,24 +456,25 @@ export component LauncherWindow inherits Window {
                         if !root.project-opening && !root.project-loading: VerticalLayout {
                             alignment: center; horizontal-stretch: 1;
                             HorizontalLayout {
-                                spacing: 7px;
+                                spacing: 6px;
                                 alignment: start;
                                 Keycap { text: "↑ ↓"; }
-                                Text { text: @tr("ui.action.select" => "Select"); font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+                                Text { text: @tr("ui.action.select" => "Select"); font-size: 11.5px; color: Theme.muted; vertical-alignment: center; }
                                 Rectangle { width: 4px; }
                                 Keycap { text: "Enter"; }
-                                Text { text: @tr("ui.action.open" => "Open"); font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+                                Text { text: @tr("ui.action.open" => "Open"); font-size: 11.5px; color: Theme.muted; vertical-alignment: center; }
                                 Rectangle { width: 4px; }
                                 Keycap { text: "Esc"; }
-                                Text { text: @tr("ui.launcher.dismiss" => "Dismiss"); font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+                                Text { text: @tr("ui.launcher.dismiss" => "Dismiss"); font-size: 11.5px; color: Theme.muted; vertical-alignment: center; }
                             }
                         }
                         VerticalLayout {
-                            width: 32px;
                             alignment: center;
-                            PanelAction {
+                            IconButton {
+                                size: 28px;
                                 label: @tr("ui.launcher.details" => "Project details · Alt+Enter");
                                 icon: @image-url("icons/info.svg");
+                                active: root.details-expanded;
                                 enabled: root.selected-project >= 0;
                                 clicked => {
                                     root.details-expanded = !root.details-expanded;
@@ -382,9 +483,9 @@ export component LauncherWindow inherits Window {
                             }
                         }
                         VerticalLayout {
-                            width: 32px;
                             alignment: center;
-                            PanelAction {
+                            IconButton {
+                                size: 28px;
                                 label: @tr("ui.action.refresh_projects" => "Refresh projects") + " · " + Theme.command-key + "R";
                                 icon: @image-url("icons/refresh.svg");
                                 enabled: root.loaded && root.projects-enabled && !root.project-loading && !root.project-opening;

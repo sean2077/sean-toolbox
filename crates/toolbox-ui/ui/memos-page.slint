@@ -1,7 +1,18 @@
-// Management page for Memo Quick-Paste, with inline Storage & Sync Settings tab.
+// Management page for Memo Quick-Paste, with streamlined top bar (··· overflow menu)
+// and inline Storage & Sync Settings tab.
 import { ScrollView } from "std-widgets.slint";
-import { SharedMessages } from "common-messages.slint";
-import { Theme, Metrics, Caption, Divider, ActionButton, SelectBox, SegmentedControl } from "components.slint";
+import {
+    Theme,
+    Metrics,
+    Caption,
+    Divider,
+    ActionButton,
+    IconButton,
+    SelectBox,
+    SegmentedControl,
+    PopoverSurface,
+    MenuRow,
+} from "components.slint";
 import { MemoState } from "memo-types.slint";
 import { MemoWorkspace } from "memo-panel.slint";
 import { MemosSettingsCard } from "workspace-pages.slint";
@@ -20,12 +31,14 @@ export component MemosPage inherits Rectangle {
     in-out property <string> sync-interval: "10";
     in property <string> sync-error;
     in property <bool> editable: true;
+    private property <bool> page-menu-open: false;
 
     callback changed;
     callback record-shortcut;
     callback browse-data-dir;
 
     public function focus-search() {
+        root.page-menu-open = false;
         if root.active-tab == 0 {
             workspace.focus-search();
         }
@@ -34,7 +47,7 @@ export component MemosPage inherits Rectangle {
     VerticalLayout {
         spacing: Metrics.space-md;
 
-        // Top tab + quick controls bar
+        // Streamlined top bar (zero overflow even at 800x580)
         HorizontalLayout {
             spacing: 8px;
 
@@ -44,6 +57,7 @@ export component MemosPage inherits Rectangle {
                     @tr("ui.memo.tab_sync_settings" => "Sync & Settings"),
                 ];
                 current-index <=> root.active-tab;
+                selected => { root.page-menu-open = false; }
             }
 
             if root.active-tab == 0: Caption {
@@ -59,18 +73,18 @@ export component MemosPage inherits Rectangle {
                     : @tr("ui.memo.view_trash" => "Trash ({0})", MemoState.trash-count);
                 small: true;
                 subtle: !MemoState.view-trash;
-                clicked => { MemoState.set-view-trash(!MemoState.view-trash); }
+                clicked => { root.page-menu-open = false; MemoState.set-view-trash(!MemoState.view-trash); }
             }
 
             if root.active-tab == 0 && MemoState.view-trash && MemoState.trash-count > 0: ActionButton {
                 text: @tr("ui.memo.empty_trash_btn" => "Empty trash");
                 small: true;
                 danger: true;
-                clicked => { MemoState.empty-trash(); }
+                clicked => { root.page-menu-open = false; MemoState.empty-trash(); }
             }
 
             if root.active-tab == 0 && !MemoState.view-trash: SelectBox {
-                width: 128px;
+                width: 124px;
                 model: [
                     @tr("ui.memo.sort_frecency" => "Most used"),
                     @tr("ui.memo.sort_updated" => "Recently updated"),
@@ -79,32 +93,28 @@ export component MemosPage inherits Rectangle {
                 selected(idx) => { MemoState.set-sort-mode(idx); }
             }
 
-            if root.active-tab == 0 && MemoState.sync-configured: ActionButton {
-                text: MemoState.syncing
-                    ? @tr("ui.memo.syncing" => "Syncing…")
-                    : @tr("ui.memo.sync_now" => "Sync now");
-                small: true;
-                enabled: !MemoState.syncing;
-                clicked => { MemoState.sync-now(); }
+            if root.active-tab == 0 && MemoState.sync-configured: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    size: 30px;
+                    icon: @image-url("icons/refresh.svg");
+                    enabled: !MemoState.syncing;
+                    label: MemoState.syncing
+                        ? @tr("ui.memo.syncing" => "Syncing…")
+                        : @tr("ui.memo.sync_now" => "Sync now");
+                    clicked => { root.page-menu-open = false; MemoState.sync-now(); }
+                }
             }
 
-            if root.active-tab == 0: ActionButton {
-                text: @tr("ui.memo.import_btn" => "Import");
-                small: true;
-                subtle: true;
-                clicked => { MemoState.import-backup(); }
-            }
-            if root.active-tab == 0: ActionButton {
-                text: @tr("ui.memo.export_zip_btn" => "Export ZIP");
-                small: true;
-                subtle: true;
-                clicked => { MemoState.export-zip(); }
-            }
-            if root.active-tab == 0: ActionButton {
-                text: @tr("ui.memo.export_json_btn" => "Export JSON");
-                small: true;
-                subtle: true;
-                clicked => { MemoState.export-json(); }
+            if root.active-tab == 0: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    size: 30px;
+                    icon: @image-url("icons/more-horizontal.svg");
+                    active: root.page-menu-open;
+                    label: @tr("ui.memo.more_actions" => "More actions");
+                    clicked => { root.page-menu-open = !root.page-menu-open; }
+                }
             }
         }
 
@@ -154,6 +164,54 @@ export component MemosPage inherits Rectangle {
                     }
                     Rectangle { height: 56px; }
                 }
+            }
+        }
+    }
+
+    // Dismiss backdrop for top-bar ··· overflow menu
+    if root.page-menu-open && root.active-tab == 0: TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.page-menu-open = false; }
+    }
+
+    // Streamlined ··· overflow menu (Import / Export ZIP / Export JSON / Settings)
+    if root.page-menu-open && root.active-tab == 0: PopoverSurface {
+        width: 198px;
+        height: page-menu-col.preferred-height;
+        x: max(8px, parent.width - self.width);
+        y: 38px;
+
+        page-menu-col := VerticalLayout {
+            padding: 5px;
+            spacing: 2px;
+
+            MenuRow {
+                with-icon: true;
+                icon: @image-url("icons/upload.svg");
+                text: @tr("ui.memo.import_btn" => "Import");
+                clicked => { root.page-menu-open = false; MemoState.import-backup(); }
+            }
+            MenuRow {
+                with-icon: true;
+                icon: @image-url("icons/download.svg");
+                text: @tr("ui.memo.export_zip_btn" => "Export ZIP");
+                clicked => { root.page-menu-open = false; MemoState.export-zip(); }
+            }
+            MenuRow {
+                with-icon: true;
+                icon: @image-url("icons/code.svg");
+                text: @tr("ui.memo.export_json_btn" => "Export JSON");
+                clicked => { root.page-menu-open = false; MemoState.export-json(); }
+            }
+
+            Divider { subtle: true; }
+
+            MenuRow {
+                with-icon: true;
+                icon: @image-url("icons/settings.svg");
+                text: @tr("ui.memo.tab_sync_settings" => "Sync & Settings");
+                clicked => { root.page-menu-open = false; root.active-tab = 1; }
             }
         }
     }

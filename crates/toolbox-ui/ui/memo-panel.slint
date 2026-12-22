@@ -1,22 +1,42 @@
-import { CheckBox, ComboBox, LineEdit, ScrollView, Switch, TextEdit } from "std-widgets.slint";
+import { ScrollView, TextEdit } from "std-widgets.slint";
 import { SharedMessages } from "common-messages.slint";
-import { Theme, Icon, Caption, FieldLabel, Divider, Card, Keycap, ActionButton, Hint } from "components.slint";
+import {
+    Theme,
+    Metrics,
+    Icon,
+    Caption,
+    Divider,
+    Card,
+    Badge,
+    Keycap,
+    ActionButton,
+    IconButton,
+    PillChip,
+    TextField,
+    SearchInput,
+    Checkbox,
+    SegmentedControl,
+    SelectBox,
+    FloatingShell,
+    PopoverSurface,
+    MenuRow,
+} from "components.slint";
 import { MemoState, MemoListRow, MemoTagChip, CodeLine, CodeToken, MemoPreviewLine } from "memo-types.slint";
 
-component MemoMiniBtn inherits Rectangle {
+component MemoQuickBtn inherits Rectangle {
     in property <string> text;
     in property <bool> accent: false;
-    in property <bool> danger: false;
     out property <bool> hovered: btn-touch.has-hover;
     callback clicked;
     height: 22px;
     horizontal-stretch: 0;
-    border-radius: 4px;
+    border-radius: Metrics.radius-xs;
     border-width: 1px;
-    border-color: root.accent ? Theme.accent-border : root.danger ? Theme.danger-border : Theme.border;
+    border-color: root.accent ? Theme.accent-border : Theme.border;
     background: btn-touch.pressed ? Theme.pressed
         : btn-touch.has-hover ? (root.accent ? Theme.accent-soft : Theme.hover)
         : (root.accent ? Theme.accent-soft : Theme.surface);
+    animate background { duration: 100ms; easing: ease-out; }
     HorizontalLayout {
         padding-left: 7px;
         padding-right: 7px;
@@ -24,61 +44,13 @@ component MemoMiniBtn inherits Rectangle {
             text: root.text;
             font-size: 11px;
             font-weight: root.accent ? 600 : 500;
-            color: root.accent ? Theme.accent : root.danger ? Theme.danger : Theme.secondary;
+            color: root.accent ? Theme.accent : Theme.secondary;
             vertical-alignment: center;
         }
     }
     btn-touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
-    }
-}
-
-component MemoPill inherits Rectangle {
-    in property <string> text;
-    in property <bool> selected: false;
-    in property <bool> accent: false;
-    callback clicked;
-    height: 26px;
-    horizontal-stretch: 0;
-    border-radius: 13px;
-    border-width: 1px;
-    border-color: root.selected ? Theme.accent-border : Theme.border;
-    background: root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : Theme.panel;
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        Text {
-            text: root.text;
-            font-size: 12px;
-            font-weight: root.selected ? 600 : 400;
-            color: root.selected || root.accent ? Theme.accent : Theme.secondary;
-            vertical-alignment: center;
-        }
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-component MemoBadge inherits Rectangle {
-    in property <string> text;
-    in property <color> bg: Theme.panel;
-    in property <color> fg: Theme.secondary;
-    height: 20px;
-    horizontal-stretch: 0;
-    border-radius: 4px;
-    background: root.bg;
-    HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 6px;
-        Text {
-            text: root.text;
-            font-size: 11px;
-            color: root.fg;
-            vertical-alignment: center;
-        }
     }
 }
 
@@ -96,11 +68,12 @@ component MemoRowCard inherits Rectangle {
     private property <bool> row-hovered: touch.has-hover || paste-btn.hovered || append-btn.hovered;
     private property <bool> show-actions: !root.item.trashed && (root.row-hovered || root.selected);
 
-    height: 68px;
-    border-radius: 6px;
+    height: Theme.compact ? 60px : 66px;
+    border-radius: Metrics.radius-md;
     background: root.selected ? Theme.accent-soft : root.row-hovered ? Theme.hover : transparent;
     border-width: root.selected ? 1px : 0px;
     border-color: Theme.accent-border;
+    animate background { duration: 100ms; easing: ease-out; }
 
     // Base row TouchArea sits behind inline quick-action buttons so button clicks
     // do not fire the row click-to-copy callback.
@@ -112,24 +85,24 @@ component MemoRowCard inherits Rectangle {
 
     Rectangle {
         x: 0px;
-        y: 16px;
+        y: (parent.height - self.height) / 2;
         width: 3px;
-        height: 36px;
-        border-radius: 1px;
+        height: 32px;
+        border-radius: 1.5px;
         background: root.just-copied ? Theme.success : root.selected ? Theme.accent : transparent;
     }
 
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
-        padding-top: 8px;
-        padding-bottom: 8px;
-        spacing: 8px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 9px;
 
         if root.item.has-thumbnail: Rectangle {
-            width: 48px;
-            height: 48px;
-            border-radius: 5px;
+            width: 46px;
+            height: 46px;
+            border-radius: Metrics.radius-sm;
             border-width: 1px;
             border-color: Theme.border;
             background: Theme.panel;
@@ -144,6 +117,7 @@ component MemoRowCard inherits Rectangle {
 
         VerticalLayout {
             horizontal-stretch: 1;
+            alignment: center;
             spacing: 4px;
             HorizontalLayout {
                 spacing: 6px;
@@ -163,32 +137,32 @@ component MemoRowCard inherits Rectangle {
                     min-width: 0px;
                     vertical-alignment: center;
                 }
-                if root.just-copied: MemoBadge {
-                    text: root.copied-label != "" ? root.copied-label : @tr("ui.memo.copied_badge" => "✓ Copied");
-                    bg: Theme.success-soft;
-                    fg: Theme.success;
+                if root.just-copied: VerticalLayout {
+                    alignment: center;
+                    Badge {
+                        text: root.copied-label != "" ? root.copied-label : @tr("ui.memo.copied_badge" => "✓ Copied");
+                        tone: 2;
+                    }
                 }
-                if !root.just-copied && root.item.kind == 1 && root.item.language != "": MemoBadge {
-                    text: root.item.language;
-                    bg: Theme.raised;
-                    fg: Theme.accent;
+                if !root.just-copied && root.item.kind == 1 && root.item.language != "": VerticalLayout {
+                    alignment: center;
+                    Badge { text: root.item.language; tone: 1; }
                 }
-                if !root.just-copied && root.item.kind == 2: MemoBadge {
-                    text: @tr("ui.memo.kind_image" => "Image");
-                    bg: Theme.raised;
-                    fg: Theme.secondary;
+                if !root.just-copied && root.item.kind == 2: VerticalLayout {
+                    alignment: center;
+                    Badge { text: @tr("ui.memo.kind_image" => "Image"); }
                 }
-                if !root.just-copied && !root.show-actions && root.item.shortcut-hint != "" && !root.item.trashed: Keycap {
-                    text: root.item.shortcut-hint;
-                    accent: root.selected;
+                if !root.just-copied && !root.show-actions && root.item.shortcut-hint != "" && !root.item.trashed: VerticalLayout {
+                    alignment: center;
+                    Keycap { text: root.item.shortcut-hint; accent: root.selected; }
                 }
-                paste-btn := MemoMiniBtn {
+                paste-btn := MemoQuickBtn {
                     visible: root.show-actions && root.allow-quick-paste;
                     text: @tr("ui.memo.action_paste" => "Paste");
                     accent: true;
                     clicked => { root.quick-paste(); }
                 }
-                append-btn := MemoMiniBtn {
+                append-btn := MemoQuickBtn {
                     visible: root.show-actions && root.item.kind != 2;
                     text: @tr("ui.memo.row_append" => "+Clip");
                     clicked => { root.quick-append(); }
@@ -226,7 +200,7 @@ component HighlightedCodeView inherits ScrollView {
         alignment: start;
         for line in root.lines: Rectangle {
             min-height: 20px;
-            border-radius: 4px;
+            border-radius: Metrics.radius-xs;
             background: line.index == root.copied-line ? Theme.success-soft
                 : (!line.empty && line-touch.has-hover) ? Theme.hover : transparent;
             line-touch := TouchArea {
@@ -281,7 +255,7 @@ component ClickableTextLinesView inherits ScrollView {
         alignment: start;
         for line in root.lines: Rectangle {
             min-height: 22px;
-            border-radius: 4px;
+            border-radius: Metrics.radius-xs;
             background: line.index == root.copied-line ? Theme.success-soft
                 : (!line.empty && line-touch.has-hover) ? Theme.hover : transparent;
             line-touch := TouchArea {
@@ -317,7 +291,7 @@ component ClickableTextLinesView inherits ScrollView {
 component MemoEditorPane inherits Rectangle {
     background: Theme.surface;
     VerticalLayout {
-        padding: 14px;
+        padding: Metrics.space-md;
         spacing: 10px;
 
         HorizontalLayout {
@@ -331,48 +305,53 @@ component MemoEditorPane inherits Rectangle {
                 horizontal-stretch: 1;
             }
             ActionButton {
+                small: true;
+                with-icon: true;
+                icon: @image-url("icons/clipboard.svg");
                 text: @tr("ui.memo.fill_clipboard" => "From clipboard");
                 clicked => { MemoState.fill-editor-from-clipboard(); }
             }
         }
 
         HorizontalLayout {
-            spacing: 6px;
-            MemoPill {
-                text: @tr("ui.memo.kind_text" => "Text");
-                selected: MemoState.edit-kind == 0;
-                clicked => { MemoState.edit-kind = 0; MemoState.edit-error = ""; }
-            }
-            MemoPill {
-                text: @tr("ui.memo.kind_code" => "Code");
-                selected: MemoState.edit-kind == 1;
-                clicked => { MemoState.edit-kind = 1; MemoState.edit-error = ""; }
-            }
-            MemoPill {
-                text: @tr("ui.memo.kind_image" => "Image");
-                selected: MemoState.edit-kind == 2;
-                clicked => { MemoState.edit-kind = 2; MemoState.edit-error = ""; }
+            spacing: 8px;
+            SegmentedControl {
+                options: [
+                    @tr("ui.memo.kind_text" => "Text"),
+                    @tr("ui.memo.kind_code" => "Code"),
+                    @tr("ui.memo.kind_image" => "Image"),
+                ];
+                current-index <=> MemoState.edit-kind;
+                selected => { MemoState.edit-error = ""; }
             }
             Rectangle { horizontal-stretch: 1; }
-            if MemoState.edit-kind == 1: ComboBox {
+            if MemoState.edit-kind == 1: SelectBox {
                 width: 140px;
                 model: MemoState.language-options;
                 current-index <=> MemoState.edit-language-index;
             }
         }
 
-        LineEdit {
-            height: 34px;
+        TextField {
             text <=> MemoState.edit-title;
             placeholder-text: @tr("ui.memo.title_placeholder" => "Note / title (optional for text, recommended for images)");
         }
 
-        if MemoState.edit-kind != 2: TextEdit {
+        if MemoState.edit-kind != 2: Rectangle {
             vertical-stretch: 1;
             min-height: 120px;
-            text <=> MemoState.edit-content;
-            font-size: 13px;
-            wrap: word-wrap;
+            border-radius: Metrics.radius-md;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.input-bg;
+            clip: true;
+            TextEdit {
+                width: 100%;
+                height: 100%;
+                text <=> MemoState.edit-content;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
         }
 
         if MemoState.edit-kind == 2: Card {
@@ -398,10 +377,12 @@ component MemoEditorPane inherits Rectangle {
                     alignment: center;
                     spacing: 8px;
                     ActionButton {
+                        small: true;
                         text: @tr("ui.memo.pick_image" => "Choose image…");
                         clicked => { MemoState.pick-editor-image(); }
                     }
                     ActionButton {
+                        small: true;
                         text: @tr("ui.memo.paste_image" => "Use clipboard image");
                         clicked => { MemoState.fill-editor-from-clipboard(); }
                     }
@@ -409,21 +390,21 @@ component MemoEditorPane inherits Rectangle {
             }
         }
 
-        LineEdit {
-            height: 34px;
+        TextField {
             text <=> MemoState.edit-tags;
             placeholder-text: @tr("ui.memo.tags_placeholder" => "Tags (comma or space separated, e.g. work, address)");
         }
 
         HorizontalLayout {
-            spacing: 12px;
-            CheckBox { text: @tr("ui.memo.flag_pin" => "Pin"); checked <=> MemoState.edit-pinned; }
-            CheckBox { text: @tr("ui.memo.flag_sensitive" => "Sensitive"); checked <=> MemoState.edit-sensitive; }
-            CheckBox { text: @tr("ui.memo.flag_local_only" => "Local only"); checked <=> MemoState.edit-local-only; }
-            if MemoState.edit-kind != 2: CheckBox {
+            spacing: 14px;
+            Checkbox { text: @tr("ui.memo.flag_pin" => "Pin"); checked <=> MemoState.edit-pinned; }
+            Checkbox { text: @tr("ui.memo.flag_sensitive" => "Sensitive"); checked <=> MemoState.edit-sensitive; }
+            Checkbox { text: @tr("ui.memo.flag_local_only" => "Local only"); checked <=> MemoState.edit-local-only; }
+            if MemoState.edit-kind != 2: Checkbox {
                 text: @tr("ui.memo.flag_template" => "Template {{...}}");
                 checked <=> MemoState.edit-expand-template;
             }
+            Rectangle { horizontal-stretch: 1; }
         }
 
         if MemoState.edit-error != "": Caption {
@@ -439,10 +420,13 @@ component MemoEditorPane inherits Rectangle {
             }
             if MemoState.edit-kind == 2 || !MemoState.edit-expand-template: Rectangle { horizontal-stretch: 1; }
             ActionButton {
+                small: true;
+                subtle: true;
                 text: @tr("ui.memo.cancel" => "Cancel");
                 clicked => { MemoState.cancel-edit(); }
             }
             ActionButton {
+                small: true;
                 text: @tr("ui.memo.save" => "Save");
                 primary: true;
                 enabled: !MemoState.busy;
@@ -454,9 +438,14 @@ component MemoEditorPane inherits Rectangle {
 
 component MemoPreviewPane inherits Rectangle {
     in property <bool> compact-actions: false;
+    in-out property <bool> more-menu-open: false;
+    private property <string> current-selection: MemoState.selected-id;
+    changed current-selection => { root.more-menu-open = false; }
+
     background: Theme.surface;
+
     VerticalLayout {
-        padding: 14px;
+        padding: Metrics.space-md;
         spacing: 10px;
 
         if MemoState.selected-id == "": VerticalLayout {
@@ -477,8 +466,9 @@ component MemoPreviewPane inherits Rectangle {
             vertical-stretch: 1;
             spacing: 10px;
 
+            // Streamlined top header: Title + Primary Copy/Paste + Pin/Edit icons + ··· overflow menu
             HorizontalLayout {
-                spacing: 8px;
+                spacing: 6px;
                 Text {
                     text: MemoState.preview-title != "" ? MemoState.preview-title : @tr("ui.memo.untitled" => "Untitled memo");
                     font-size: 15px;
@@ -490,42 +480,61 @@ component MemoPreviewPane inherits Rectangle {
                     vertical-alignment: center;
                 }
                 if !MemoState.preview-trashed: HorizontalLayout {
-                    spacing: 6px;
+                    horizontal-stretch: 0;
+                    spacing: 5px;
                     ActionButton {
-                        text: @tr("ui.memo.action_copy" => "Copy");
+                        small: true;
                         primary: true;
-                        clicked => { MemoState.paste-selected(2); }
+                        text: @tr("ui.memo.action_copy" => "Copy");
+                        clicked => { root.more-menu-open = false; MemoState.paste-selected(2); }
                     }
                     ActionButton {
+                        small: true;
                         text: @tr("ui.memo.action_paste" => "Paste");
-                        clicked => { MemoState.paste-selected(0); }
+                        clicked => { root.more-menu-open = false; MemoState.paste-selected(0); }
                     }
-                    if MemoState.preview-kind != 2: ActionButton {
-                        text: @tr("ui.memo.action_terminal_paste" => "Terminal");
-                        clicked => { MemoState.paste-selected(1); }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            size: 28px;
+                            icon: @image-url("icons/ss-pin.svg");
+                            active: MemoState.preview-pinned;
+                            label: MemoState.preview-pinned
+                                ? @tr("ui.memo.action_unpin" => "Unpin")
+                                : @tr("ui.memo.action_pin" => "Pin");
+                            clicked => { root.more-menu-open = false; MemoState.toggle-pin-selected(); }
+                        }
                     }
-                    ActionButton {
-                        text: MemoState.preview-pinned ? @tr("ui.memo.action_unpin" => "Unpin") : @tr("ui.memo.action_pin" => "Pin");
-                        clicked => { MemoState.toggle-pin-selected(); }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            size: 28px;
+                            icon: @image-url("icons/edit.svg");
+                            label: @tr("ui.memo.action_edit" => "Edit");
+                            clicked => { root.more-menu-open = false; MemoState.start-edit-selected(); }
+                        }
                     }
-                    ActionButton {
-                        text: @tr("ui.memo.action_edit" => "Edit");
-                        clicked => { MemoState.start-edit-selected(); }
-                    }
-                    ActionButton {
-                        text: @tr("ui.memo.action_delete" => "Delete");
-                        danger: true;
-                        clicked => { MemoState.delete-selected(); }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            size: 28px;
+                            icon: @image-url("icons/more-horizontal.svg");
+                            active: root.more-menu-open;
+                            label: @tr("ui.memo.more_actions" => "More actions");
+                            clicked => { root.more-menu-open = !root.more-menu-open; }
+                        }
                     }
                 }
                 if MemoState.preview-trashed: HorizontalLayout {
                     spacing: 6px;
                     ActionButton {
+                        small: true;
                         text: @tr("ui.memo.action_restore" => "Restore");
                         primary: true;
                         clicked => { MemoState.restore-selected(); }
                     }
                     ActionButton {
+                        small: true;
                         text: @tr("ui.memo.action_purge" => "Delete permanently");
                         danger: true;
                         clicked => { MemoState.purge-selected(); }
@@ -533,19 +542,40 @@ component MemoPreviewPane inherits Rectangle {
                 }
             }
 
+            // Semantic metadata badges row
             HorizontalLayout {
                 spacing: 6px;
-                if MemoState.preview-kind == 0: MemoBadge { text: @tr("ui.memo.kind_text" => "Text"); }
-                if MemoState.preview-kind == 1: MemoBadge {
-                    text: MemoState.preview-language != "" ? MemoState.preview-language : @tr("ui.memo.kind_code" => "Code");
-                    bg: Theme.accent-soft;
-                    fg: Theme.accent;
+                if MemoState.preview-kind == 0: VerticalLayout {
+                    alignment: center;
+                    Badge { text: @tr("ui.memo.kind_text" => "Text"); }
                 }
-                if MemoState.preview-kind == 2: MemoBadge { text: @tr("ui.memo.kind_image" => "Image"); }
-                if MemoState.preview-pinned: MemoBadge { text: @tr("ui.memo.badge_pinned" => "Pinned"); bg: Theme.warning-soft; fg: Theme.warning; }
-                if MemoState.preview-sensitive: MemoBadge { text: @tr("ui.memo.badge_sensitive" => "Sensitive"); bg: Theme.danger-soft; fg: Theme.danger; }
-                if MemoState.preview-local-only: MemoBadge { text: @tr("ui.memo.badge_local" => "Local only"); bg: Theme.raised; fg: Theme.secondary; }
-                if MemoState.preview-expand-template: MemoBadge { text: @tr("ui.memo.badge_template" => "Template"); bg: Theme.accent-soft; fg: Theme.accent; }
+                if MemoState.preview-kind == 1: VerticalLayout {
+                    alignment: center;
+                    Badge {
+                        text: MemoState.preview-language != "" ? MemoState.preview-language : @tr("ui.memo.kind_code" => "Code");
+                        tone: 1;
+                    }
+                }
+                if MemoState.preview-kind == 2: VerticalLayout {
+                    alignment: center;
+                    Badge { text: @tr("ui.memo.kind_image" => "Image"); }
+                }
+                if MemoState.preview-pinned: VerticalLayout {
+                    alignment: center;
+                    Badge { text: @tr("ui.memo.badge_pinned" => "Pinned"); tone: 3; }
+                }
+                if MemoState.preview-sensitive: VerticalLayout {
+                    alignment: center;
+                    Badge { text: @tr("ui.memo.badge_sensitive" => "Sensitive"); tone: 4; }
+                }
+                if MemoState.preview-local-only: VerticalLayout {
+                    alignment: center;
+                    Badge { text: @tr("ui.memo.badge_local" => "Local only"); }
+                }
+                if MemoState.preview-expand-template: VerticalLayout {
+                    alignment: center;
+                    Badge { text: @tr("ui.memo.badge_template" => "Template"); tone: 1; }
+                }
                 if MemoState.preview-tags != "": Text {
                     text: MemoState.preview-tags;
                     font-size: 12px;
@@ -557,39 +587,7 @@ component MemoPreviewPane inherits Rectangle {
                 }
             }
 
-            // Convenient extra copy tools bar for live memos.
-            if !MemoState.preview-trashed: HorizontalLayout {
-                spacing: 6px;
-                if MemoState.preview-kind != 2: MemoMiniBtn {
-                    text: @tr("ui.memo.copy_append" => "+ Append copy");
-                    clicked => { MemoState.paste-selected(3); }
-                }
-                if MemoState.preview-kind != 2 && MemoState.preview-multiline: MemoMiniBtn {
-                    text: @tr("ui.memo.copy_single_line" => "Single line");
-                    clicked => { MemoState.paste-selected(4); }
-                }
-                if MemoState.preview-kind != 2: MemoMiniBtn {
-                    text: @tr("ui.memo.copy_markdown" => "Code block");
-                    clicked => { MemoState.paste-selected(5); }
-                }
-                if MemoState.preview-kind != 2 && MemoState.preview-expand-template: MemoMiniBtn {
-                    text: @tr("ui.memo.copy_raw" => "Raw template");
-                    clicked => { MemoState.paste-selected(6); }
-                }
-                if MemoState.preview-kind == 2: MemoMiniBtn {
-                    text: @tr("ui.memo.copy_image_path" => "Copy file path");
-                    clicked => { MemoState.paste-selected(7); }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                if MemoState.preview-kind != 2 && (MemoState.preview-kind == 1 || MemoState.preview-multiline): MemoMiniBtn {
-                    text: MemoState.preview-select-mode
-                        ? @tr("ui.memo.mode_click_line" => "Line click")
-                        : @tr("ui.memo.mode_free_select" => "Select text");
-                    accent: MemoState.preview-select-mode;
-                    clicked => { MemoState.set-preview-select-mode(!MemoState.preview-select-mode); }
-                }
-            }
-
+            // Content preview surface
             Card {
                 vertical-stretch: 1;
                 background: Theme.panel;
@@ -612,6 +610,7 @@ component MemoPreviewPane inherits Rectangle {
                     HorizontalLayout {
                         alignment: center;
                         ActionButton {
+                            small: true;
                             text: @tr("ui.memo.reveal" => "Reveal content");
                             clicked => { MemoState.toggle-reveal(); }
                         }
@@ -654,16 +653,94 @@ component MemoPreviewPane inherits Rectangle {
                 }
             }
 
+            // Bottom usage & selection-mode bar
             HorizontalLayout {
                 spacing: 8px;
                 Caption {
                     text: MemoState.preview-usage;
                     horizontal-stretch: 1;
                 }
+                if !MemoState.preview-trashed && MemoState.preview-kind != 2 && (MemoState.preview-kind == 1 || MemoState.preview-multiline): MemoQuickBtn {
+                    text: MemoState.preview-select-mode
+                        ? @tr("ui.memo.mode_click_line" => "Line click")
+                        : @tr("ui.memo.mode_free_select" => "Select text");
+                    accent: MemoState.preview-select-mode;
+                    clicked => { MemoState.set-preview-select-mode(!MemoState.preview-select-mode); }
+                }
                 if MemoState.preview-sensitive && MemoState.preview-revealed: ActionButton {
+                    small: true;
+                    subtle: true;
                     text: @tr("ui.memo.hide_sensitive" => "Hide");
                     clicked => { MemoState.toggle-reveal(); }
                 }
+            }
+        }
+    }
+
+    // Dismiss backdrop for ··· overflow menu
+    if root.more-menu-open && MemoState.selected-id != "" && !MemoState.preview-trashed: TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.more-menu-open = false; }
+    }
+
+    // Overflow ··· actions popover anchored beneath the More button
+    if root.more-menu-open && MemoState.selected-id != "" && !MemoState.preview-trashed: PopoverSurface {
+        width: 214px;
+        height: more-col.preferred-height;
+        x: max(10px, parent.width - self.width - Metrics.space-md);
+        y: Metrics.space-md + 34px;
+
+        more-col := VerticalLayout {
+            padding: 5px;
+            spacing: 2px;
+
+            if MemoState.preview-kind != 2: MenuRow {
+                with-icon: true;
+                icon: @image-url("icons/command.svg");
+                text: @tr("ui.memo.action_terminal_paste" => "Terminal");
+                shortcut: "Shift+↵";
+                clicked => { root.more-menu-open = false; MemoState.paste-selected(1); }
+            }
+            if MemoState.preview-kind != 2: MenuRow {
+                with-icon: true;
+                icon: @image-url("icons/plus.svg");
+                text: @tr("ui.memo.copy_append" => "+ Append copy");
+                clicked => { root.more-menu-open = false; MemoState.paste-selected(3); }
+            }
+            if MemoState.preview-kind != 2 && MemoState.preview-multiline: MenuRow {
+                with-icon: true;
+                icon: @image-url("icons/minus.svg");
+                text: @tr("ui.memo.copy_single_line" => "Single line");
+                clicked => { root.more-menu-open = false; MemoState.paste-selected(4); }
+            }
+            if MemoState.preview-kind != 2: MenuRow {
+                with-icon: true;
+                icon: @image-url("icons/code.svg");
+                text: @tr("ui.memo.copy_markdown" => "Code block");
+                clicked => { root.more-menu-open = false; MemoState.paste-selected(5); }
+            }
+            if MemoState.preview-kind != 2 && MemoState.preview-expand-template: MenuRow {
+                with-icon: true;
+                icon: @image-url("icons/clipboard.svg");
+                text: @tr("ui.memo.copy_raw" => "Raw template");
+                clicked => { root.more-menu-open = false; MemoState.paste-selected(6); }
+            }
+            if MemoState.preview-kind == 2: MenuRow {
+                with-icon: true;
+                icon: @image-url("icons/folder.svg");
+                text: @tr("ui.memo.copy_image_path" => "Copy file path");
+                clicked => { root.more-menu-open = false; MemoState.paste-selected(7); }
+            }
+
+            Divider { subtle: true; }
+
+            MenuRow {
+                with-icon: true;
+                icon: @image-url("icons/trash.svg");
+                danger: true;
+                text: @tr("ui.memo.action_delete" => "Delete");
+                clicked => { root.more-menu-open = false; MemoState.delete-selected(); }
             }
         }
     }
@@ -671,8 +748,16 @@ component MemoPreviewPane inherits Rectangle {
 
 export component MemoWorkspace inherits Rectangle {
     in property <bool> is-floating: false;
+    in-out property <bool> preview-menu-open: false;
     public function focus-search() {
         search-input.focus();
+    }
+    public function close-menus() -> bool {
+        if root.preview-menu-open {
+            root.preview-menu-open = false;
+            return true;
+        }
+        false
     }
 
     VerticalLayout {
@@ -682,15 +767,16 @@ export component MemoWorkspace inherits Rectangle {
         HorizontalLayout {
             padding-left: 12px;
             padding-right: 12px;
-            padding-top: 10px;
-            padding-bottom: 8px;
+            padding-top: 9px;
+            padding-bottom: 9px;
             spacing: 8px;
 
-            search-input := LineEdit {
+            search-input := SearchInput {
                 horizontal-stretch: 1;
                 height: 34px;
                 text <=> MemoState.query;
                 placeholder-text: @tr("ui.memo.search_placeholder" => "Search title, content, #tag, or pinyin…");
+                clear-label: @tr("ui.action.clear_search" => "Clear search");
                 edited(value) => { MemoState.query-changed(value); }
                 accepted => {
                     if !MemoState.editing && !MemoState.view-trash && MemoState.selected-id != "" {
@@ -699,12 +785,19 @@ export component MemoWorkspace inherits Rectangle {
                 }
             }
 
-            MemoPill { text: SharedMessages.all; selected: MemoState.filter-kind == 0; clicked => { MemoState.set-filter-kind(0); } }
-            MemoPill { text: @tr("ui.memo.kind_text" => "Text"); selected: MemoState.filter-kind == 1; clicked => { MemoState.set-filter-kind(1); } }
-            MemoPill { text: @tr("ui.memo.kind_code" => "Code"); selected: MemoState.filter-kind == 2; clicked => { MemoState.set-filter-kind(2); } }
-            MemoPill { text: @tr("ui.memo.kind_image" => "Image"); selected: MemoState.filter-kind == 3; clicked => { MemoState.set-filter-kind(3); } }
+            SegmentedControl {
+                options: [
+                    SharedMessages.all,
+                    @tr("ui.memo.kind_text" => "Text"),
+                    @tr("ui.memo.kind_code" => "Code"),
+                    @tr("ui.memo.kind_image" => "Image"),
+                ];
+                current-index: MemoState.filter-kind;
+                selected(idx) => { MemoState.set-filter-kind(idx); }
+            }
 
             ActionButton {
+                small: true;
                 text: @tr("ui.memo.new_btn" => "+ New");
                 primary: true;
                 clicked => { MemoState.start-new(); }
@@ -714,33 +807,44 @@ export component MemoWorkspace inherits Rectangle {
         // Unsaved clipboard quick-capture banner.
         if MemoState.clip-banner-visible && !MemoState.editing && !MemoState.view-trash: Rectangle {
             background: Theme.accent-soft;
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 8px;
-                Text {
-                    text: MemoState.clip-banner-summary;
-                    color: Theme.text;
-                    font-size: 12px;
-                    overflow: elide;
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    vertical-alignment: center;
-                }
-                ActionButton {
-                    text: @tr("ui.memo.quick_save_clip" => "Quick save (Ctrl+D)");
-                    primary: true;
-                    clicked => { MemoState.quick-save-clipboard(); }
-                }
-                ActionButton {
-                    text: @tr("ui.memo.edit_save_clip" => "Edit & save");
-                    clicked => { MemoState.edit-clipboard(); }
-                }
-                ActionButton {
-                    text: "×";
-                    clicked => { MemoState.dismiss-clip-banner(); }
+            VerticalLayout {
+                spacing: 0px;
+                Divider { subtle: true; }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 10px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 8px;
+                    Text {
+                        text: MemoState.clip-banner-summary;
+                        color: Theme.text;
+                        font-size: 12px;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        vertical-alignment: center;
+                    }
+                    ActionButton {
+                        small: true;
+                        text: @tr("ui.memo.quick_save_clip" => "Quick save (Ctrl+D)");
+                        primary: true;
+                        clicked => { MemoState.quick-save-clipboard(); }
+                    }
+                    ActionButton {
+                        small: true;
+                        text: @tr("ui.memo.edit_save_clip" => "Edit & save");
+                        clicked => { MemoState.edit-clipboard(); }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            size: 24px;
+                            icon: @image-url("icons/close.svg");
+                            label: @tr("ui.action.cancel" => "Cancel");
+                            clicked => { MemoState.dismiss-clip-banner(); }
+                        }
+                    }
                 }
             }
         }
@@ -757,7 +861,7 @@ export component MemoWorkspace inherits Rectangle {
                     padding-bottom: 5px;
                     spacing: 6px;
                     alignment: start;
-                    for chip in MemoState.tags: MemoPill {
+                    for chip in MemoState.tags: PillChip {
                         text: chip.label;
                         selected: chip.selected;
                         clicked => { MemoState.select-tag(chip.key); }
@@ -792,9 +896,10 @@ export component MemoWorkspace inherits Rectangle {
                     }
                     if MemoState.rows.length > 0: ScrollView {
                         vertical-stretch: 1;
+                        horizontal-scrollbar-policy: always-off;
                         VerticalLayout {
                             padding: 6px;
-                            spacing: 4px;
+                            spacing: 3px;
                             alignment: start;
                             for row[idx] in MemoState.rows: MemoRowCard {
                                 item: row;
@@ -802,7 +907,7 @@ export component MemoWorkspace inherits Rectangle {
                                 just-copied: row.id == MemoState.copied-row-id;
                                 copied-label: MemoState.copied-row-label;
                                 allow-quick-paste: root.is-floating;
-                                clicked => { MemoState.click-row(idx); }
+                                clicked => { root.preview-menu-open = false; MemoState.click-row(idx); }
                                 double-clicked => {
                                     if !row.trashed {
                                         if root.is-floating {
@@ -854,7 +959,11 @@ export component MemoWorkspace inherits Rectangle {
             }
 
             if MemoState.editing: MemoEditorPane { horizontal-stretch: 1; }
-            if !MemoState.editing: MemoPreviewPane { horizontal-stretch: 1; compact-actions: root.is-floating; }
+            if !MemoState.editing: MemoPreviewPane {
+                horizontal-stretch: 1;
+                compact-actions: root.is-floating;
+                more-menu-open <=> root.preview-menu-open;
+            }
         }
 
         // Undo toast bar.
@@ -874,6 +983,7 @@ export component MemoWorkspace inherits Rectangle {
                     vertical-alignment: center;
                 }
                 ActionButton {
+                    small: true;
                     text: @tr("ui.memo.undo" => "Undo");
                     clicked => { MemoState.undo-delete(); }
                 }
@@ -882,9 +992,9 @@ export component MemoWorkspace inherits Rectangle {
 
         Divider {}
 
-        // Bottom status / shortcut hint bar.
+        // Unified 34px bottom status / shortcut hint bar.
         Rectangle {
-            height: 30px;
+            height: 34px;
             background: Theme.panel;
             HorizontalLayout {
                 padding-left: 12px;
@@ -923,7 +1033,7 @@ export component MemoPanelWindow inherits Window {
     min-height: 460px;
     no-frame: true;
     always-on-top: true;
-    background: Theme.surface;
+    background: Theme.floating-flat ? Theme.surface : transparent;
     in property <string> platform-font-family;
     default-font-family: root.platform-font-family;
     default-font-size: 13px;
@@ -938,8 +1048,13 @@ export component MemoPanelWindow inherits Window {
 
     forward-focus: keys;
     keys := FocusScope {
+        width: 100%;
+        height: 100%;
         capture-key-pressed(event) => {
             if event.text == Key.Escape {
+                if workspace.close-menus() {
+                    return accept;
+                }
                 if MemoState.editing {
                     MemoState.cancel-edit();
                 } else if MemoState.query != "" {
@@ -1024,126 +1139,145 @@ export component MemoPanelWindow inherits Window {
             reject
         }
 
-        Rectangle {
+        FloatingShell {
             width: 100%;
             height: 100%;
-            border-width: 1px;
-            border-color: Theme.strong-border;
-            border-radius: 8px;
-            clip: true;
-            background: Theme.surface;
 
-            VerticalLayout {
-                spacing: 0px;
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                background: transparent;
 
-                // Frameless top title/drag bar (drag to move, double-click to expand/restore).
-                Rectangle {
-                    height: 34px;
-                    background: Theme.panel;
+                VerticalLayout {
+                    spacing: 0px;
 
-                    drag-bar := TouchArea {
-                        mouse-cursor: grab;
-                        pointer-event(event) => {
-                            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                                root.start-drag-window();
+                    // Frameless Raycast-style top drag bar (drag to move, double-click to expand/restore).
+                    Rectangle {
+                        height: 38px;
+                        background: Theme.panel;
+
+                        drag-bar := TouchArea {
+                            mouse-cursor: grab;
+                            pointer-event(event) => {
+                                if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                                    root.start-drag-window();
+                                }
+                            }
+                            double-clicked => { root.toggle-expand-window(); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                Icon { source: @image-url("icons/memo.svg"); width: 15px; min-height: 15px; colorize: Theme.accent; }
+                            }
+                            Text {
+                                text: SharedMessages.memos;
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Badge { text: MemoState.total-count; }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    size: 26px;
+                                    icon: @image-url("icons/expand.svg");
+                                    active: MemoState.panel-expanded;
+                                    label: MemoState.panel-expanded
+                                        ? @tr("ui.memo.window_restore" => "Restore size")
+                                        : @tr("ui.memo.window_expand" => "Larger");
+                                    clicked => { root.toggle-expand-window(); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    size: 26px;
+                                    icon: @image-url("icons/external.svg");
+                                    label: @tr("ui.memo.open_manager" => "Manage");
+                                    clicked => { MemoState.open-manager(); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    size: 26px;
+                                    icon: @image-url("icons/close.svg");
+                                    danger: true;
+                                    label: @tr("ui.launcher.dismiss" => "Dismiss");
+                                    clicked => { MemoState.dismiss-panel(); }
+                                }
                             }
                         }
-                        double-clicked => { root.toggle-expand-window(); }
                     }
 
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 10px;
-                        spacing: 8px;
-                        Text {
-                            text: SharedMessages.memos;
-                            font-size: 13px;
-                            font-weight: 600;
-                            color: Theme.text;
-                            vertical-alignment: center;
-                        }
-                        MemoBadge {
-                            text: MemoState.total-count;
-                            bg: Theme.raised;
-                            fg: Theme.muted;
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                        MemoMiniBtn {
-                            text: MemoState.panel-expanded
-                                ? @tr("ui.memo.window_restore" => "Restore size")
-                                : @tr("ui.memo.window_expand" => "Larger");
-                            clicked => { root.toggle-expand-window(); }
-                        }
-                        MemoMiniBtn {
-                            text: @tr("ui.memo.open_manager" => "Manage");
-                            clicked => { MemoState.open-manager(); }
-                        }
-                        MemoMiniBtn {
-                            text: "×";
-                            clicked => { MemoState.dismiss-panel(); }
-                        }
+                    Divider {}
+
+                    workspace := MemoWorkspace {
+                        vertical-stretch: 1;
+                        is-floating: true;
                     }
                 }
 
-                Divider {}
-
-                workspace := MemoWorkspace {
-                    vertical-stretch: 1;
-                    is-floating: true;
+                // Subtle bottom-right resize grip indicator.
+                Text {
+                    x: parent.width - 14px;
+                    y: parent.height - 15px;
+                    text: "◢";
+                    font-size: 10px;
+                    color: Theme.muted;
                 }
-            }
 
-            // Subtle bottom-right resize grip indicator.
-            Text {
-                x: parent.width - 14px;
-                y: parent.height - 15px;
-                text: "◢";
-                font-size: 10px;
-                color: Theme.muted;
-            }
-
-            // 8-direction native resize hit zones for frameless window.
-            // Edges (6px)
-            TouchArea {
-                x: 12px; y: 0px; width: parent.width - 24px; height: 6px;
-                mouse-cursor: ns-resize;
-                pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(0); } }
-            }
-            TouchArea {
-                x: 12px; y: parent.height - 6px; width: parent.width - 24px; height: 6px;
-                mouse-cursor: ns-resize;
-                pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(1); } }
-            }
-            TouchArea {
-                x: parent.width - 6px; y: 12px; width: 6px; height: parent.height - 24px;
-                mouse-cursor: ew-resize;
-                pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(2); } }
-            }
-            TouchArea {
-                x: 0px; y: 12px; width: 6px; height: parent.height - 24px;
-                mouse-cursor: ew-resize;
-                pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(3); } }
-            }
-            // Corners (12px x 12px)
-            TouchArea {
-                x: 0px; y: 0px; width: 12px; height: 12px;
-                mouse-cursor: nwse-resize;
-                pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(4); } }
-            }
-            TouchArea {
-                x: parent.width - 12px; y: 0px; width: 12px; height: 12px;
-                mouse-cursor: nesw-resize;
-                pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(5); } }
-            }
-            TouchArea {
-                x: 0px; y: parent.height - 12px; width: 12px; height: 12px;
-                mouse-cursor: nesw-resize;
-                pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(6); } }
-            }
-            TouchArea {
-                x: parent.width - 12px; y: parent.height - 12px; width: 12px; height: 12px;
-                mouse-cursor: nwse-resize;
-                pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(7); } }
+                // 8-direction native resize hit zones hugging the visible FloatingShell card edges.
+                TouchArea {
+                    x: 12px; y: 0px; width: parent.width - 24px; height: 6px;
+                    mouse-cursor: ns-resize;
+                    pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(0); } }
+                }
+                TouchArea {
+                    x: 12px; y: parent.height - 6px; width: parent.width - 24px; height: 6px;
+                    mouse-cursor: ns-resize;
+                    pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(1); } }
+                }
+                TouchArea {
+                    x: parent.width - 6px; y: 12px; width: 6px; height: parent.height - 24px;
+                    mouse-cursor: ew-resize;
+                    pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(2); } }
+                }
+                TouchArea {
+                    x: 0px; y: 12px; width: 6px; height: parent.height - 24px;
+                    mouse-cursor: ew-resize;
+                    pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(3); } }
+                }
+                TouchArea {
+                    x: 0px; y: 0px; width: 12px; height: 12px;
+                    mouse-cursor: nwse-resize;
+                    pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(4); } }
+                }
+                TouchArea {
+                    x: parent.width - 12px; y: 0px; width: 12px; height: 12px;
+                    mouse-cursor: nesw-resize;
+                    pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(5); } }
+                }
+                TouchArea {
+                    x: 0px; y: parent.height - 12px; width: 12px; height: 12px;
+                    mouse-cursor: nesw-resize;
+                    pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(6); } }
+                }
+                TouchArea {
+                    x: parent.width - 12px; y: parent.height - 12px; width: 12px; height: 12px;
+                    mouse-cursor: nwse-resize;
+                    pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.start-resize-window(7); } }
+                }
             }
         }
     }

@@ -292,26 +292,123 @@ export component CapabilityCard inherits Card {
 // Raycast-grade floating surface shell (true rounded card + shadow on transparent windows,
 // or crisp flat-mode fallback for non-composited environments).
 export component FloatingShell inherits Rectangle {
-    in property <bool> flat-mode: false;
-    in property <length> inset: root.flat-mode ? 0px : 10px;
+    in property <bool> flat-mode: Theme.floating-flat;
+    in property <length> pad-x: root.flat-mode ? 0px : 12px;
+    in property <length> pad-top: root.flat-mode ? 0px : 10px;
+    in property <length> pad-bottom: root.flat-mode ? 0px : 14px;
+    in property <color> card-background: Theme.surface;
 
     background: transparent;
 
+    // Unclipped shadow carrier so soft drop shadows render cleanly outside the rounded card.
     Rectangle {
-        x: root.inset;
-        y: root.inset;
-        width: parent.width - root.inset * 2;
-        height: parent.height - root.inset * 2;
+        x: root.pad-x;
+        y: root.pad-top;
+        width: parent.width - root.pad-x * 2;
+        height: parent.height - root.pad-top - root.pad-bottom;
         border-radius: root.flat-mode ? 0px : Metrics.radius-xl;
-        background: Theme.surface;
-        border-width: 1px;
-        border-color: Theme.strong-border;
-        drop-shadow-blur: root.flat-mode ? 0px : 22px;
-        drop-shadow-offset-y: root.flat-mode ? 0px : 6px;
+        background: root.card-background;
+        drop-shadow-blur: root.flat-mode ? 0px : 16px;
+        drop-shadow-offset-y: root.flat-mode ? 0px : 3px;
         drop-shadow-color: root.flat-mode ? transparent : Theme.shadow-strong;
-        clip: true;
 
-        @children
+        // Inner clipped card with crisp hairline highlight border.
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: root.flat-mode ? 0px : Metrics.radius-xl;
+            background: root.card-background;
+            border-width: 1px;
+            border-color: Theme.strong-border;
+            clip: true;
+
+            @children
+        }
+    }
+}
+
+// Elevated floating popover menu container (theme-aware or dark-glass overlay variant).
+export component PopoverSurface inherits Rectangle {
+    in property <bool> dark-glass: false;
+
+    border-radius: Metrics.radius-lg;
+    background: root.dark-glass ? Theme.overlay-capsule : Theme.surface-elevated;
+    border-width: 1px;
+    border-color: root.dark-glass ? Theme.overlay-border : Theme.strong-border;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.shadow-strong;
+
+    // Swallow stray clicks inside the menu surface so they don't dismiss through a backdrop.
+    TouchArea { width: 100%; height: 100%; }
+    @children
+}
+
+// Crisp popover menu row with optional icon, right-aligned shortcut hint, and semantic danger/active tones.
+export component MenuRow inherits Rectangle {
+    in property <string> text;
+    in property <string> shortcut;
+    in property <image> icon;
+    in property <bool> with-icon: false;
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    in property <bool> dark-glass: false;
+    callback clicked;
+
+    height: 30px;
+    border-radius: Metrics.radius-sm;
+    opacity: root.enabled ? 1.0 : 0.45;
+    background: !root.enabled ? transparent
+        : root.dark-glass
+            ? (touch.pressed ? #FFFFFF28 : touch.has-hover ? (root.danger ? #DC2626AA : #FFFFFF1C) : root.active ? #FFFFFF18 : transparent)
+            : (touch.pressed ? Theme.pressed : touch.has-hover ? (root.danger ? Theme.danger-soft : Theme.hover) : root.active ? Theme.accent-soft : transparent);
+
+    animate background { duration: 100ms; easing: ease-out; }
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 8px;
+        if root.with-icon: VerticalLayout {
+            alignment: center;
+            Icon {
+                width: 14px;
+                min-height: 14px;
+                source: root.icon;
+                colorize: root.dark-glass
+                    ? (root.danger ? #FCA5A5 : root.active ? Theme.overlay-accent-bright : #CBD5E1)
+                    : (root.danger ? Theme.danger : root.active ? Theme.accent : Theme.secondary);
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: 12.5px;
+            font-weight: root.active ? 600 : 500;
+            color: root.dark-glass
+                ? (root.danger ? #FCA5A5 : root.active ? #FFFFFF : #F8FAFC)
+                : (root.danger ? Theme.danger : root.active ? Theme.accent : Theme.text);
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.shortcut != "": Text {
+            text: root.shortcut;
+            font-size: 11px;
+            color: root.dark-glass ? #94A3B8 : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
     }
 }
 

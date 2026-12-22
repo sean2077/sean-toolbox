@@ -1,21 +1,26 @@
-component PinMenuItem inherits Rectangle {
+import { Theme, Metrics, PopoverSurface, MenuRow } from "components.slint";
+
+component OpacityPill inherits Rectangle {
     in property <string> label;
-    in property <bool> danger: false;
+    in property <bool> active: false;
     callback clicked();
 
-    height: 28px;
-    border-radius: 5px;
-    background: touch.has-hover ? (root.danger ? #DC2626AA : #FFFFFF22) : transparent;
+    height: 26px;
+    horizontal-stretch: 1;
+    border-radius: Metrics.radius-sm;
+    background: root.active ? Theme.overlay-accent
+        : touch.pressed ? #FFFFFF28
+        : touch.has-hover ? #FFFFFF1C
+        : #FFFFFF0E;
+    animate background { duration: 100ms; easing: ease-out; }
 
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        Text {
-            text: root.label;
-            color: root.danger ? #FCA5A5 : #F8FAFC;
-            font-size: 12px;
-            vertical-alignment: center;
-        }
+    Text {
+        text: root.label;
+        color: root.active ? Theme.overlay-on-accent : #E2E8F0;
+        font-size: 11px;
+        font-weight: root.active ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
 
     touch := TouchArea {
@@ -97,13 +102,14 @@ export component PinWindow inherits Window {
             image-fit: fill;
         }
 
-        // Crisp border to distinguish pinned screenshot from background windows
+        // Crisp accent border distinguishing pinned screenshot from desktop windows
         Rectangle {
             width: 100%;
             height: 100%;
             border-width: pin-touch.has-hover ? 2px : 1px;
-            border-color: pin-touch.has-hover ? #38BDF8 : #64748BAA;
+            border-color: pin-touch.has-hover ? Theme.overlay-accent-bright : #64748B99;
             background: transparent;
+            animate border-color { duration: 110ms; easing: ease-out; }
         }
 
         pin-touch := TouchArea {
@@ -128,8 +134,8 @@ export component PinWindow inherits Window {
                 if event.kind == PointerEventKind.down {
                     keys.focus();
                     if event.button == PointerEventButton.right {
-                        root.menu-x = clamp(self.mouse-x, 6px, max(6px, root.width - 156px));
-                        root.menu-y = clamp(self.mouse-y, 6px, max(6px, root.height - 210px));
+                        root.menu-x = clamp(self.mouse-x, 6px, max(6px, root.width - 204px));
+                        root.menu-y = clamp(self.mouse-y, 6px, max(6px, root.height - 248px));
                         root.menu-visible = !root.menu-visible;
                     } else if event.button == PointerEventButton.left {
                         root.menu-visible = false;
@@ -139,60 +145,101 @@ export component PinWindow inherits Window {
             }
         }
 
-        // Brief HUD pill for zoom/opacity/copy feedback
+        // Sleek dark-glass HUD pill for zoom/opacity/copy feedback
         if root.hud-text != "": Rectangle {
             width: hud-row.preferred-width;
             x: (parent.width - self.width) / 2;
             y: 10px;
-            height: 26px;
-            border-radius: 13px;
-            background: #0F172ADD;
+            height: 28px;
+            border-radius: 14px;
+            background: Theme.overlay-capsule;
             border-width: 1px;
-            border-color: #38BDF888;
+            border-color: Theme.overlay-accent-bright;
+            drop-shadow-blur: 12px;
+            drop-shadow-offset-y: 3px;
+            drop-shadow-color: #00000088;
             hud-row := HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 10px;
+                padding-left: 11px;
+                padding-right: 11px;
                 Text {
                     text: root.hud-text;
                     color: #F8FAFC;
-                    font-size: 11px;
+                    font-size: 11.5px;
                     font-weight: 500;
                     vertical-alignment: center;
                 }
             }
         }
 
-        // Right-click context menu
-        if root.menu-visible: Rectangle {
+        // Upgraded dark-glass right-click context menu
+        if root.menu-visible: PopoverSurface {
+            dark-glass: true;
             x: root.menu-x;
             y: root.menu-y;
-            width: 150px;
+            width: 196px;
             height: menu-col.preferred-height;
-            border-radius: 8px;
-            background: #141923F5;
-            border-width: 1px;
-            border-color: #FFFFFF30;
-            drop-shadow-blur: 14px;
-            drop-shadow-color: #00000088;
-            drop-shadow-offset-y: 4px;
 
             menu-col := VerticalLayout {
                 padding: 5px;
                 spacing: 2px;
-                PinMenuItem { label: @tr("ui.pin.copy" => "Copy image"); clicked => { root.menu-visible = false; root.copy-pin(root.pin-id); } }
-                PinMenuItem { label: @tr("ui.pin.save" => "Save as…"); clicked => { root.menu-visible = false; root.save-pin(root.pin-id); } }
-                PinMenuItem { label: @tr("ui.pin.save_memo" => "Save to memo quick-paste"); clicked => { root.menu-visible = false; root.save-pin-to-memo(root.pin-id); } }
-                PinMenuItem { label: @tr("ui.pin.ocr" => "OCR / QR"); clicked => { root.menu-visible = false; root.ocr-pin(root.pin-id); } }
-                PinMenuItem { label: @tr("ui.pin.reset_zoom" => "Reset 100%"); clicked => { root.menu-visible = false; root.reset-zoom(root.pin-id); } }
-                Rectangle { height: 1px; background: #FFFFFF22; }
-                HorizontalLayout {
-                    spacing: 2px;
-                    PinMenuItem { label: "100%"; clicked => { root.menu-visible = false; root.set-opacity(root.pin-id, 1.0); } }
-                    PinMenuItem { label: "75%"; clicked => { root.menu-visible = false; root.set-opacity(root.pin-id, 0.75); } }
-                    PinMenuItem { label: "50%"; clicked => { root.menu-visible = false; root.set-opacity(root.pin-id, 0.5); } }
+                MenuRow {
+                    dark-glass: true;
+                    with-icon: true;
+                    icon: @image-url("icons/clipboard.svg");
+                    text: @tr("ui.pin.copy" => "Copy image");
+                    shortcut: Theme.command-key + "C";
+                    clicked => { root.menu-visible = false; root.copy-pin(root.pin-id); }
+                }
+                MenuRow {
+                    dark-glass: true;
+                    with-icon: true;
+                    icon: @image-url("icons/download.svg");
+                    text: @tr("ui.pin.save" => "Save as…");
+                    shortcut: Theme.command-key + "S";
+                    clicked => { root.menu-visible = false; root.save-pin(root.pin-id); }
+                }
+                MenuRow {
+                    dark-glass: true;
+                    with-icon: true;
+                    icon: @image-url("icons/memo.svg");
+                    text: @tr("ui.pin.save_memo" => "Save to memo quick-paste");
+                    clicked => { root.menu-visible = false; root.save-pin-to-memo(root.pin-id); }
+                }
+                MenuRow {
+                    dark-glass: true;
+                    with-icon: true;
+                    icon: @image-url("icons/ss-ocr.svg");
+                    text: @tr("ui.pin.ocr" => "OCR / QR");
+                    shortcut: "O";
+                    clicked => { root.menu-visible = false; root.ocr-pin(root.pin-id); }
+                }
+                MenuRow {
+                    dark-glass: true;
+                    with-icon: true;
+                    icon: @image-url("icons/refresh.svg");
+                    text: @tr("ui.pin.reset_zoom" => "Reset 100%");
+                    shortcut: "0";
+                    clicked => { root.menu-visible = false; root.reset-zoom(root.pin-id); }
                 }
                 Rectangle { height: 1px; background: #FFFFFF22; }
-                PinMenuItem { label: @tr("ui.pin.close" => "Close pin"); danger: true; clicked => { root.menu-visible = false; root.close-pin(root.pin-id); } }
+                HorizontalLayout {
+                    padding-top: 3px;
+                    padding-bottom: 3px;
+                    spacing: 4px;
+                    OpacityPill { label: "100%"; active: root.pin-opacity >= 0.9; clicked => { root.menu-visible = false; root.set-opacity(root.pin-id, 1.0); } }
+                    OpacityPill { label: "75%"; active: root.pin-opacity >= 0.65 && root.pin-opacity < 0.9; clicked => { root.menu-visible = false; root.set-opacity(root.pin-id, 0.75); } }
+                    OpacityPill { label: "50%"; active: root.pin-opacity < 0.65; clicked => { root.menu-visible = false; root.set-opacity(root.pin-id, 0.5); } }
+                }
+                Rectangle { height: 1px; background: #FFFFFF22; }
+                MenuRow {
+                    dark-glass: true;
+                    with-icon: true;
+                    icon: @image-url("icons/close.svg");
+                    text: @tr("ui.pin.close" => "Close pin");
+                    shortcut: "Esc";
+                    danger: true;
+                    clicked => { root.menu-visible = false; root.close-pin(root.pin-id); }
+                }
             }
         }
     }

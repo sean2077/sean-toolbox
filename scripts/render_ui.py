@@ -24,9 +24,10 @@ SCENES = (
     "overview", "palette", "link", "settings-shortcuts", "devtools-page",
     "design-showcase", "design-showcase-compact",
     "projects", "apps", "apps-advanced", "quake", "settings", "settings-projects", "settings-emoji",
-    "emoji-page",
+    "emoji-page", "memos-page",
     "status", "skills", "skills-discover", "skills-local", "skills-repositories",
-    "launcher", "launcher-details", "emoji", "devtools",
+    "launcher", "launcher-details", "emoji", "emoji-popover", "memo-panel", "ocr-popup",
+    "screenshot-overlay", "pin-menu", "devtools",
     "skills-details", "skills-problem", "skills-linked", "skills-import", "skills-selected", "skills-activity",
     "import", "confirm",
 )
@@ -109,8 +110,16 @@ def main() -> None:
         for scene, language, theme, (width, height), scale in combinations:
             if scene.startswith("launcher"):
                 width, height = min(width, 760), min(height, 432)
-            elif scene == "emoji":
-                width, height = min(width, 580), min(height, 484)
+            elif scene.startswith("emoji") and scene != "emoji-page":
+                width, height = min(width, 604), min(height, 500)
+            elif scene == "memo-panel":
+                width, height = min(width, 980), min(height, 620)
+            elif scene == "ocr-popup":
+                width, height = min(width, 524), min(height, 384)
+            elif scene == "screenshot-overlay":
+                width, height = min(width, 960), min(height, 580)
+            elif scene == "pin-menu":
+                width, height = min(width, 360), min(height, 300)
             key = (scene, language, theme, width, height, scale)
             if key in seen:
                 continue

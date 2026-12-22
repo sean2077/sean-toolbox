@@ -1,5 +1,15 @@
-import { LineEdit, TextEdit, Spinner } from "std-widgets.slint";
-import { Theme, Metrics, Hint, ActionButton, IconButton, SelectBox } from "components.slint";
+import { TextEdit, Spinner } from "std-widgets.slint";
+import {
+    Theme,
+    Metrics,
+    Icon,
+    Keycap,
+    ActionButton,
+    IconButton,
+    SelectBox,
+    Divider,
+    FloatingShell,
+} from "components.slint";
 
 component IconToolButton inherits Rectangle {
     in property <image> icon;
@@ -8,17 +18,30 @@ component IconToolButton inherits Rectangle {
     in property <bool> confirm: false;
     in property <bool> danger: false;
     in property <bool> enabled: true;
+    out property <bool> hovered: touch.has-hover;
     callback clicked();
+    callback hover-changed(bool, length, length);
 
-    width: 30px;
-    height: 30px;
-    border-radius: 6px;
-    background: !root.enabled ? transparent
-        : root.confirm ? (touch.has-hover ? #16A34A : #22C55E)
-        : root.danger ? (touch.has-hover ? #DC2626 : transparent)
-        : root.active ? #2563EB
-        : touch.has-hover ? #FFFFFF22
+    changed hovered => {
+        root.hover-changed(
+            self.hovered,
+            self.absolute-position.x + self.width / 2,
+            self.absolute-position.y,
+        );
+    }
+
+    width: 32px;
+    height: 32px;
+    border-radius: 7px;
+    background: !root.enabled ? (touch.has-hover ? #FFFFFF10 : transparent)
+        : root.confirm ? (touch.pressed ? #15803D : touch.has-hover ? #16A34A : #22C55E)
+        : root.danger ? (touch.pressed ? #B91C1C : touch.has-hover ? #DC2626 : transparent)
+        : root.active ? Theme.overlay-accent
+        : touch.pressed ? #FFFFFF2C
+        : touch.has-hover ? #FFFFFF1E
         : transparent;
+
+    animate background { duration: 100ms; easing: ease-out; }
 
     Image {
         x: (parent.width - self.width) / 2;
@@ -28,29 +51,39 @@ component IconToolButton inherits Rectangle {
         source: root.icon;
         colorize: !root.enabled ? #94A3B855
             : root.confirm ? #FFFFFF
-            : root.danger && !touch.has-hover ? #F87171
+            : root.active ? Theme.overlay-on-accent
+            : root.danger && !touch.has-hover ? #FCA5A5
             : #F8FAFC;
     }
 
+    // Keep TouchArea enabled even when action is disabled so hover tooltips remain readable.
     touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-
-    Tooltip {
-        if root.tip != "": Hint { text: root.tip; }
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { if root.enabled { root.clicked(); } }
     }
 }
 
 component ColorDot inherits Rectangle {
     in property <color> swatch;
+    in property <string> tip;
     in property <bool> selected: false;
+    out property <bool> hovered: touch.has-hover;
     callback clicked();
+    callback hover-changed(bool, length, length);
 
-    width: 24px;
-    height: 30px;
-    background: transparent;
+    changed hovered => {
+        root.hover-changed(
+            self.hovered,
+            self.absolute-position.x + self.width / 2,
+            self.absolute-position.y,
+        );
+    }
+
+    width: 26px;
+    height: 32px;
+    border-radius: 6px;
+    background: touch.has-hover ? #FFFFFF18 : transparent;
+    animate background { duration: 100ms; easing: ease-out; }
 
     Rectangle {
         x: (parent.width - self.width) / 2;
@@ -59,7 +92,7 @@ component ColorDot inherits Rectangle {
         height: 22px;
         border-radius: 11px;
         border-width: root.selected ? 2px : 1px;
-        border-color: root.selected ? #38BDF8 : #FFFFFF55;
+        border-color: root.selected ? Theme.overlay-accent-bright : #FFFFFF55;
         background: transparent;
 
         Rectangle {
@@ -72,7 +105,7 @@ component ColorDot inherits Rectangle {
         }
     }
 
-    TouchArea {
+    touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -82,12 +115,26 @@ component SizeDot inherits Rectangle {
     in property <length> dot-size: 8px;
     in property <bool> selected: false;
     in property <string> tip;
+    out property <bool> hovered: touch.has-hover;
     callback clicked();
+    callback hover-changed(bool, length, length);
 
-    width: 26px;
-    height: 30px;
-    border-radius: 6px;
-    background: root.selected ? #2563EB : touch.has-hover ? #FFFFFF22 : transparent;
+    changed hovered => {
+        root.hover-changed(
+            self.hovered,
+            self.absolute-position.x + self.width / 2,
+            self.absolute-position.y,
+        );
+    }
+
+    width: 28px;
+    height: 32px;
+    border-radius: 7px;
+    background: root.selected ? Theme.overlay-accent
+        : touch.pressed ? #FFFFFF2C
+        : touch.has-hover ? #FFFFFF1E
+        : transparent;
+    animate background { duration: 100ms; easing: ease-out; }
 
     Rectangle {
         x: (parent.width - root.dot-size) / 2;
@@ -95,16 +142,12 @@ component SizeDot inherits Rectangle {
         width: root.dot-size;
         height: root.dot-size;
         border-radius: root.dot-size / 2;
-        background: #F8FAFC;
+        background: root.selected ? Theme.overlay-on-accent : #F8FAFC;
     }
 
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
-    }
-
-    Tooltip {
-        if root.tip != "": Hint { text: root.tip; }
     }
 }
 
@@ -119,17 +162,19 @@ component HandleDot inherits Rectangle {
     border-radius: 4.5px;
     background: #FFFFFF;
     border-width: 1.5px;
-    border-color: #2596FF;
+    border-color: Theme.overlay-accent-bright;
+    drop-shadow-blur: 4px;
+    drop-shadow-color: #00000066;
 }
 
 component ToolbarDivider inherits Rectangle {
-    width: 7px;
-    height: 30px;
+    width: 9px;
+    height: 32px;
     background: transparent;
 
     Rectangle {
-        x: 3px;
-        y: 6px;
+        x: 4px;
+        y: 7px;
         width: 1px;
         height: 18px;
         background: #FFFFFF26;
@@ -200,6 +245,39 @@ export component ScreenshotOverlayWindow inherits Window {
     // Toast feedback (color copied, error)
     in property <string> toast-text;
     in property <bool> toast-error: false;
+
+    // Zero-latency in-canvas floating tooltip state (immune to PopupWindow/Wayland z-order bugs).
+    in-out property <string> hover-tip: "";
+    in-out property <length> hover-anchor-x: 0px;
+    in-out property <length> hover-anchor-y: 0px;
+    in-out property <bool> hover-prefer-above: true;
+
+    private property <bool> place-tip-above:
+        root.hover-prefer-above
+            ? (root.hover-anchor-y >= 42px)
+            : (root.hover-anchor-y + 76px > root.height);
+
+    changed toolbar-visible => {
+        if !root.toolbar-visible {
+            root.hover-tip = "";
+        }
+    }
+    changed text-editor-visible => {
+        if !root.text-editor-visible {
+            root.hover-tip = "";
+        }
+    }
+
+    function update-tip(on: bool, text: string, cx: length, ty: length, prefer-above: bool) {
+        if on && text != "" {
+            root.hover-tip = text;
+            root.hover-anchor-x = cx;
+            root.hover-anchor-y = ty;
+            root.hover-prefer-above = prefer-above;
+        } else if !on && root.hover-tip == text {
+            root.hover-tip = "";
+        }
+    }
 
     callback pointer-moved(int, float, float, float, float);
     callback pointer-pressed(int, int, float, float, float, float);
@@ -302,7 +380,7 @@ export component ScreenshotOverlayWindow inherits Window {
             image-fit: fill;
         }
 
-        // Crisp native selection / hover outline
+        // Crisp accent selection / hover outline
         if root.cutout-visible: Rectangle {
             x: root.cutout-x;
             y: root.cutout-y;
@@ -310,7 +388,7 @@ export component ScreenshotOverlayWindow inherits Window {
             height: root.cutout-h;
             background: transparent;
             border-width: root.has-selection ? 2px : 2.5px;
-            border-color: #2596FF;
+            border-color: Theme.overlay-accent-bright;
         }
 
         // 8 crisp resize handles when selection is locked
@@ -370,64 +448,100 @@ export component ScreenshotOverlayWindow inherits Window {
             }
         }
 
-        // Dimension pill above selection / hover rect
+        // Dark-glass dimension pill above selection / hover rect
         if root.dim-badge-visible && root.dim-badge-text != "": Rectangle {
             x: root.dim-badge-x;
             y: root.dim-badge-y;
             width: dim-badge-row.preferred-width;
-            height: 24px;
-            border-radius: 5px;
-            background: #0F172AE0;
+            height: 26px;
+            border-radius: 7px;
+            background: Theme.overlay-capsule;
             border-width: 1px;
-            border-color: #FFFFFF22;
+            border-color: Theme.overlay-border;
+            drop-shadow-blur: 10px;
+            drop-shadow-offset-y: 2px;
+            drop-shadow-color: #00000066;
             dim-badge-row := HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
+                padding-left: 9px;
+                padding-right: 9px;
                 Text {
                     text: root.dim-badge-text;
                     color: #F8FAFC;
-                    font-size: 11px;
+                    font-size: 11.5px;
                     font-weight: 500;
                     vertical-alignment: center;
                 }
             }
         }
 
-        // Inline text annotation editor (native IME support)
+        // Inline dark-glass text annotation editor (native CJK IME support, zero bright flash)
         Rectangle {
             visible: root.text-editor-visible;
             x: root.text-editor-x;
             y: root.text-editor-y;
-            width: 270px;
-            height: 38px;
-            border-radius: 7px;
-            background: #141923F2;
+            width: 288px;
+            height: 42px;
+            border-radius: 10px;
+            background: Theme.overlay-capsule;
             border-width: 1.5px;
-            border-color: #38BDF8;
+            border-color: Theme.overlay-accent-bright;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #00000088;
             HorizontalLayout {
-                padding: 4px;
+                padding: 5px;
                 spacing: 4px;
-                inline-text-input := LineEdit {
-                    text <=> root.text-editor-value;
-                    placeholder-text: @tr("ui.screenshot.text_placeholder" => "Type annotation…");
+                Rectangle {
                     horizontal-stretch: 1;
-                    accepted => { root.commit-text-editor(root.overlay-index, root.text-editor-value); }
+                    border-radius: 6px;
+                    background: #0B0E14CC;
+                    border-width: 1px;
+                    border-color: #FFFFFF1C;
+                    clip: true;
+                    Text {
+                        x: 8px;
+                        y: 0px;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        visible: root.text-editor-value == "";
+                        text: @tr("ui.screenshot.text_placeholder" => "Type annotation…");
+                        color: #94A3B8;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    inline-text-input := TextInput {
+                        x: 8px;
+                        y: 0px;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        text <=> root.text-editor-value;
+                        single-line: true;
+                        color: #F8FAFC;
+                        font-size: 13px;
+                        selection-background-color: Theme.overlay-accent;
+                        selection-foreground-color: Theme.overlay-on-accent;
+                        vertical-alignment: center;
+                        accepted => { root.commit-text-editor(root.overlay-index, root.text-editor-value); }
+                    }
                 }
                 IconToolButton {
                     icon: @image-url("icons/check.svg");
                     confirm: true;
                     tip: @tr("ui.screenshot.commit_text" => "Confirm text (Enter)");
+                    hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, true); }
                     clicked => { root.commit-text-editor(root.overlay-index, root.text-editor-value); }
                 }
                 IconToolButton {
                     icon: @image-url("icons/close.svg");
                     tip: @tr("ui.screenshot.cancel" => "Cancel (Esc)");
+                    hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, true); }
                     clicked => { root.cancel-text-editor(root.overlay-index); }
                 }
             }
         }
 
-        // Compact icon-only floating toolbar (WeChat / Feishu / Snipaste style)
+        // Sleek dark-glass floating toolbar (WeChat / Feishu / Snipaste style + zero-latency tips)
         if root.toolbar-visible: Rectangle {
             width: 100%;
             height: 100%;
@@ -435,16 +549,16 @@ export component ScreenshotOverlayWindow inherits Window {
 
             toolbar-box := Rectangle {
                 width: toolbar-row.preferred-width;
-                height: 38px;
+                height: 40px;
                 x: clamp(root.cutout-x + root.cutout-w - self.width, 8px, max(8px, parent.width - self.width - 8px));
                 y: root.toolbar-y;
-                border-radius: 8px;
-                background: #181E29F2;
+                border-radius: 10px;
+                background: Theme.overlay-capsule;
                 border-width: 1px;
-                border-color: #FFFFFF26;
-                drop-shadow-blur: 14px;
-                drop-shadow-color: #00000077;
-                drop-shadow-offset-y: 4px;
+                border-color: Theme.overlay-border;
+                drop-shadow-blur: 18px;
+                drop-shadow-color: #00000088;
+                drop-shadow-offset-y: 5px;
 
                 toolbar-row := HorizontalLayout {
                     padding-left: 5px;
@@ -454,72 +568,75 @@ export component ScreenshotOverlayWindow inherits Window {
                     spacing: 2px;
                     alignment: start;
 
-                    IconToolButton { icon: @image-url("icons/ss-select.svg"); active: root.active-tool == 0; tip: @tr("ui.screenshot.tip_select" => "Move / Select (1)"); clicked => { root.select-tool(root.overlay-index, 0); } }
-                    IconToolButton { icon: @image-url("icons/ss-rect.svg"); active: root.active-tool == 1; tip: @tr("ui.screenshot.tip_rect" => "Rectangle (2)"); clicked => { root.select-tool(root.overlay-index, 1); } }
-                    IconToolButton { icon: @image-url("icons/ss-ellipse.svg"); active: root.active-tool == 2; tip: @tr("ui.screenshot.tip_ellipse" => "Ellipse (3)"); clicked => { root.select-tool(root.overlay-index, 2); } }
-                    IconToolButton { icon: @image-url("icons/ss-arrow.svg"); active: root.active-tool == 3; tip: @tr("ui.screenshot.tip_arrow" => "Arrow (4)"); clicked => { root.select-tool(root.overlay-index, 3); } }
-                    IconToolButton { icon: @image-url("icons/ss-brush.svg"); active: root.active-tool == 4; tip: @tr("ui.screenshot.tip_brush" => "Brush (5)"); clicked => { root.select-tool(root.overlay-index, 4); } }
-                    IconToolButton { icon: @image-url("icons/ss-highlight.svg"); active: root.active-tool == 5; tip: @tr("ui.screenshot.tip_highlight" => "Highlighter (6)"); clicked => { root.select-tool(root.overlay-index, 5); } }
-                    IconToolButton { icon: @image-url("icons/ss-text.svg"); active: root.active-tool == 6; tip: @tr("ui.screenshot.tip_text" => "Text (7)"); clicked => { root.select-tool(root.overlay-index, 6); } }
-                    IconToolButton { icon: @image-url("icons/ss-mosaic.svg"); active: root.active-tool == 7; tip: @tr("ui.screenshot.tip_mosaic" => "Mosaic / Blur (8)"); clicked => { root.select-tool(root.overlay-index, 7); } }
-                    IconToolButton { icon: @image-url("icons/ss-step.svg"); active: root.active-tool == 8; tip: @tr("ui.screenshot.tip_step" => "Step number (9)"); clicked => { root.select-tool(root.overlay-index, 8); } }
+                    IconToolButton { icon: @image-url("icons/ss-select.svg"); active: root.active-tool == 0; tip: @tr("ui.screenshot.tip_select" => "Move / Select (1)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.select-tool(root.overlay-index, 0); } }
+                    IconToolButton { icon: @image-url("icons/ss-rect.svg"); active: root.active-tool == 1; tip: @tr("ui.screenshot.tip_rect" => "Rectangle (2)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.select-tool(root.overlay-index, 1); } }
+                    IconToolButton { icon: @image-url("icons/ss-ellipse.svg"); active: root.active-tool == 2; tip: @tr("ui.screenshot.tip_ellipse" => "Ellipse (3)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.select-tool(root.overlay-index, 2); } }
+                    IconToolButton { icon: @image-url("icons/ss-arrow.svg"); active: root.active-tool == 3; tip: @tr("ui.screenshot.tip_arrow" => "Arrow (4)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.select-tool(root.overlay-index, 3); } }
+                    IconToolButton { icon: @image-url("icons/ss-brush.svg"); active: root.active-tool == 4; tip: @tr("ui.screenshot.tip_brush" => "Brush (5)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.select-tool(root.overlay-index, 4); } }
+                    IconToolButton { icon: @image-url("icons/ss-highlight.svg"); active: root.active-tool == 5; tip: @tr("ui.screenshot.tip_highlight" => "Highlighter (6)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.select-tool(root.overlay-index, 5); } }
+                    IconToolButton { icon: @image-url("icons/ss-text.svg"); active: root.active-tool == 6; tip: @tr("ui.screenshot.tip_text" => "Text (7)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.select-tool(root.overlay-index, 6); } }
+                    IconToolButton { icon: @image-url("icons/ss-mosaic.svg"); active: root.active-tool == 7; tip: @tr("ui.screenshot.tip_mosaic" => "Mosaic / Blur (8)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.select-tool(root.overlay-index, 7); } }
+                    IconToolButton { icon: @image-url("icons/ss-step.svg"); active: root.active-tool == 8; tip: @tr("ui.screenshot.tip_step" => "Step number (9)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.select-tool(root.overlay-index, 8); } }
 
                     ToolbarDivider {}
 
-                    IconToolButton { icon: @image-url("icons/ss-undo.svg"); enabled: root.can-undo; tip: @tr("ui.screenshot.tip_undo" => "Undo (Ctrl+Z)"); clicked => { root.undo(root.overlay-index); } }
-                    IconToolButton { icon: @image-url("icons/ss-redo.svg"); enabled: root.can-redo; tip: @tr("ui.screenshot.tip_redo" => "Redo (Ctrl+Y)"); clicked => { root.redo(root.overlay-index); } }
-                    if root.has-selected-annotation: IconToolButton { icon: @image-url("icons/trash.svg"); danger: true; tip: @tr("ui.screenshot.tip_delete" => "Delete selected (Del)"); clicked => { root.delete-annotation(root.overlay-index); } }
+                    IconToolButton { icon: @image-url("icons/ss-undo.svg"); enabled: root.can-undo; tip: @tr("ui.screenshot.tip_undo" => "Undo (Ctrl+Z)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.undo(root.overlay-index); } }
+                    IconToolButton { icon: @image-url("icons/ss-redo.svg"); enabled: root.can-redo; tip: @tr("ui.screenshot.tip_redo" => "Redo (Ctrl+Y)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.redo(root.overlay-index); } }
+                    if root.has-selected-annotation: IconToolButton { icon: @image-url("icons/trash.svg"); danger: true; tip: @tr("ui.screenshot.tip_delete" => "Delete selected (Del)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.delete-annotation(root.overlay-index); } }
 
                     ToolbarDivider {}
 
-                    IconToolButton { icon: @image-url("icons/ss-ocr.svg"); tip: @tr("ui.screenshot.tip_ocr" => "Recognize text & QR (O)"); clicked => { root.run-ocr(root.overlay-index); } }
-                    IconToolButton { icon: @image-url("icons/ss-pin.svg"); tip: @tr("ui.screenshot.tip_pin" => "Pin to screen (P)"); clicked => { root.pin-selection(root.overlay-index); } }
-                    IconToolButton { icon: @image-url("icons/memo.svg"); tip: @tr("ui.screenshot.tip_memo" => "Save to memo quick-paste (M)"); clicked => { root.save-to-memo(root.overlay-index); } }
-                    IconToolButton { icon: @image-url("icons/ss-quicksave.svg"); tip: @tr("ui.screenshot.tip_quicksave" => "Quick save (Ctrl+Shift+S)"); clicked => { root.quick-save(root.overlay-index); } }
-                    IconToolButton { icon: @image-url("icons/download.svg"); tip: @tr("ui.screenshot.tip_save" => "Save as… (Ctrl+S)"); clicked => { root.save-as(root.overlay-index); } }
+                    IconToolButton { icon: @image-url("icons/ss-ocr.svg"); tip: @tr("ui.screenshot.tip_ocr" => "Recognize text & QR (O)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.run-ocr(root.overlay-index); } }
+                    IconToolButton { icon: @image-url("icons/ss-pin.svg"); tip: @tr("ui.screenshot.tip_pin" => "Pin to screen (P)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.pin-selection(root.overlay-index); } }
+                    IconToolButton { icon: @image-url("icons/memo.svg"); tip: @tr("ui.screenshot.tip_memo" => "Save to memo quick-paste (M)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.save-to-memo(root.overlay-index); } }
+                    IconToolButton { icon: @image-url("icons/ss-quicksave.svg"); tip: @tr("ui.screenshot.tip_quicksave" => "Quick save (Ctrl+Shift+S)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.quick-save(root.overlay-index); } }
+                    IconToolButton { icon: @image-url("icons/download.svg"); tip: @tr("ui.screenshot.tip_save" => "Save as… (Ctrl+S)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.save-as(root.overlay-index); } }
 
                     ToolbarDivider {}
 
-                    IconToolButton { icon: @image-url("icons/close.svg"); danger: true; tip: @tr("ui.screenshot.cancel" => "Cancel (Esc)"); clicked => { root.cancel-overlay(root.overlay-index); } }
-                    IconToolButton { icon: @image-url("icons/check.svg"); confirm: true; tip: @tr("ui.screenshot.tip_done" => "Copy to clipboard (Enter / Double-click)"); clicked => { root.copy-and-finish(root.overlay-index); } }
+                    IconToolButton { icon: @image-url("icons/close.svg"); danger: true; tip: @tr("ui.screenshot.cancel" => "Cancel (Esc)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.cancel-overlay(root.overlay-index); } }
+                    IconToolButton { icon: @image-url("icons/check.svg"); confirm: true; tip: @tr("ui.screenshot.tip_done" => "Copy to clipboard (Enter / Double-click)"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, !root.stylebar-visible || !root.stylebar-above); } clicked => { root.copy-and-finish(root.overlay-index); } }
                 }
             }
 
-            // Compact style sub-bar anchored directly below (or above) the drawing tools
+            // Compact dark-glass style sub-bar anchored directly below (or above) the drawing tools
             if root.stylebar-visible: Rectangle {
                 width: stylebar-row.preferred-width;
-                height: 38px;
+                height: 40px;
                 x: clamp(toolbar-box.x, 8px, max(8px, parent.width - self.width - 8px));
-                y: root.stylebar-above ? (toolbar-box.y - 42px) : (toolbar-box.y + 42px);
-                border-radius: 7px;
-                background: #181E29F2;
+                y: root.stylebar-above ? (toolbar-box.y - 46px) : (toolbar-box.y + 46px);
+                border-radius: 10px;
+                background: Theme.overlay-capsule;
                 border-width: 1px;
-                border-color: #FFFFFF24;
+                border-color: Theme.overlay-border;
+                drop-shadow-blur: 16px;
+                drop-shadow-color: #00000077;
+                drop-shadow-offset-y: 4px;
 
                 stylebar-row := HorizontalLayout {
                     padding-left: 8px;
                     padding-right: 8px;
                     padding-top: 4px;
                     padding-bottom: 4px;
-                    spacing: 6px;
+                    spacing: 4px;
                     alignment: start;
 
                     if root.active-tool == 7: HorizontalLayout {
-                        spacing: 4px;
+                        spacing: 3px;
                         alignment: center;
-                        IconToolButton { icon: @image-url("icons/ss-mosaic.svg"); active: root.mosaic-style == 0; tip: @tr("ui.screenshot.mosaic_pixelate" => "Pixelate"); clicked => { root.select-mosaic-style(root.overlay-index, 0); } }
-                        IconToolButton { icon: @image-url("icons/ss-blur.svg"); active: root.mosaic-style == 1; tip: @tr("ui.screenshot.mosaic_blur" => "Blur"); clicked => { root.select-mosaic-style(root.overlay-index, 1); } }
+                        IconToolButton { icon: @image-url("icons/ss-mosaic.svg"); active: root.mosaic-style == 0; tip: @tr("ui.screenshot.mosaic_pixelate" => "Pixelate"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, root.stylebar-above); } clicked => { root.select-mosaic-style(root.overlay-index, 0); } }
+                        IconToolButton { icon: @image-url("icons/ss-blur.svg"); active: root.mosaic-style == 1; tip: @tr("ui.screenshot.mosaic_blur" => "Blur"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, root.stylebar-above); } clicked => { root.select-mosaic-style(root.overlay-index, 1); } }
                     }
 
                     if root.active-tool != 7: HorizontalLayout {
-                        spacing: 5px;
+                        spacing: 3px;
                         alignment: center;
-                        ColorDot { swatch: #EF4444; selected: root.active-color == 0; clicked => { root.select-color(root.overlay-index, 0); } }
-                        ColorDot { swatch: #F97316; selected: root.active-color == 1; clicked => { root.select-color(root.overlay-index, 1); } }
-                        ColorDot { swatch: #EAB308; selected: root.active-color == 2; clicked => { root.select-color(root.overlay-index, 2); } }
-                        ColorDot { swatch: #22C55E; selected: root.active-color == 3; clicked => { root.select-color(root.overlay-index, 3); } }
-                        ColorDot { swatch: #3B82F6; selected: root.active-color == 4; clicked => { root.select-color(root.overlay-index, 4); } }
-                        ColorDot { swatch: #FFFFFF; selected: root.active-color == 5; clicked => { root.select-color(root.overlay-index, 5); } }
+                        ColorDot { swatch: #EF4444; selected: root.active-color == 0; tip: @tr("ui.screenshot.color_red" => "Red"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, root.stylebar-above); } clicked => { root.select-color(root.overlay-index, 0); } }
+                        ColorDot { swatch: #F97316; selected: root.active-color == 1; tip: @tr("ui.screenshot.color_orange" => "Orange"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, root.stylebar-above); } clicked => { root.select-color(root.overlay-index, 1); } }
+                        ColorDot { swatch: #EAB308; selected: root.active-color == 2; tip: @tr("ui.screenshot.color_yellow" => "Yellow"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, root.stylebar-above); } clicked => { root.select-color(root.overlay-index, 2); } }
+                        ColorDot { swatch: #22C55E; selected: root.active-color == 3; tip: @tr("ui.screenshot.color_green" => "Green"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, root.stylebar-above); } clicked => { root.select-color(root.overlay-index, 3); } }
+                        ColorDot { swatch: #3B82F6; selected: root.active-color == 4; tip: @tr("ui.screenshot.color_blue" => "Blue"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, root.stylebar-above); } clicked => { root.select-color(root.overlay-index, 4); } }
+                        ColorDot { swatch: #FFFFFF; selected: root.active-color == 5; tip: @tr("ui.screenshot.color_white" => "White"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, root.stylebar-above); } clicked => { root.select-color(root.overlay-index, 5); } }
                     }
 
                     ToolbarDivider {}
@@ -527,9 +644,9 @@ export component ScreenshotOverlayWindow inherits Window {
                     HorizontalLayout {
                         spacing: 3px;
                         alignment: center;
-                        SizeDot { dot-size: 5px; selected: root.active-size == 0; tip: @tr("ui.screenshot.size_s" => "S"); clicked => { root.select-size(root.overlay-index, 0); } }
-                        SizeDot { dot-size: 9px; selected: root.active-size == 1; tip: @tr("ui.screenshot.size_m" => "M"); clicked => { root.select-size(root.overlay-index, 1); } }
-                        SizeDot { dot-size: 13px; selected: root.active-size == 2; tip: @tr("ui.screenshot.size_l" => "L"); clicked => { root.select-size(root.overlay-index, 2); } }
+                        SizeDot { dot-size: 5px; selected: root.active-size == 0; tip: @tr("ui.screenshot.size_small" => "Small stroke"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, root.stylebar-above); } clicked => { root.select-size(root.overlay-index, 0); } }
+                        SizeDot { dot-size: 9px; selected: root.active-size == 1; tip: @tr("ui.screenshot.size_medium" => "Medium stroke"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, root.stylebar-above); } clicked => { root.select-size(root.overlay-index, 1); } }
+                        SizeDot { dot-size: 13px; selected: root.active-size == 2; tip: @tr("ui.screenshot.size_large" => "Large stroke"); hover-changed(on, cx, ty) => { root.update-tip(on, self.tip, cx, ty, root.stylebar-above); } clicked => { root.select-size(root.overlay-index, 2); } }
                     }
                 }
             }
@@ -540,11 +657,14 @@ export component ScreenshotOverlayWindow inherits Window {
             width: toast-row.preferred-width;
             x: (parent.width - self.width) / 2;
             y: 18px;
-            height: 32px;
-            border-radius: 16px;
-            background: root.toast-error ? #991B1BEE : #0F172AEE;
+            height: 34px;
+            border-radius: 17px;
+            background: root.toast-error ? #991B1BF2 : Theme.overlay-capsule;
             border-width: 1px;
-            border-color: root.toast-error ? #FCA5A566 : #38BDF866;
+            border-color: root.toast-error ? #FCA5A566 : Theme.overlay-accent-bright;
+            drop-shadow-blur: 14px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #00000088;
             toast-row := HorizontalLayout {
                 padding-left: 14px;
                 padding-right: 14px;
@@ -557,19 +677,48 @@ export component ScreenshotOverlayWindow inherits Window {
                 }
             }
         }
+
+        // Zero-latency self-drawn in-canvas tooltip pill (works 100% on Win11 + KDE Wayland overlays).
+        if root.hover-tip != "" && (root.toolbar-visible || root.text-editor-visible): Rectangle {
+            width: tip-row.preferred-width;
+            height: 28px;
+            x: clamp(root.hover-anchor-x - self.width / 2, 8px, max(8px, parent.width - self.width - 8px));
+            y: root.place-tip-above
+                ? max(8px, root.hover-anchor-y - self.height - 10px)
+                : min(parent.height - self.height - 8px, root.hover-anchor-y + 40px);
+            border-radius: 7px;
+            background: #0F141DF8;
+            border-width: 1px;
+            border-color: #FFFFFF30;
+            drop-shadow-blur: 14px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #00000099;
+
+            tip-row := HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: root.hover-tip;
+                    color: #F8FAFC;
+                    font-size: 11.5px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+        }
     }
 }
 
-// Standalone movable OCR & QR result popup so the desktop stays live and usable
+// Standalone movable OCR & QR result popup unified on FloatingShell & Theme tokens.
 export component OcrResultWindow inherits Window {
     title: "Sean Toolbox · Pin · OCR";
     no-frame: true;
     always-on-top: true;
-    background: Theme.surface-elevated;
-    preferred-width: 500px;
-    preferred-height: 360px;
-    min-width: 380px;
-    min-height: 240px;
+    background: Theme.floating-flat ? Theme.surface : transparent;
+    preferred-width: 524px;
+    preferred-height: 384px;
+    min-width: 400px;
+    min-height: 260px;
 
     in property <string> platform-font-family;
     default-font-family: root.platform-font-family;
@@ -607,21 +756,18 @@ export component OcrResultWindow inherits Window {
             reject
         }
 
-        Rectangle {
+        FloatingShell {
             width: 100%;
             height: 100%;
-            background: Theme.surface-elevated;
-            border-width: 1px;
-            border-color: Theme.strong-border;
-            border-radius: Metrics.radius-lg;
+            card-background: Theme.surface-elevated;
 
             VerticalLayout {
-                padding: Metrics.space-md;
-                spacing: 10px;
+                spacing: 0px;
 
                 // Draggable header bar
                 Rectangle {
-                    height: 34px;
+                    height: 44px;
+                    background: Theme.panel;
                     TouchArea {
                         mouse-cursor: grab;
                         pointer-event(event) => {
@@ -631,7 +777,13 @@ export component OcrResultWindow inherits Window {
                         }
                     }
                     HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 10px;
                         spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon { source: @image-url("icons/ss-ocr.svg"); width: 16px; min-height: 16px; colorize: Theme.accent; }
+                        }
                         Text {
                             text: @tr("ui.screenshot.ocr_panel_title" => "Text & QR Recognition");
                             color: Theme.text;
@@ -641,178 +793,217 @@ export component OcrResultWindow inherits Window {
                             vertical-alignment: center;
                             overflow: elide;
                         }
-                        SelectBox {
-                            width: 196px;
-                            model: root.model-labels;
-                            current-index <=> root.selected-model-index;
-                            enabled: root.ocr-state != 2;
-                            accessible-label: @tr("ui.screenshot.ocr_model_switcher" => "OCR model");
-                            selected(idx) => { root.select-ocr-model(idx); }
+                        VerticalLayout {
+                            alignment: center;
+                            SelectBox {
+                                width: 192px;
+                                model: root.model-labels;
+                                current-index <=> root.selected-model-index;
+                                enabled: root.ocr-state != 2;
+                                accessible-label: @tr("ui.screenshot.ocr_model_switcher" => "OCR model");
+                                selected(idx) => { root.select-ocr-model(idx); }
+                            }
                         }
-                        IconButton {
-                            icon: @image-url("icons/close.svg");
-                            danger: true;
-                            label: @tr("ui.screenshot.cancel" => "Cancel (Esc)");
-                            clicked => { root.close-window(); }
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                size: 28px;
+                                icon: @image-url("icons/close.svg");
+                                danger: true;
+                                label: @tr("ui.screenshot.cancel" => "Cancel (Esc)");
+                                clicked => { root.close-window(); }
+                            }
                         }
                     }
                 }
 
-                if root.qr-result-text != "": Rectangle {
-                    border-radius: Metrics.radius-md;
-                    background: Theme.accent-soft;
-                    border-width: 1px;
-                    border-color: Theme.accent-border;
-                    VerticalLayout {
-                        padding: 10px;
-                        spacing: 6px;
-                        Text {
-                            text: @tr("ui.screenshot.qr_detected" => "QR Code Detected");
-                            color: Theme.accent;
-                            font-size: 11px;
-                            font-weight: 600;
-                        }
-                        Text {
-                            text: root.qr-result-text;
-                            color: Theme.text;
-                            font-size: 12px;
-                            wrap: word-wrap;
-                        }
-                        HorizontalLayout {
+                Divider {}
+
+                // Body content
+                VerticalLayout {
+                    vertical-stretch: 1;
+                    padding: Metrics.space-md;
+                    spacing: 10px;
+
+                    if root.qr-result-text != "": Rectangle {
+                        border-radius: Metrics.radius-md;
+                        background: Theme.accent-soft;
+                        border-width: 1px;
+                        border-color: Theme.accent-border;
+                        VerticalLayout {
+                            padding: 10px;
                             spacing: 6px;
-                            ActionButton {
-                                text: @tr("ui.screenshot.copy_qr" => "Copy QR");
-                                primary: true;
-                                small: true;
-                                clicked => { root.copy-qr-text(); }
+                            Text {
+                                text: @tr("ui.screenshot.qr_detected" => "QR Code Detected");
+                                color: Theme.accent;
+                                font-size: 11px;
+                                font-weight: 600;
                             }
-                            if root.qr-is-url: ActionButton {
-                                text: @tr("ui.screenshot.open_url" => "Open link");
-                                small: true;
-                                clicked => { root.open-qr-url(); }
+                            Text {
+                                text: root.qr-result-text;
+                                color: Theme.text;
+                                font-size: 12px;
+                                wrap: word-wrap;
                             }
-                            Rectangle { horizontal-stretch: 1; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                ActionButton {
+                                    text: @tr("ui.screenshot.copy_qr" => "Copy QR");
+                                    primary: true;
+                                    small: true;
+                                    clicked => { root.copy-qr-text(); }
+                                }
+                                if root.qr-is-url: ActionButton {
+                                    text: @tr("ui.screenshot.open_url" => "Open link");
+                                    small: true;
+                                    clicked => { root.open-qr-url(); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
                         }
                     }
-                }
 
-                if root.ocr-state == 1: VerticalLayout {
-                    spacing: 12px;
-                    vertical-stretch: 1;
-                    alignment: center;
-                    Text {
-                        text: root.ocr-status-text;
-                        color: Theme.secondary;
-                        font-size: 12.5px;
-                        wrap: word-wrap;
-                        horizontal-alignment: center;
-                    }
-                    HorizontalLayout {
+                    if root.ocr-state == 1: VerticalLayout {
+                        spacing: 12px;
+                        vertical-stretch: 1;
                         alignment: center;
-                        ActionButton {
-                            text: root.download-button-label;
-                            primary: true;
-                            clicked => { root.download-ocr-model(); }
-                        }
-                    }
-                }
-
-                if root.ocr-state == 2: VerticalLayout {
-                    spacing: 10px;
-                    vertical-stretch: 1;
-                    alignment: center;
-                    Text {
-                        text: root.ocr-status-text;
-                        color: Theme.text;
-                        font-size: 12.5px;
-                        horizontal-alignment: center;
-                    }
-                    Rectangle {
-                        height: 6px;
-                        border-radius: 3px;
-                        background: Theme.raised;
-                        Rectangle {
-                            x: 0px;
-                            y: 0px;
-                            height: 6px;
-                            border-radius: 3px;
-                            width: parent.width * clamp(root.ocr-download-percent, 0, 100) / 100;
-                            background: Theme.accent;
-                        }
-                    }
-                    HorizontalLayout {
-                        alignment: center;
-                        ActionButton {
-                            text: @tr("ui.screenshot.cancel_download" => "Cancel download");
-                            danger: true;
-                            small: true;
-                            clicked => { root.cancel-ocr-download(); }
-                        }
-                    }
-                }
-
-                if root.ocr-state == 3: VerticalLayout {
-                    spacing: 10px;
-                    vertical-stretch: 1;
-                    alignment: center;
-                    HorizontalLayout {
-                        alignment: center;
-                        spacing: 8px;
-                        Spinner { indeterminate: true; width: 20px; height: 20px; }
                         Text {
                             text: root.ocr-status-text;
                             color: Theme.secondary;
                             font-size: 12.5px;
-                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            ActionButton {
+                                text: root.download-button-label;
+                                primary: true;
+                                clicked => { root.download-ocr-model(); }
+                            }
+                        }
+                    }
+
+                    if root.ocr-state == 2: VerticalLayout {
+                        spacing: 10px;
+                        vertical-stretch: 1;
+                        alignment: center;
+                        Text {
+                            text: root.ocr-status-text;
+                            color: Theme.text;
+                            font-size: 12.5px;
+                            horizontal-alignment: center;
+                        }
+                        Rectangle {
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Theme.raised;
+                            Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                height: 6px;
+                                border-radius: 3px;
+                                width: parent.width * clamp(root.ocr-download-percent, 0, 100) / 100;
+                                background: Theme.accent;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            ActionButton {
+                                text: @tr("ui.screenshot.cancel_download" => "Cancel download");
+                                danger: true;
+                                small: true;
+                                clicked => { root.cancel-ocr-download(); }
+                            }
+                        }
+                    }
+
+                    if root.ocr-state == 3: VerticalLayout {
+                        spacing: 10px;
+                        vertical-stretch: 1;
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            Spinner { indeterminate: true; width: 20px; height: 20px; }
+                            Text {
+                                text: root.ocr-status-text;
+                                color: Theme.secondary;
+                                font-size: 12.5px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.ocr-state == 4: Rectangle {
+                        vertical-stretch: 1;
+                        border-radius: Metrics.radius-md;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        background: Theme.input-bg;
+                        clip: true;
+                        TextEdit {
+                            width: 100%;
+                            height: 100%;
+                            text <=> root.ocr-result-text;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    if root.ocr-state == 5: VerticalLayout {
+                        spacing: 10px;
+                        vertical-stretch: 1;
+                        alignment: center;
+                        Text {
+                            text: root.ocr-status-text;
+                            color: Theme.danger;
+                            font-size: 12.5px;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            ActionButton {
+                                text: @tr("ui.screenshot.retry_ocr" => "Retry");
+                                primary: true;
+                                small: true;
+                                clicked => { root.retry-ocr(); }
+                            }
                         }
                     }
                 }
 
-                if root.ocr-state == 4: VerticalLayout {
-                    spacing: 8px;
-                    vertical-stretch: 1;
-                    TextEdit {
-                        text <=> root.ocr-result-text;
-                        vertical-stretch: 1;
-                        wrap: word-wrap;
-                    }
+                Divider {}
+
+                // Unified 36px Raycast footer
+                Rectangle {
+                    height: 36px;
+                    background: Theme.panel;
                     HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 10px;
                         spacing: 8px;
                         Text {
                             text: root.ocr-status-text;
                             color: Theme.muted;
-                            font-size: 11px;
+                            font-size: 11.5px;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                             overflow: elide;
                         }
-                        ActionButton {
-                            text: @tr("ui.screenshot.copy_all_text" => "Copy text");
-                            primary: true;
-                            small: true;
-                            clicked => { root.copy-ocr-text(root.ocr-result-text); }
+                        VerticalLayout {
+                            alignment: center;
+                            Keycap { text: "Esc"; }
                         }
-                    }
-                }
-
-                if root.ocr-state == 5: VerticalLayout {
-                    spacing: 10px;
-                    vertical-stretch: 1;
-                    alignment: center;
-                    Text {
-                        text: root.ocr-status-text;
-                        color: Theme.danger;
-                        font-size: 12.5px;
-                        wrap: word-wrap;
-                        horizontal-alignment: center;
-                    }
-                    HorizontalLayout {
-                        alignment: center;
-                        ActionButton {
-                            text: @tr("ui.screenshot.retry_ocr" => "Retry");
-                            primary: true;
-                            small: true;
-                            clicked => { root.retry-ocr(); }
+                        if root.ocr-state == 4: VerticalLayout {
+                            alignment: center;
+                            ActionButton {
+                                text: @tr("ui.screenshot.copy_all_text" => "Copy text");
+                                primary: true;
+                                small: true;
+                                clicked => { root.copy-ocr-text(root.ocr-result-text); }
+                            }
                         }
                     }
                 }

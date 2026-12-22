@@ -51,6 +51,7 @@ impl Controller {
         let lh = ((image.height() as f32) / base_scale).round().max(48.0);
 
         let pin = PinWindow::new().map_err(|e| e.to_string())?;
+        self.apply_theme_to_pin(&pin);
         #[cfg(windows)]
         pin.set_platform_font_family("Microsoft YaHei UI".into());
         pin.set_pin_id(pin_id);

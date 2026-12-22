@@ -65,8 +65,9 @@ export component SectionLabel inherits Text {
 }
 
 export component Divider inherits Rectangle {
+    in property <bool> subtle: false;
     height: 1px;
-    background: Theme.subtle-border;
+    background: root.subtle ? Theme.subtle-border : Theme.border;
 }
 
 export component Keycap inherits Rectangle {

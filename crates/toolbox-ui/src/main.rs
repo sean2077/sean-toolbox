@@ -420,10 +420,12 @@ impl Controller {
         let accent = accent_index(accent_from_index(self.ui().get_setting_accent()));
         let compact =
             density_from_index(self.ui().get_setting_density()) == toolbox_core::UiDensity::Compact;
+        let flat = floating_flat_mode();
         let apply_globals = |palette: Palette<'_>, theme: Theme<'_>| {
             palette.set_color_scheme(scheme);
             theme.set_accent_preset(accent);
             theme.set_compact(compact);
+            theme.set_floating_flat(flat);
         };
         apply_globals(self.ui().global::<Palette>(), self.ui().global::<Theme>());
         apply_globals(
@@ -442,11 +444,25 @@ impl Controller {
             self.devtools_window().global::<Palette>(),
             self.devtools_window().global::<Theme>(),
         );
-        if let Some(popup) = self.state.borrow().screenshot.ocr_popup.as_ref() {
-            apply_globals(
-                popup.window.global::<Palette>(),
-                popup.window.global::<Theme>(),
-            );
+        {
+            let state = self.state.borrow();
+            if let Some(popup) = state.screenshot.ocr_popup.as_ref() {
+                apply_globals(
+                    popup.window.global::<Palette>(),
+                    popup.window.global::<Theme>(),
+                );
+            }
+            if let Some(session) = state.screenshot.session.as_ref() {
+                for surface in &session.surfaces {
+                    apply_globals(
+                        surface.window.global::<Palette>(),
+                        surface.window.global::<Theme>(),
+                    );
+                }
+            }
+            for pin in &state.pins.pins {
+                apply_globals(pin.window.global::<Palette>(), pin.window.global::<Theme>());
+            }
         }
         self.apply_native_theme();
     }
@@ -464,6 +480,34 @@ impl Controller {
         let theme = popup.global::<Theme>();
         theme.set_accent_preset(accent);
         theme.set_compact(compact);
+        theme.set_floating_flat(floating_flat_mode());
+        if cfg!(target_os = "macos") {
+            theme.set_command_key("⌘".into());
+        }
+    }
+
+    pub(crate) fn apply_theme_to_overlay(&self, overlay: &ScreenshotOverlayWindow) {
+        let accent = accent_index(accent_from_index(self.ui().get_setting_accent()));
+        let compact =
+            density_from_index(self.ui().get_setting_density()) == toolbox_core::UiDensity::Compact;
+        let theme = overlay.global::<Theme>();
+        theme.set_accent_preset(accent);
+        theme.set_compact(compact);
+        if cfg!(target_os = "macos") {
+            theme.set_command_key("⌘".into());
+        }
+    }
+
+    pub(crate) fn apply_theme_to_pin(&self, pin: &PinWindow) {
+        let accent = accent_index(accent_from_index(self.ui().get_setting_accent()));
+        let compact =
+            density_from_index(self.ui().get_setting_density()) == toolbox_core::UiDensity::Compact;
+        let theme = pin.global::<Theme>();
+        theme.set_accent_preset(accent);
+        theme.set_compact(compact);
+        if cfg!(target_os = "macos") {
+            theme.set_command_key("⌘".into());
+        }
     }
 
     pub(crate) fn apply_native_theme(&self) {
@@ -990,6 +1034,49 @@ fn arguments() -> Result<(UiPage, String), String> {
     Ok((page, endpoint))
 }
 
+/// Determine whether frameless floating windows should render in crisp opaque flat mode
+/// instead of transparent rounded shadow cards (e.g., on non-composited X11/Xvfb or explicit
+/// software-renderer fallback).
+pub(crate) fn floating_flat_mode() -> bool {
+    static FLAT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAT.get_or_init(|| {
+        if std::env::var("SLINT_BACKEND")
+            .ok()
+            .is_some_and(|v| v.to_ascii_lowercase().contains("software"))
+        {
+            return true;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                return false;
+            }
+            use x11rb::protocol::xproto::ConnectionExt;
+            let Ok((conn, screen_num)) = x11rb::connect(None) else {
+                return true;
+            };
+            let atom_name = format!("_NET_WM_CM_S{screen_num}");
+            let Ok(atom_cookie) = conn.intern_atom(false, atom_name.as_bytes()) else {
+                return true;
+            };
+            let Ok(atom_reply) = atom_cookie.reply() else {
+                return true;
+            };
+            let Ok(owner_cookie) = conn.get_selection_owner(atom_reply.atom) else {
+                return true;
+            };
+            match owner_cookie.reply() {
+                Ok(reply) => reply.owner == 0,
+                Err(_) => true,
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    })
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (page, endpoint) = arguments()?;
     worker::init_dialog_logging();
@@ -1020,6 +1107,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // `git describe` of the build, or `v<package version>` without tags.
     ui.set_version_label(env!("SEAN_TOOLBOX_VERSION").into());
+    let floating_flat = floating_flat_mode();
+    ui.global::<Theme>().set_floating_flat(floating_flat);
+    launcher.global::<Theme>().set_floating_flat(floating_flat);
+    emoji_win.global::<Theme>().set_floating_flat(floating_flat);
+    memo_panel
+        .global::<Theme>()
+        .set_floating_flat(floating_flat);
+    devtools_win
+        .global::<Theme>()
+        .set_floating_flat(floating_flat);
     if cfg!(target_os = "macos") {
         ui.global::<Theme>().set_command_key("⌘".into());
         launcher.global::<Theme>().set_command_key("⌘".into());
