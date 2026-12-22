@@ -10,7 +10,7 @@ use crate::hid::{
 };
 use crate::protocol::{DisplayRect, Edge, MouseButton, f64_to_fp16, fp16_to_f64};
 use crate::topology::{
-    EdgeSegment, detect_exit_edges, norm_q16_to_position, position_to_norm_q16,
+    EdgeSegment, clamp_to_displays, detect_exit_edges, norm_q16_to_position, position_to_norm_q16,
     primary_display_center,
 };
 use core_foundation::{
@@ -397,6 +397,10 @@ impl CaptureBackend for MacosCaptureBackend {
         self.sleep.set_active(active);
     }
 
+    fn needs_client_key_repeat(&self) -> bool {
+        true
+    }
+
     fn stop(&mut self) {
         self.stop.store(true, Ordering::Release);
         {
@@ -514,8 +518,10 @@ fn handle_mac_tap_event(
                     CGEventGetIntegerValueField(event, EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_2)
                 };
                 if dx != 0 || dy != 0 {
+                    // macOS axis 2 positive = scroll left; normalize to protocol
+                    // convention (positive dx_v120 = scroll right, positive dy_v120 = up).
                     let _ = events.send(CaptureEvent::PointerScroll {
-                        dx_v120: (dx as i32) * 120,
+                        dx_v120: -(dx as i32) * 120,
                         dy_v120: (dy as i32) * 120,
                     });
                 }
@@ -695,9 +701,18 @@ impl EmulateBackend for MacosEmulateBackend {
         if suppress.is_none() {
             self.entry_guard = None;
         }
-        let (exits, exit_count) = detect_exit_edges(nx, ny, bounds, suppress);
-        self.cursor_x = nx.clamp(f64::from(min_x), f64::from(max_x));
-        self.cursor_y = ny.clamp(f64::from(min_y), f64::from(max_y));
+        let (exits, exit_count) = if !self.pressed_buttons.is_empty() {
+            ([None, None], 0)
+        } else {
+            detect_exit_edges(nx, ny, bounds, suppress)
+        };
+        let (cx, cy) = clamp_to_displays(
+            &self.displays,
+            nx.clamp(f64::from(min_x), f64::from(max_x)),
+            ny.clamp(f64::from(min_y), f64::from(max_y)),
+        );
+        self.cursor_x = cx;
+        self.cursor_y = cy;
 
         if exit_count > 0
             && let Some(tx) = &self.events
@@ -719,14 +734,35 @@ impl EmulateBackend for MacosEmulateBackend {
 
         let src = Self::source()?;
         let pt = CGPoint::new(self.cursor_x, self.cursor_y);
-        let (ev_type, btn) = if self.pressed_buttons.contains(&MouseButton::Left) {
-            (CGEventType::LeftMouseDragged, CGMouseButton::Left)
+        let (ev_type, btn, other_num) = if self.pressed_buttons.contains(&MouseButton::Left) {
+            (CGEventType::LeftMouseDragged, CGMouseButton::Left, None)
         } else if self.pressed_buttons.contains(&MouseButton::Right) {
-            (CGEventType::RightMouseDragged, CGMouseButton::Right)
+            (CGEventType::RightMouseDragged, CGMouseButton::Right, None)
+        } else if self.pressed_buttons.contains(&MouseButton::Middle) {
+            (
+                CGEventType::OtherMouseDragged,
+                CGMouseButton::Center,
+                Some(2),
+            )
+        } else if self.pressed_buttons.contains(&MouseButton::Back) {
+            (
+                CGEventType::OtherMouseDragged,
+                CGMouseButton::Center,
+                Some(3),
+            )
+        } else if self.pressed_buttons.contains(&MouseButton::Forward) {
+            (
+                CGEventType::OtherMouseDragged,
+                CGMouseButton::Center,
+                Some(4),
+            )
         } else {
-            (CGEventType::MouseMoved, CGMouseButton::Left)
+            (CGEventType::MouseMoved, CGMouseButton::Left, None)
         };
         if let Ok(ev) = CGEvent::new_mouse_event(src, ev_type, pt, btn) {
+            if let Some(num) = other_num {
+                ev.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, num);
+            }
             ev.set_flags(self.mod_flags);
             ev.post(CGEventTapLocation::HID);
         }
@@ -777,7 +813,7 @@ impl EmulateBackend for MacosEmulateBackend {
 
     fn scroll(&mut self, dx_v120: i32, dy_v120: i32) -> Result<(), String> {
         let px_y = (dy_v120 as f64 / 4.0).round() as i32;
-        let px_x = (dx_v120 as f64 / 4.0).round() as i32;
+        let px_x = (-dx_v120 as f64 / 4.0).round() as i32;
         unsafe {
             let ev = CGEventCreateScrollWheelEvent2(
                 std::ptr::null(),
@@ -843,6 +879,10 @@ impl EmulateBackend for MacosEmulateBackend {
 
     fn set_prevent_sleep(&mut self, active: bool) {
         self.sleep.set_active(active);
+    }
+
+    fn needs_client_key_repeat(&self) -> bool {
+        true
     }
 
     fn stop(&mut self) {

@@ -9,7 +9,7 @@ use crate::backend::{
 use crate::hid::{evdev_to_hid, hid_to_evdev};
 use crate::protocol::{DisplayRect, Edge, MouseButton, f64_to_fp16, fp16_to_f64};
 use crate::topology::{
-    EdgeSegment, detect_exit_edges, norm_q16_to_position, position_to_norm_q16,
+    EdgeSegment, clamp_to_displays, detect_exit_edges, norm_q16_to_position, position_to_norm_q16,
     primary_display_center,
 };
 use std::{
@@ -439,6 +439,15 @@ fn x11_capture_loop(
                 && let Ok(cookie) = conn.query_pointer(root)
                 && let Ok(reply) = cookie.reply()
             {
+                let dragging = (u16::from(reply.mask)
+                    & (u16::from(xproto::KeyButMask::BUTTON1)
+                        | u16::from(xproto::KeyButMask::BUTTON2)
+                        | u16::from(xproto::KeyButMask::BUTTON3)))
+                    != 0;
+                if dragging {
+                    thread::sleep(Duration::from_millis(12));
+                    continue;
+                }
                 let px = i32::from(reply.root_x);
                 let py = i32::from(reply.root_y);
                 let hit = barriers.iter().find(|seg| match seg.edge {
@@ -487,6 +496,8 @@ pub struct X11EmulateBackend {
     active: bool,
     pressed_keys: HashSet<u8>,
     pressed_buttons: HashSet<u8>,
+    scroll_acc_x: i32,
+    scroll_acc_y: i32,
     inhibitor: ScreenSaverInhibitor,
 }
 
@@ -511,6 +522,8 @@ impl X11EmulateBackend {
             active: false,
             pressed_keys: HashSet::new(),
             pressed_buttons: HashSet::new(),
+            scroll_acc_x: 0,
+            scroll_acc_y: 0,
             inhibitor: ScreenSaverInhibitor::new(),
         })
     }
@@ -553,6 +566,8 @@ impl EmulateBackend for X11EmulateBackend {
         self.cursor_x = f64::from(x);
         self.cursor_y = f64::from(y);
         self.entry_guard = Some((entry_edge, Instant::now()));
+        self.scroll_acc_x = 0;
+        self.scroll_acc_y = 0;
         self.active = true;
         let _ = xfixes::show_cursor(&self.conn, self.root);
         let _ = self
@@ -563,6 +578,8 @@ impl EmulateBackend for X11EmulateBackend {
 
     fn leave(&mut self) -> Result<(), String> {
         self.entry_guard = None;
+        self.scroll_acc_x = 0;
+        self.scroll_acc_y = 0;
         self.release_all()?;
         self.active = false;
         let _ = xfixes::hide_cursor(&self.conn, self.root);
@@ -581,9 +598,16 @@ impl EmulateBackend for X11EmulateBackend {
         if suppress.is_none() {
             self.entry_guard = None;
         }
-        let (exits, exit_count) = detect_exit_edges(nx, ny, bounds, suppress);
-        let clamped_x = nx.clamp(f64::from(min_x), f64::from(max_x));
-        let clamped_y = ny.clamp(f64::from(min_y), f64::from(max_y));
+        let (exits, exit_count) = if !self.pressed_buttons.is_empty() {
+            ([None, None], 0)
+        } else {
+            detect_exit_edges(nx, ny, bounds, suppress)
+        };
+        let (clamped_x, clamped_y) = clamp_to_displays(
+            &self.displays,
+            nx.clamp(f64::from(min_x), f64::from(max_x)),
+            ny.clamp(f64::from(min_y), f64::from(max_y)),
+        );
         self.cursor_x = clamped_x;
         self.cursor_y = clamped_y;
 
@@ -659,12 +683,20 @@ impl EmulateBackend for X11EmulateBackend {
             }
         };
         if dy_v120 != 0 {
-            let steps = (dy_v120.abs() + 60) / 120;
-            click(if dy_v120 > 0 { 4 } else { 5 }, steps.max(1));
+            self.scroll_acc_y = self.scroll_acc_y.saturating_add(dy_v120);
+            let steps = self.scroll_acc_y / 120;
+            if steps != 0 {
+                self.scroll_acc_y -= steps * 120;
+                click(if steps > 0 { 4 } else { 5 }, steps.abs());
+            }
         }
         if dx_v120 != 0 {
-            let steps = (dx_v120.abs() + 60) / 120;
-            click(if dx_v120 > 0 { 7 } else { 6 }, steps.max(1));
+            self.scroll_acc_x = self.scroll_acc_x.saturating_add(dx_v120);
+            let steps = self.scroll_acc_x / 120;
+            if steps != 0 {
+                self.scroll_acc_x -= steps * 120;
+                click(if steps > 0 { 7 } else { 6 }, steps.abs());
+            }
         }
         self.conn.flush().map_err(|e| e.to_string())
     }

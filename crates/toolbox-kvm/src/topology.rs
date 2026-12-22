@@ -407,6 +407,37 @@ pub fn pixel_to_virtual_desktop_abs(
     (map_axis(ix, vx, vw), map_axis(iy, vy, vh))
 }
 
+/// Clamp `(x, y)` onto the nearest actual display rectangle in `displays`.
+///
+/// Prevents the emulated pointer from wandering into invisible dead corners of
+/// the virtual bounding box on mismatched / L-shaped multi-monitor layouts.
+pub fn clamp_to_displays(displays: &[DisplayRect], x: f64, y: f64) -> (f64, f64) {
+    if displays.is_empty() {
+        return (x, y);
+    }
+    let mut best = (x, y);
+    let mut best_dist_sq = f64::INFINITY;
+    for d in displays {
+        let min_x = f64::from(d.x);
+        let max_x = f64::from((d.right() - 1).max(d.x));
+        let min_y = f64::from(d.y);
+        let max_y = f64::from((d.bottom() - 1).max(d.y));
+        if x >= min_x && x <= max_x && y >= min_y && y <= max_y {
+            return (x, y);
+        }
+        let cx = x.clamp(min_x, max_x);
+        let cy = y.clamp(min_y, max_y);
+        let dx = x - cx;
+        let dy = y - cy;
+        let dist_sq = dx * dx + dy * dy;
+        if dist_sq < best_dist_sq {
+            best_dist_sq = dist_sq;
+            best = (cx, cy);
+        }
+    }
+    best
+}
+
 /// Center of the primary display (used as fallback when releasing capture or
 /// switching by hotkey).
 pub fn primary_display_center(displays: &[DisplayRect]) -> (i32, i32) {
@@ -623,6 +654,24 @@ mod tests {
         assert_eq!(
             dy_hi,
             pixel_to_virtual_desktop_abs(2559, 1439, (0, 0, 2560, 1440)).1
+        );
+    }
+
+    #[test]
+    fn clamp_to_displays_keeps_pointer_out_of_l_shaped_dead_zones() {
+        let displays = dual_monitors(); // 2048x1152 at (0,0) + 2560x1440 at (2048,0)
+        // Inside monitor 1: unchanged.
+        assert_eq!(clamp_to_displays(&displays, 500.5, 600.25), (500.5, 600.25));
+        // Inside dead corner below monitor 1 (x=1900, y=1300): closest is monitor 1 bottom (1900, 1151)
+        // vs monitor 2 left (2048, 1300); dy=149 vs dx=148 -> monitor 2 left (2048, 1300).
+        assert_eq!(
+            clamp_to_displays(&displays, 1900.0, 1300.0),
+            (2048.0, 1300.0)
+        );
+        // Deeper left in dead corner (x=1000, y=1300): clamps up to monitor 1 bottom (1000, 1151).
+        assert_eq!(
+            clamp_to_displays(&displays, 1000.0, 1300.0),
+            (1000.0, 1151.0)
         );
     }
 

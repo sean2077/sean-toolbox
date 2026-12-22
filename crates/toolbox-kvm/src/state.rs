@@ -6,7 +6,8 @@
 //! `ReleaseAll` + `Leave` sequence is emitted before relinquishing capture.
 
 use crate::hid::{
-    MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER, modifier_bit, parse_hid_hotkey, remap_hid_key,
+    MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER, collapsed_modifiers, modifier_key_bit,
+    parse_hid_hotkey, remap_hid_key,
 };
 use crate::protocol::{DisplayRect, Edge, KvmMessage, MouseButton};
 use crate::topology::{GridTopology, norm_q16_to_position, primary_display_center};
@@ -48,8 +49,12 @@ pub struct HubRouter {
     remote_pressed_keys: HashSet<(u8, u16)>,
     /// Mouse button bitmask currently held down on the active remote peer.
     remote_pressed_buttons: u8,
-    /// Physical modifier bitmask currently held on the Hub keyboard while captured.
-    captured_modifiers: u8,
+    /// Per-key 8-bit bitmask of physical modifier keys (`0xE0..=0xE7`) currently
+    /// held on the Hub keyboard while captured.
+    captured_modifier_keys: u8,
+    /// Keys whose press was consumed locally by a KVM hotkey so their matching
+    /// release is also swallowed instead of leaking to a remote peer.
+    suppressed_keys: HashSet<(u8, u16)>,
     lock_hotkey: Option<(u8, u16)>,
     cycle_hotkey: Option<(u8, u16)>,
     emergency_hotkey: Option<(u8, u16)>,
@@ -82,7 +87,8 @@ impl HubRouter {
             seq: 0,
             remote_pressed_keys: HashSet::new(),
             remote_pressed_buttons: 0,
-            captured_modifiers: 0,
+            captured_modifier_keys: 0,
+            suppressed_keys: HashSet::new(),
             lock_hotkey: parse_hid_hotkey(&kvm_cfg.hotkeys.lock_to_screen),
             cycle_hotkey: parse_hid_hotkey(&kvm_cfg.hotkeys.cycle_screen),
             emergency_hotkey: parse_hid_hotkey(&kvm_cfg.hotkeys.emergency_release),
@@ -136,6 +142,7 @@ impl HubRouter {
             self.active_peer = None;
             let capture_id = self.active_capture_id.take();
             self.clear_captured_state();
+            self.suppressed_keys.clear();
             let (x, y) = primary_display_center(&self.local_displays);
             return vec![RouterAction::ReleaseLocalCapture { x, y, capture_id }];
         }
@@ -151,6 +158,7 @@ impl HubRouter {
             self.active_peer = None;
             let capture_id = self.active_capture_id.take();
             self.clear_captured_state();
+            self.suppressed_keys.clear();
             let (x, y) = primary_display_center(&self.local_displays);
             return vec![RouterAction::ReleaseLocalCapture { x, y, capture_id }];
         }
@@ -221,6 +229,7 @@ impl HubRouter {
             return Vec::new();
         }
         let mut actions = self.leave_current_peer();
+        self.suppressed_keys.clear();
         let release_cid = capture_id.or(self.active_capture_id.take());
         self.active_capture_id = None;
         let (x, y) = primary_display_center(&self.local_displays);
@@ -241,7 +250,7 @@ impl HubRouter {
         seq: u32,
         lock_state: u8,
     ) -> Vec<RouterAction> {
-        if self.suspended || self.locked_to_screen {
+        if self.suspended || self.locked_to_screen || self.remote_pressed_buttons != 0 {
             return Vec::new();
         }
         if self.active_peer.as_deref() != Some(from_peer) {
@@ -375,36 +384,45 @@ impl HubRouter {
         usage: u16,
         pressed: bool,
     ) -> Vec<RouterAction> {
-        let mod_bit = modifier_bit(usage_page, usage);
-        if mod_bit != 0 {
+        let mod_key_bit = modifier_key_bit(usage_page, usage);
+        if mod_key_bit != 0 {
             if pressed {
-                self.captured_modifiers |= mod_bit;
+                self.captured_modifier_keys |= mod_key_bit;
             } else {
-                self.captured_modifiers &= !mod_bit;
+                self.captured_modifier_keys &= !mod_key_bit;
             }
+        }
+
+        if !pressed && self.suppressed_keys.remove(&(usage_page, usage)) {
+            return Vec::new();
         }
 
         if pressed && usage_page == crate::hid::USAGE_PAGE_KEYBOARD {
             let chord = (
-                self.captured_modifiers & (MOD_CTRL | MOD_SHIFT | MOD_ALT | MOD_SUPER),
+                collapsed_modifiers(self.captured_modifier_keys)
+                    & (MOD_CTRL | MOD_SHIFT | MOD_ALT | MOD_SUPER),
                 usage,
             );
             if self.emergency_hotkey == Some(chord) {
                 self.locked_to_screen = false;
+                self.suppressed_keys.insert((usage_page, usage));
                 return self.return_to_hub_center();
             }
             if self.lock_hotkey == Some(chord) {
                 self.locked_to_screen = !self.locked_to_screen;
+                self.suppressed_keys.insert((usage_page, usage));
                 return Vec::new();
             }
             if self.cycle_hotkey == Some(chord)
                 && let Ok(actions) = self.switch_to("next")
             {
+                self.suppressed_keys.insert((usage_page, usage));
                 return actions;
             }
             if let Some(target_peer) = self.peer_hotkeys.get(&chord).cloned()
                 && let Ok(actions) = self.switch_to(&target_peer)
             {
+                self.suppressed_keys.insert((usage_page, usage));
                 return actions;
             }
         }
@@ -440,6 +458,7 @@ impl HubRouter {
     pub fn force_return_local(&mut self) -> Vec<RouterAction> {
         self.locked_to_screen = false;
         let mut actions = self.leave_current_peer();
+        self.suppressed_keys.clear();
         self.active_capture_id = None;
         let (x, y) = primary_display_center(&self.local_displays);
         actions.push(RouterAction::ReleaseLocalCapture {
@@ -469,6 +488,7 @@ impl HubRouter {
 
     fn return_to_hub_center(&mut self) -> Vec<RouterAction> {
         let mut actions = self.leave_current_peer();
+        self.suppressed_keys.clear();
         let capture_id = self.active_capture_id.take();
         let (x, y) = primary_display_center(&self.local_displays);
         actions.push(RouterAction::ReleaseLocalCapture { x, y, capture_id });
@@ -530,7 +550,7 @@ impl HubRouter {
     fn clear_captured_state(&mut self) {
         self.remote_pressed_keys.clear();
         self.remote_pressed_buttons = 0;
-        self.captured_modifiers = 0;
+        self.captured_modifier_keys = 0;
     }
 }
 
@@ -780,5 +800,66 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    #[test]
+    fn dragging_blocks_edge_leave_until_mouse_button_released() {
+        let mut router = sample_router();
+        let _ = router.on_local_edge_crossed(1, Edge::Bottom, 32768, 0);
+        assert_eq!(router.active_device(), "w11");
+
+        // Hold Left mouse button (e.g. Aero-Snapping a window to top edge).
+        let _ = router.on_captured_button(MouseButton::Left, true);
+        assert!(
+            router
+                .on_peer_leave_request("w11", Edge::Top, 32768, 0, 0)
+                .is_empty()
+        );
+        assert_eq!(router.active_device(), "w11");
+
+        // Once released, crossing the top edge returns cleanly to u26.
+        let _ = router.on_captured_button(MouseButton::Left, false);
+        let acts = router.on_peer_leave_request("w11", Edge::Top, 32768, 0, 0);
+        assert_eq!(router.active_device(), "u26");
+        assert!(
+            acts.iter()
+                .any(|a| matches!(a, RouterAction::ReleaseLocalCapture { .. }))
+        );
+    }
+
+    #[test]
+    fn dual_shift_and_local_hotkey_key_up_suppression_work() {
+        use crate::hid::HID_KEY_RIGHT_SHIFT;
+
+        let mut router = sample_router();
+        let _ = router.on_local_edge_crossed(2, Edge::Bottom, 32768, 0);
+
+        // Press and release ScrollLock (local lock hotkey): neither down nor up leaks to w11.
+        assert!(
+            router
+                .on_captured_key(USAGE_PAGE_KEYBOARD, HID_KEY_SCROLL_LOCK, true)
+                .is_empty()
+        );
+        assert!(router.is_locked());
+        assert!(
+            router
+                .on_captured_key(USAGE_PAGE_KEYBOARD, HID_KEY_SCROLL_LOCK, false)
+                .is_empty()
+        );
+
+        // Hold both Left Shift and Right Shift, then release Right Shift: Shift must stay active
+        // so Ctrl+Alt+LeftShift+Escape still triggers emergency release!
+        let _ = router.on_captured_key(USAGE_PAGE_KEYBOARD, HID_KEY_LEFT_CTRL, true);
+        let _ = router.on_captured_key(USAGE_PAGE_KEYBOARD, HID_KEY_LEFT_ALT, true);
+        let _ = router.on_captured_key(USAGE_PAGE_KEYBOARD, HID_KEY_LEFT_SHIFT, true);
+        let _ = router.on_captured_key(USAGE_PAGE_KEYBOARD, HID_KEY_RIGHT_SHIFT, true);
+        let _ = router.on_captured_key(USAGE_PAGE_KEYBOARD, HID_KEY_RIGHT_SHIFT, false);
+        let acts = router.on_captured_key(USAGE_PAGE_KEYBOARD, HID_KEY_ESCAPE, true);
+        assert_eq!(router.active_device(), "u26");
+        assert!(!router.is_locked());
+        assert!(
+            acts.iter()
+                .any(|a| matches!(a, RouterAction::ReleaseLocalCapture { .. }))
+        );
     }
 }
