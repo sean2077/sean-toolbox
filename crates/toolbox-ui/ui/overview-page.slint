@@ -105,7 +105,7 @@ component OverviewStatusCard inherits Rectangle {
     border-radius: Metrics.radius-lg;
     background: touch.has-hover ? Theme.surface-elevated : Theme.surface;
     border-width: 1px;
-    border-color: touch.has-hover ? Theme.strong-border : Theme.border;
+    border-color: touch.has-hover ? Theme.accent-border : Theme.border;
 
     animate background, border-color { duration: 120ms; easing: ease-out; }
 
@@ -118,28 +118,16 @@ component OverviewStatusCard inherits Rectangle {
                 width: 36px;
                 height: 36px;
                 border-radius: 9px;
-                background: root.tone == 2 ? Theme.success-soft
-                    : root.tone == 3 ? Theme.warning-soft
-                    : root.tone == 4 ? Theme.danger-soft
-                    : root.tone == 1 ? Theme.accent-soft
-                    : Theme.panel;
+                background: root.tone == 0 ? Theme.raised : Theme.accent-soft;
                 border-width: 1px;
-                border-color: root.tone == 2 ? Theme.success-border
-                    : root.tone == 3 ? Theme.warning-border
-                    : root.tone == 4 ? Theme.danger-border
-                    : root.tone == 1 ? Theme.accent-border
-                    : Theme.border;
+                border-color: root.tone == 0 ? Theme.border : Theme.accent-border;
                 Icon {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     width: 18px;
                     height: 18px;
                     source: root.icon;
-                    colorize: root.tone == 2 ? Theme.success
-                        : root.tone == 3 ? Theme.warning
-                        : root.tone == 4 ? Theme.danger
-                        : root.tone == 1 ? Theme.accent
-                        : Theme.muted;
+                    colorize: root.tone == 0 ? Theme.muted : Theme.accent;
                 }
             }
         }
