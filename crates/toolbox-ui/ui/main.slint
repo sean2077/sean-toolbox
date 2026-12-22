@@ -1,6 +1,6 @@
 import { SharedMessages } from "common-messages.slint";
 import { CheckBox, ComboBox, LineEdit, ScrollView, TextEdit, AboutSlint, Switch, Spinner, SpinBox } from "std-widgets.slint";
-import { Theme, Hint, Icon, Caption, FieldLabel, SectionLabel, Divider, Card, Keycap, ActionButton, NavButton, SearchInput, SettingRow, SettingsHeading, CapabilityCard, ThemeChoice, QuakePreview } from "components.slint";
+import { Theme, Metrics, Hint, Icon, Caption, FieldLabel, SectionLabel, Divider, Card, Keycap, ActionButton, NavButton, SearchInput, SettingRow, SettingsHeading, CapabilityCard, ThemeChoice, QuakePreview, ToggleSwitch, SelectBox, AccentSwatch, DensityChoice } from "components.slint";
 import { ProjectRow } from "project-types.slint";
 import { SkillsPage, SkillsState } from "skills.slint";
 import { EmojiCustomAliasRow } from "emoji.slint";
@@ -11,7 +11,8 @@ import { LinkGridCell, LinkPeerRow, DiscoveredHubRow, LinkSettingsCard, LinkTopo
 import { DevToolsWindow, DevToolRow, DevKvRow, DevDiffLineRow, DevRegexMatchRow } from "devtools.slint";
 
 export { Palette } from "std-widgets.slint";
-export { Theme } from "components.slint";
+export { Theme, Metrics } from "components.slint";
+export { DesignShowcaseWindow } from "design/showcase.slint";
 export { SharedMessages } from "common-messages.slint";
 export { ProjectRow } from "project-types.slint";
 export { LauncherWindow } from "launcher.slint";
@@ -846,6 +847,8 @@ export component AppWindow inherits Window {
     in-out property <string> profile-help;
     in-out property <int> setting-language: 0;
     in-out property <int> setting-theme: 0;
+    in-out property <int> setting-accent: 0;
+    in-out property <int> setting-density: 0;
     in-out property <string> setting-hotkey;
     in-out property <bool> setting-autostart;
     in-out property <bool> setting-projects;
@@ -1062,7 +1065,7 @@ export component AppWindow inherits Window {
     // 2 window switcher, 3 skills, 4 configuration file.
     in-out property <int> settings-category: 0;
     private property <bool> settings-searching: root.settings-query != "";
-    private property <bool> show-general: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.general" => "General language theme appearance light dark system sign-in startup login")) : root.settings-category == 0;
+    private property <bool> show-general: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.general" => "General language theme appearance light dark system accent color indigo blue emerald amber rose monochrome density compact comfortable sign-in startup login")) : root.settings-category == 0;
     private property <bool> show-projects: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.projects" => "Recent projects launcher shortcut hotkey VS Code path location cache memory seconds")) : root.settings-category == 1;
     private property <bool> show-windows: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.windows" => "Window switcher apps applications shortcut dock quake")) : root.settings-category == 2;
     private property <bool> show-skills-settings: root.settings-searching ? root.text-matches(root.settings-query, @tr("ui.settings.search.skills" => "Skills agents daily update deployment symlink copy repositories")) : root.settings-category == 3;
@@ -1699,20 +1702,23 @@ export component AppWindow inherits Window {
                                 spacing: 16px;
                                 vertical-stretch: 1;
                                 // One category per component; a search spans all of them.
-                                VerticalLayout {
+                                ScrollView {
                                     width: root.compact-navigation ? 148px : 172px;
-                                    spacing: 2px;
-                                    NavButton { text: @tr("ui.settings.category.general" => "General"); icon: @image-url("icons/settings.svg"); selected: !root.settings-searching && root.settings-category == 0; clicked => { root.show-settings-category(0); } }
-                                    NavButton { text: SharedMessages.recent-projects; icon: @image-url("icons/folder.svg"); selected: !root.settings-searching && root.settings-category == 1; clicked => { root.show-settings-category(1); } }
-                                    NavButton { text: @tr("ui.navigation.windows" => "Window switcher"); icon: @image-url("icons/windows.svg"); selected: !root.settings-searching && root.settings-category == 2; clicked => { root.show-settings-category(2); } }
-                                    NavButton { text: SharedMessages.skills; icon: @image-url("icons/code.svg"); selected: !root.settings-searching && root.settings-category == 3; clicked => { root.show-settings-category(3); } }
-                                    NavButton { text: @tr("ui.navigation.link" => "Cross-machine link"); icon: @image-url("icons/clipboard.svg"); selected: !root.settings-searching && root.settings-category == 5; clicked => { root.show-settings-category(5); } }
-                                    NavButton { text: @tr("ui.settings.category.configuration" => "Configuration file"); icon: @image-url("icons/download.svg"); selected: !root.settings-searching && root.settings-category == 4; clicked => { root.show-settings-category(4); } }
-                                    NavButton { text: SharedMessages.screenshot; icon: @image-url("icons/screenshot.svg"); selected: !root.settings-searching && root.settings-category == 6; clicked => { root.show-settings-category(6); } }
-                                    NavButton { text: SharedMessages.emoji; icon: @image-url("icons/emoji.svg"); selected: !root.settings-searching && root.settings-category == 7; clicked => { root.show-settings-category(7); } }
-                                    NavButton { text: SharedMessages.memos; icon: @image-url("icons/memo.svg"); selected: !root.settings-searching && root.settings-category == 8; clicked => { root.show-settings-category(8); } }
-                                    NavButton { text: SharedMessages.devtools; icon: @image-url("icons/devtools.svg"); selected: !root.settings-searching && root.settings-category == 9; clicked => { root.show-settings-category(9); } }
-                                    Rectangle { vertical-stretch: 1; }
+                                    horizontal-scrollbar-policy: always-off;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        alignment: start;
+                                        NavButton { text: @tr("ui.settings.category.general" => "General"); icon: @image-url("icons/settings.svg"); selected: !root.settings-searching && root.settings-category == 0; clicked => { root.show-settings-category(0); } }
+                                        NavButton { text: SharedMessages.recent-projects; icon: @image-url("icons/folder.svg"); selected: !root.settings-searching && root.settings-category == 1; clicked => { root.show-settings-category(1); } }
+                                        NavButton { text: @tr("ui.navigation.windows" => "Window switcher"); icon: @image-url("icons/windows.svg"); selected: !root.settings-searching && root.settings-category == 2; clicked => { root.show-settings-category(2); } }
+                                        NavButton { text: SharedMessages.skills; icon: @image-url("icons/code.svg"); selected: !root.settings-searching && root.settings-category == 3; clicked => { root.show-settings-category(3); } }
+                                        NavButton { text: @tr("ui.navigation.link" => "Cross-machine link"); icon: @image-url("icons/clipboard.svg"); selected: !root.settings-searching && root.settings-category == 5; clicked => { root.show-settings-category(5); } }
+                                        NavButton { text: @tr("ui.settings.category.configuration" => "Configuration file"); icon: @image-url("icons/download.svg"); selected: !root.settings-searching && root.settings-category == 4; clicked => { root.show-settings-category(4); } }
+                                        NavButton { text: SharedMessages.screenshot; icon: @image-url("icons/screenshot.svg"); selected: !root.settings-searching && root.settings-category == 6; clicked => { root.show-settings-category(6); } }
+                                        NavButton { text: SharedMessages.emoji; icon: @image-url("icons/emoji.svg"); selected: !root.settings-searching && root.settings-category == 7; clicked => { root.show-settings-category(7); } }
+                                        NavButton { text: SharedMessages.memos; icon: @image-url("icons/memo.svg"); selected: !root.settings-searching && root.settings-category == 8; clicked => { root.show-settings-category(8); } }
+                                        NavButton { text: SharedMessages.devtools; icon: @image-url("icons/devtools.svg"); selected: !root.settings-searching && root.settings-category == 9; clicked => { root.show-settings-category(9); } }
+                                    }
                                 }
                                 settings-scroll := ScrollView {
                                     horizontal-stretch: 1;
@@ -1732,18 +1738,20 @@ export component AppWindow inherits Window {
                                                         title: @tr("ui.main.language" => "Language");
                                                         description: @tr("ui.settings.language_hint" => "Preview immediately. Save to keep your choice.");
                                                         // Autonyms keep both choices recognizable in either locale.
-                                                        ComboBox {
+                                                        SelectBox {
+                                                            width: 170px;
                                                             model: ["简体中文", "English"];
-                                                            current-index <=> root.setting-language; accessible-label: @tr("ui.main.language" => "Language");
+                                                            current-index <=> root.setting-language;
+                                                            accessible-label: @tr("ui.main.language" => "Language");
                                                             enabled: root.loaded && !root.saving;
                                                             selected => { root.settings-changed(); }
                                                         }
                                                     }
                                                     Divider {}
                                                     VerticalLayout {
-                                                        padding: 14px; spacing: 10px;
+                                                        padding: Metrics.space-md; spacing: 10px;
                                                         FieldLabel { text: @tr("ui.main.choose_your_theme" => "Choose your theme"); }
-                                                        Caption { text: @tr("ui.settings.theme_hint" => "Preview instantly in the manager and project launcher. Save to keep your choice."); }
+                                                        Caption { text: @tr("ui.settings.theme_hint" => "Preview instantly across all windows and popups. Save to keep your choice."); }
                                                         HorizontalLayout {
                                                             spacing: 12px;
                                                             ThemeChoice { text: SharedMessages.system; scheme: 0; selected: root.setting-theme == 0; enabled: root.loaded && !root.saving; clicked => { root.setting-theme = 0; root.settings-changed(); } }
@@ -1753,9 +1761,35 @@ export component AppWindow inherits Window {
                                                     }
                                                     Divider {}
                                                     SettingRow {
+                                                        title: @tr("ui.settings.accent_title" => "Accent color");
+                                                        description: @tr("ui.settings.accent_hint" => "Choose the highlight tone used across buttons, active states and indicators.");
+                                                        control-width: 240px;
+                                                        HorizontalLayout {
+                                                            spacing: 6px;
+                                                            AccentSwatch { label: @tr("ui.settings.accent_indigo" => "Indigo"); swatch: Theme.swatch-indigo; selected: root.setting-accent == 0; enabled: root.loaded && !root.saving; clicked => { root.setting-accent = 0; root.settings-changed(); } }
+                                                            AccentSwatch { label: @tr("ui.settings.accent_blue" => "Blue"); swatch: Theme.swatch-blue; selected: root.setting-accent == 1; enabled: root.loaded && !root.saving; clicked => { root.setting-accent = 1; root.settings-changed(); } }
+                                                            AccentSwatch { label: @tr("ui.settings.accent_emerald" => "Emerald"); swatch: Theme.swatch-emerald; selected: root.setting-accent == 2; enabled: root.loaded && !root.saving; clicked => { root.setting-accent = 2; root.settings-changed(); } }
+                                                            AccentSwatch { label: @tr("ui.settings.accent_amber" => "Amber"); swatch: Theme.swatch-amber; selected: root.setting-accent == 3; light-dot: true; enabled: root.loaded && !root.saving; clicked => { root.setting-accent = 3; root.settings-changed(); } }
+                                                            AccentSwatch { label: @tr("ui.settings.accent_rose" => "Rose"); swatch: Theme.swatch-rose; selected: root.setting-accent == 4; enabled: root.loaded && !root.saving; clicked => { root.setting-accent = 4; root.settings-changed(); } }
+                                                            AccentSwatch { label: @tr("ui.settings.accent_mono" => "Monochrome"); swatch: Theme.swatch-mono; selected: root.setting-accent == 5; light-dot: Theme.dark; enabled: root.loaded && !root.saving; clicked => { root.setting-accent = 5; root.settings-changed(); } }
+                                                        }
+                                                    }
+                                                    Divider {}
+                                                    VerticalLayout {
+                                                        padding: Metrics.space-md; spacing: 8px;
+                                                        FieldLabel { text: @tr("ui.settings.density_title" => "Interface density"); }
+                                                        Caption { text: @tr("ui.settings.density_hint" => "Compact mode trims row padding and control height to show more content at once."); }
+                                                        HorizontalLayout {
+                                                            spacing: 10px;
+                                                            DensityChoice { text: @tr("ui.settings.density_comfortable" => "Comfortable"); is-compact: false; selected: root.setting-density == 0; enabled: root.loaded && !root.saving; clicked => { root.setting-density = 0; root.settings-changed(); } }
+                                                            DensityChoice { text: @tr("ui.settings.density_compact" => "Compact"); is-compact: true; selected: root.setting-density == 1; enabled: root.loaded && !root.saving; clicked => { root.setting-density = 1; root.settings-changed(); } }
+                                                        }
+                                                    }
+                                                    Divider {}
+                                                    SettingRow {
                                                         title: @tr("ui.main.launch_at_sign_in" => "Launch at sign-in");
                                                         description: @tr("ui.settings.autostart_hint" => "Keep your shortcuts ready when you sign in.");
-                                                        Switch { checked <=> root.setting-autostart; accessible-label: @tr("ui.main.launch_at_sign_in" => "Launch at sign-in"); enabled: root.loaded && !root.saving; toggled => { root.settings-changed(); } }
+                                                        ToggleSwitch { checked <=> root.setting-autostart; accessible-label: @tr("ui.main.launch_at_sign_in" => "Launch at sign-in"); enabled: root.loaded && !root.saving; toggled => { root.settings-changed(); } }
                                                     }
                                                 }
                                             }

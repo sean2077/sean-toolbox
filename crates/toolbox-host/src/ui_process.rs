@@ -144,6 +144,7 @@ impl UiProcess {
                     }
                 };
                 let page_name = match page {
+                    UiPage::Overview => "overview",
                     UiPage::Projects => "projects",
                     UiPage::Windows => "windows",
                     UiPage::Settings => "settings",

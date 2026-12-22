@@ -1,5 +1,5 @@
-import { ComboBox, LineEdit, TextEdit, Spinner } from "std-widgets.slint";
-import { Hint } from "components.slint";
+import { LineEdit, TextEdit, Spinner } from "std-widgets.slint";
+import { Theme, Metrics, Hint, ActionButton, IconButton, SelectBox } from "components.slint";
 
 component IconToolButton inherits Rectangle {
     in property <image> icon;
@@ -565,7 +565,7 @@ export component OcrResultWindow inherits Window {
     title: "Sean Toolbox · Pin · OCR";
     no-frame: true;
     always-on-top: true;
-    background: #141923;
+    background: Theme.surface-elevated;
     preferred-width: 500px;
     preferred-height: 360px;
     min-width: 380px;
@@ -610,18 +610,18 @@ export component OcrResultWindow inherits Window {
         Rectangle {
             width: 100%;
             height: 100%;
-            background: #141923;
+            background: Theme.surface-elevated;
             border-width: 1px;
-            border-color: #38BDF888;
-            border-radius: 8px;
+            border-color: Theme.strong-border;
+            border-radius: Metrics.radius-lg;
 
             VerticalLayout {
-                padding: 12px;
+                padding: Metrics.space-md;
                 spacing: 10px;
 
                 // Draggable header bar
                 Rectangle {
-                    height: 30px;
+                    height: 34px;
                     TouchArea {
                         mouse-cursor: grab;
                         pointer-event(event) => {
@@ -634,72 +634,62 @@ export component OcrResultWindow inherits Window {
                         spacing: 8px;
                         Text {
                             text: @tr("ui.screenshot.ocr_panel_title" => "Text & QR Recognition");
-                            color: #F8FAFC;
-                            font-size: 13px;
+                            color: Theme.text;
+                            font-size: 13.5px;
                             font-weight: 600;
                             horizontal-stretch: 1;
                             vertical-alignment: center;
                             overflow: elide;
                         }
-                        ComboBox {
-                            width: 190px;
-                            height: 28px;
+                        SelectBox {
+                            width: 196px;
                             model: root.model-labels;
                             current-index <=> root.selected-model-index;
                             enabled: root.ocr-state != 2;
                             accessible-label: @tr("ui.screenshot.ocr_model_switcher" => "OCR model");
-                            selected => { root.select-ocr-model(self.current-index); }
+                            selected(idx) => { root.select-ocr-model(idx); }
                         }
-                        IconToolButton {
+                        IconButton {
                             icon: @image-url("icons/close.svg");
                             danger: true;
-                            tip: @tr("ui.screenshot.cancel" => "Cancel (Esc)");
+                            label: @tr("ui.screenshot.cancel" => "Cancel (Esc)");
                             clicked => { root.close-window(); }
                         }
                     }
                 }
 
                 if root.qr-result-text != "": Rectangle {
-                    border-radius: 6px;
-                    background: #1E3A8A66;
+                    border-radius: Metrics.radius-md;
+                    background: Theme.accent-soft;
                     border-width: 1px;
-                    border-color: #60A5FA66;
+                    border-color: Theme.accent-border;
                     VerticalLayout {
-                        padding: 8px;
+                        padding: 10px;
                         spacing: 6px;
                         Text {
                             text: @tr("ui.screenshot.qr_detected" => "QR Code Detected");
-                            color: #93C5FD;
+                            color: Theme.accent;
                             font-size: 11px;
                             font-weight: 600;
                         }
                         Text {
                             text: root.qr-result-text;
-                            color: #F8FAFC;
+                            color: Theme.text;
                             font-size: 12px;
                             wrap: word-wrap;
                         }
                         HorizontalLayout {
                             spacing: 6px;
-                            Rectangle {
-                                height: 28px;
-                                border-radius: 6px;
-                                background: #2563EB;
-                                HorizontalLayout {
-                                    padding-left: 10px; padding-right: 10px;
-                                    Text { text: @tr("ui.screenshot.copy_qr" => "Copy QR"); color: #FFFFFF; font-size: 12px; vertical-alignment: center; }
-                                }
-                                TouchArea { mouse-cursor: pointer; clicked => { root.copy-qr-text(); } }
+                            ActionButton {
+                                text: @tr("ui.screenshot.copy_qr" => "Copy QR");
+                                primary: true;
+                                small: true;
+                                clicked => { root.copy-qr-text(); }
                             }
-                            if root.qr-is-url: Rectangle {
-                                height: 28px;
-                                border-radius: 6px;
-                                background: #FFFFFF22;
-                                HorizontalLayout {
-                                    padding-left: 10px; padding-right: 10px;
-                                    Text { text: @tr("ui.screenshot.open_url" => "Open link"); color: #F8FAFC; font-size: 12px; vertical-alignment: center; }
-                                }
-                                TouchArea { mouse-cursor: pointer; clicked => { root.open-qr-url(); } }
+                            if root.qr-is-url: ActionButton {
+                                text: @tr("ui.screenshot.open_url" => "Open link");
+                                small: true;
+                                clicked => { root.open-qr-url(); }
                             }
                             Rectangle { horizontal-stretch: 1; }
                         }
@@ -712,22 +702,17 @@ export component OcrResultWindow inherits Window {
                     alignment: center;
                     Text {
                         text: root.ocr-status-text;
-                        color: #CBD5E1;
-                        font-size: 12px;
+                        color: Theme.secondary;
+                        font-size: 12.5px;
                         wrap: word-wrap;
                         horizontal-alignment: center;
                     }
                     HorizontalLayout {
                         alignment: center;
-                        Rectangle {
-                            height: 32px;
-                            border-radius: 6px;
-                            background: #2563EB;
-                            HorizontalLayout {
-                                padding-left: 14px; padding-right: 14px;
-                                Text { text: root.download-button-label; color: #FFFFFF; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                            }
-                            TouchArea { mouse-cursor: pointer; clicked => { root.download-ocr-model(); } }
+                        ActionButton {
+                            text: root.download-button-label;
+                            primary: true;
+                            clicked => { root.download-ocr-model(); }
                         }
                     }
                 }
@@ -738,34 +723,30 @@ export component OcrResultWindow inherits Window {
                     alignment: center;
                     Text {
                         text: root.ocr-status-text;
-                        color: #E2E8F0;
-                        font-size: 12px;
+                        color: Theme.text;
+                        font-size: 12.5px;
                         horizontal-alignment: center;
                     }
                     Rectangle {
-                        height: 8px;
-                        border-radius: 4px;
-                        background: #FFFFFF22;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.raised;
                         Rectangle {
                             x: 0px;
                             y: 0px;
-                            height: 8px;
-                            border-radius: 4px;
+                            height: 6px;
+                            border-radius: 3px;
                             width: parent.width * clamp(root.ocr-download-percent, 0, 100) / 100;
-                            background: #3B82F6;
+                            background: Theme.accent;
                         }
                     }
                     HorizontalLayout {
                         alignment: center;
-                        Rectangle {
-                            height: 30px;
-                            border-radius: 6px;
-                            background: #DC2626;
-                            HorizontalLayout {
-                                padding-left: 12px; padding-right: 12px;
-                                Text { text: @tr("ui.screenshot.cancel_download" => "Cancel download"); color: #FFFFFF; font-size: 12px; vertical-alignment: center; }
-                            }
-                            TouchArea { mouse-cursor: pointer; clicked => { root.cancel-ocr-download(); } }
+                        ActionButton {
+                            text: @tr("ui.screenshot.cancel_download" => "Cancel download");
+                            danger: true;
+                            small: true;
+                            clicked => { root.cancel-ocr-download(); }
                         }
                     }
                 }
@@ -780,8 +761,8 @@ export component OcrResultWindow inherits Window {
                         Spinner { indeterminate: true; width: 20px; height: 20px; }
                         Text {
                             text: root.ocr-status-text;
-                            color: #E2E8F0;
-                            font-size: 12px;
+                            color: Theme.secondary;
+                            font-size: 12.5px;
                             vertical-alignment: center;
                         }
                     }
@@ -799,21 +780,17 @@ export component OcrResultWindow inherits Window {
                         spacing: 8px;
                         Text {
                             text: root.ocr-status-text;
-                            color: #94A3B8;
+                            color: Theme.muted;
                             font-size: 11px;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                             overflow: elide;
                         }
-                        Rectangle {
-                            height: 30px;
-                            border-radius: 6px;
-                            background: #22C55E;
-                            HorizontalLayout {
-                                padding-left: 12px; padding-right: 12px;
-                                Text { text: @tr("ui.screenshot.copy_all_text" => "Copy text"); color: #FFFFFF; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                            }
-                            TouchArea { mouse-cursor: pointer; clicked => { root.copy-ocr-text(root.ocr-result-text); } }
+                        ActionButton {
+                            text: @tr("ui.screenshot.copy_all_text" => "Copy text");
+                            primary: true;
+                            small: true;
+                            clicked => { root.copy-ocr-text(root.ocr-result-text); }
                         }
                     }
                 }
@@ -824,21 +801,18 @@ export component OcrResultWindow inherits Window {
                     alignment: center;
                     Text {
                         text: root.ocr-status-text;
-                        color: #FCA5A5;
-                        font-size: 12px;
+                        color: Theme.danger;
+                        font-size: 12.5px;
                         wrap: word-wrap;
+                        horizontal-alignment: center;
                     }
                     HorizontalLayout {
                         alignment: center;
-                        Rectangle {
-                            height: 30px;
-                            border-radius: 6px;
-                            background: #2563EB;
-                            HorizontalLayout {
-                                padding-left: 12px; padding-right: 12px;
-                                Text { text: @tr("ui.screenshot.retry_ocr" => "Retry"); color: #FFFFFF; font-size: 12px; vertical-alignment: center; }
-                            }
-                            TouchArea { mouse-cursor: pointer; clicked => { root.retry-ocr(); } }
+                        ActionButton {
+                            text: @tr("ui.screenshot.retry_ocr" => "Retry");
+                            primary: true;
+                            small: true;
+                            clicked => { root.retry-ocr(); }
                         }
                     }
                 }

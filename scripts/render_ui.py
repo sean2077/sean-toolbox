@@ -21,6 +21,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENES = (
+    "design-showcase", "design-showcase-compact",
     "projects", "apps", "apps-advanced", "quake", "settings", "settings-projects", "settings-emoji",
     "emoji-page",
     "status", "skills", "skills-discover", "skills-local", "skills-repositories",

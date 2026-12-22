@@ -1953,6 +1953,7 @@ impl Controller {
     ) -> Result<(), String> {
         self.close_ocr_popup();
         let popup = OcrResultWindow::new().map_err(|e| e.to_string())?;
+        self.apply_theme_to_ocr_popup(&popup);
         #[cfg(windows)]
         popup.set_platform_font_family("Microsoft YaHei UI".into());
         connect_ocr_popup_callbacks(&popup);

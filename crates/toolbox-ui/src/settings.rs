@@ -3,7 +3,10 @@ use crate::{
     ConfirmAction, Controller,
     i18n::UiText,
     link::{LinkValidationError, format_transfer_limit_mib, validate_link_inputs},
-    model::{page_index, shortcut_problem, theme_from_index, theme_index},
+    model::{
+        accent_from_index, accent_index, density_from_index, density_index, page_index,
+        shortcut_problem, theme_from_index, theme_index,
+    },
     with_controller,
     worker::{self, DialogKind, Event, SaveKind, Work},
 };
@@ -39,6 +42,8 @@ impl Controller {
         let config = &state.config;
         ui.set_setting_language(Locale::from_tag(&config.general.language).index());
         ui.set_setting_theme(theme_index(config.general.theme));
+        ui.set_setting_accent(accent_index(config.general.accent));
+        ui.set_setting_density(density_index(config.general.density));
         self.apply_theme();
         ui.set_setting_hotkey(config.projects.hotkey.clone().into());
         ui.set_setting_autostart(config.general.autostart);
@@ -417,6 +422,8 @@ impl Controller {
         let mut config = self.state.borrow().config.clone();
         config.general.language = self.locale().tag().into();
         config.general.theme = theme_from_index(ui.get_setting_theme());
+        config.general.accent = accent_from_index(ui.get_setting_accent());
+        config.general.density = density_from_index(ui.get_setting_density());
         config.projects.hotkey = ui.get_setting_hotkey().trim().to_owned();
         config.general.autostart = ui.get_setting_autostart();
         config.projects.enabled = ui.get_setting_projects();

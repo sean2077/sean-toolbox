@@ -8,6 +8,7 @@ pub const HOST_ENDPOINT: &str = "sean-toolbox-host-v1";
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UiPage {
+    Overview,
     #[default]
     Projects,
     Windows,
@@ -225,5 +226,7 @@ mod tests {
         );
         let page: UiRequest = serde_json::from_str(r#"{"page":"skills"}"#).unwrap();
         assert_eq!(page.page, UiPage::Skills);
+        let overview: UiRequest = serde_json::from_str(r#"{"page":"overview"}"#).unwrap();
+        assert_eq!(overview.page, UiPage::Overview);
     }
 }

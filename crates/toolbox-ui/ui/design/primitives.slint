@@ -1,0 +1,200 @@
+// Design System Primitives: typography, icons, badges, keycaps, tooltips & empty states.
+import { Theme, Metrics } from "tokens.slint";
+
+// Plain-text tooltip bubble: preserves paths and user-provided labels verbatim.
+export component Hint inherits Rectangle {
+    in property <string> text;
+    max-width: 600px;
+    border-radius: Metrics.radius-sm;
+    background: Theme.tooltip;
+    border-width: 1px;
+    border-color: Theme.tooltip-border;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.shadow;
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        Text {
+            text: root.text;
+            color: Theme.tooltip-text;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component Icon inherits Rectangle {
+    in property <image> source;
+    in property <brush> colorize: Theme.secondary;
+    width: 18px;
+    min-height: 18px;
+    accessible-role: none;
+    Image {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width;
+        height: parent.width;
+        source: root.source;
+        colorize: root.colorize;
+        image-fit: contain;
+    }
+}
+
+export component Caption inherits Text {
+    color: Theme.muted;
+    font-size: 12px;
+    wrap: word-wrap;
+    vertical-alignment: center;
+}
+
+export component FieldLabel inherits Text {
+    color: Theme.secondary;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+export component SectionLabel inherits Text {
+    color: Theme.muted;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    vertical-alignment: center;
+}
+
+export component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.subtle-border;
+}
+
+export component Keycap inherits Rectangle {
+    in property <string> text;
+    in property <bool> accent: false;
+    height: 22px;
+    min-width: key.preferred-width + 12px;
+    horizontal-stretch: 0;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: root.accent ? Theme.accent-border : Theme.strong-border;
+    background: root.accent ? Theme.accent-soft : Theme.panel;
+    key := Text {
+        text: root.text;
+        color: root.accent ? Theme.accent : Theme.secondary;
+        font-size: 11px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Semantic status pill badge: tone 0=neutral, 1=accent, 2=success, 3=warning, 4=danger.
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <int> tone: 0;
+    height: 22px;
+    min-width: label.preferred-width + 14px;
+    horizontal-stretch: 0;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: root.tone == 1 ? Theme.accent-border
+        : root.tone == 2 ? Theme.success-border
+        : root.tone == 3 ? Theme.warning-border
+        : root.tone == 4 ? Theme.danger-border
+        : Theme.border;
+    background: root.tone == 1 ? Theme.accent-soft
+        : root.tone == 2 ? Theme.success-soft
+        : root.tone == 3 ? Theme.warning-soft
+        : root.tone == 4 ? Theme.danger-soft
+        : Theme.raised;
+    label := Text {
+        text: root.text;
+        color: root.tone == 1 ? Theme.accent
+            : root.tone == 2 ? Theme.success
+            : root.tone == 3 ? Theme.warning
+            : root.tone == 4 ? Theme.danger
+            : Theme.secondary;
+        font-size: 11px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Live indicator dot: tone 0=muted, 1=accent, 2=success, 3=warning, 4=danger.
+export component StatusDot inherits Rectangle {
+    in property <int> tone: 0;
+    in property <bool> halo: false;
+    width: root.halo ? 12px : 7px;
+    height: root.halo ? 12px : 7px;
+    border-radius: self.width / 2;
+    background: !root.halo ? (root.tone == 1 ? Theme.accent
+        : root.tone == 2 ? Theme.success
+        : root.tone == 3 ? Theme.warning
+        : root.tone == 4 ? Theme.danger
+        : Theme.muted)
+        : (root.tone == 1 ? Theme.accent-soft
+        : root.tone == 2 ? Theme.success-soft
+        : root.tone == 3 ? Theme.warning-soft
+        : root.tone == 4 ? Theme.danger-soft
+        : Theme.raised);
+    if root.halo: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: root.tone == 1 ? Theme.accent
+            : root.tone == 2 ? Theme.success
+            : root.tone == 3 ? Theme.warning
+            : root.tone == 4 ? Theme.danger
+            : Theme.muted;
+    }
+}
+
+export component EmptyState inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> description;
+    in property <bool> warning: false;
+    padding: 28px;
+    alignment: center;
+    spacing: 12px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 56px;
+            height: 56px;
+            border-radius: 16px;
+            background: root.warning ? Theme.warning-soft : Theme.accent-soft;
+            border-width: 1px;
+            border-color: root.warning ? Theme.warning-border : Theme.accent-border;
+            Icon {
+                width: 26px;
+                height: 26px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: root.icon;
+                colorize: root.warning ? Theme.warning : Theme.accent;
+            }
+        }
+    }
+    Text {
+        text: root.title;
+        font-size: 16px;
+        font-weight: 600;
+        color: Theme.text;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.description != "": Caption {
+        text: root.description;
+        horizontal-alignment: center;
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        @children
+    }
+}

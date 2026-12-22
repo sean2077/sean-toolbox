@@ -1,0 +1,255 @@
+// Visual design-system showcase window used by render_ui for M1 visual inspection.
+import { ScrollView } from "std-widgets.slint";
+import {
+    Theme, Metrics, Card, SectionLabel, FieldLabel, Caption, Divider,
+    Badge, StatusDot, Keycap, ActionButton, IconButton, PillChip,
+    TextField, SearchInput, ToggleSwitch, Checkbox, RadioDot,
+    SegmentedControl, SelectBox, NumericStepper, AccentSwatch, DensityChoice,
+    ThemeChoice, ToastBanner, DirtySaveBar, CapabilityCard,
+} from "mod.slint";
+
+export component DesignShowcaseWindow inherits Window {
+    title: "Sean Toolbox · Design System Showcase";
+    preferred-width: 1120px;
+    preferred-height: 780px;
+    min-width: 800px;
+    min-height: 580px;
+    background: Theme.canvas;
+    in property <string> platform-font-family;
+    default-font-family: root.platform-font-family;
+    default-font-size: 13px;
+
+    in-out property <int> seg-index: 0;
+    in-out property <int> select-index: 0;
+    in-out property <int> stepper-value: 65;
+    in-out property <bool> sw-on: true;
+    in-out property <bool> sw-off: false;
+    in-out property <bool> chk-on: true;
+    in-out property <bool> chk-partial: false;
+    in-out property <string> sample-text: "192.168.1.24";
+    in-out property <string> sample-search: "";
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+        horizontal-scrollbar-policy: always-off;
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            alignment: start;
+
+            // Header bar
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text {
+                        text: "Sean Toolbox · Design System (M1)";
+                        font-size: 20px;
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+                    Caption {
+                        text: "Linear / Raycast inspired Slint primitives · Obsidian Dark & Alabaster Light · 6 Accent Presets · Dual Density";
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Badge { text: Theme.dark ? "Dark" : "Light"; tone: 1; }
+                        Badge { text: Theme.compact ? "Compact" : "Comfortable"; tone: 0; }
+                        Keycap { text: Theme.command-key + "K"; accent: true; }
+                    }
+                }
+            }
+
+            // Row 1: Theme, Accent Swatches & Density
+            Card {
+                VerticalLayout {
+                    padding: Metrics.space-md;
+                    spacing: 14px;
+                    SectionLabel { text: "APPEARANCE · THEME, ACCENT & DENSITY"; }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        VerticalLayout {
+                            horizontal-stretch: 2;
+                            alignment: start;
+                            spacing: 8px;
+                            FieldLabel { text: "Theme"; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                ThemeChoice { text: "System"; scheme: 0; selected: false; }
+                                ThemeChoice { text: "Light"; scheme: 1; selected: !Theme.dark; }
+                                ThemeChoice { text: "Dark"; scheme: 2; selected: Theme.dark; }
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: start;
+                            spacing: 8px;
+                            FieldLabel { text: "Accent Presets (6)"; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                AccentSwatch { label: "Indigo"; swatch: Theme.swatch-indigo; selected: Theme.accent-preset == 0; clicked => { Theme.accent-preset = 0; } }
+                                AccentSwatch { label: "Blue"; swatch: Theme.swatch-blue; selected: Theme.accent-preset == 1; clicked => { Theme.accent-preset = 1; } }
+                                AccentSwatch { label: "Emerald"; swatch: Theme.swatch-emerald; selected: Theme.accent-preset == 2; clicked => { Theme.accent-preset = 2; } }
+                                AccentSwatch { label: "Amber"; swatch: Theme.swatch-amber; selected: Theme.accent-preset == 3; light-dot: true; clicked => { Theme.accent-preset = 3; } }
+                                AccentSwatch { label: "Rose"; swatch: Theme.swatch-rose; selected: Theme.accent-preset == 4; clicked => { Theme.accent-preset = 4; } }
+                                AccentSwatch { label: "Monochrome"; swatch: Theme.swatch-mono; selected: Theme.accent-preset == 5; light-dot: Theme.dark; clicked => { Theme.accent-preset = 5; } }
+                            }
+                            FieldLabel { text: "Density"; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                DensityChoice { text: "Comfortable"; is-compact: false; selected: !Theme.compact; clicked => { Theme.compact = false; } }
+                                DensityChoice { text: "Compact"; is-compact: true; selected: Theme.compact; clicked => { Theme.compact = true; } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Row 2: Buttons, Chips, Badges & Controls
+            HorizontalLayout {
+                spacing: 16px;
+                Card {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: Metrics.space-md;
+                        spacing: 12px;
+                        SectionLabel { text: "BUTTONS, CHIPS & SEMANTIC BADGES"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            ActionButton { text: "Primary"; primary: true; }
+                            ActionButton { text: "Secondary"; }
+                            ActionButton { text: "Ghost"; subtle: true; }
+                            ActionButton { text: "Danger"; danger: true; }
+                            ActionButton { text: "Disabled"; primary: true; enabled: false; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            IconButton { icon: @image-url("../icons/command.svg"); active: true; label: "Command"; }
+                            IconButton { icon: @image-url("../icons/settings.svg"); label: "Settings"; }
+                            IconButton { icon: @image-url("../icons/more-horizontal.svg"); label: "More"; }
+                            IconButton { icon: @image-url("../icons/trash.svg"); danger: true; label: "Delete"; }
+                            PillChip { text: "All"; selected: true; }
+                            PillChip { text: "Code"; }
+                            PillChip { text: "Images"; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Badge { text: "Neutral"; tone: 0; }
+                            Badge { text: "Active"; tone: 1; }
+                            Badge { text: "Connected"; tone: 2; }
+                            Badge { text: "Unsaved"; tone: 3; }
+                            Badge { text: "Conflict"; tone: 4; }
+                            VerticalLayout { alignment: center; StatusDot { tone: 2; halo: true; } }
+                            VerticalLayout { alignment: center; StatusDot { tone: 3; halo: true; } }
+                            VerticalLayout { alignment: center; StatusDot { tone: 4; halo: true; } }
+                        }
+                    }
+                }
+
+                Card {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: Metrics.space-md;
+                        spacing: 12px;
+                        SectionLabel { text: "BESPOKE CONTROLS (ZERO FLUENT STOCK)"; }
+                        SegmentedControl {
+                            options: ["Topology", "Connection", "KVM & Guard"];
+                            current-index <=> root.seg-index;
+                            expand: true;
+                        }
+                        HorizontalLayout {
+                            spacing: 14px;
+                            alignment: start;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; ToggleSwitch { checked <=> root.sw-on; } }
+                                Text { text: "Enabled"; font-size: 13px; color: Theme.text; vertical-alignment: center; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; ToggleSwitch { checked <=> root.sw-off; } }
+                                Text { text: "Disabled"; font-size: 13px; color: Theme.secondary; vertical-alignment: center; }
+                            }
+                            VerticalLayout { alignment: center; Checkbox { text: "Pin"; checked <=> root.chk-on; } }
+                            VerticalLayout { alignment: center; Checkbox { text: "Partial"; checked: false; indeterminate: true; } }
+                            VerticalLayout { alignment: center; RadioDot { selected: true; } }
+                            VerticalLayout { alignment: center; RadioDot { selected: false; } }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            SelectBox {
+                                horizontal-stretch: 1;
+                                model: ["简体中文", "English", "Auto-paste (copy fallback)"];
+                                current-index <=> root.select-index;
+                            }
+                            NumericStepper {
+                                width: 120px;
+                                value <=> root.stepper-value;
+                                minimum: 10;
+                                maximum: 100;
+                                step-size: 5;
+                                suffix: "%";
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Row 3: Inputs & Feedback Surfaces
+            HorizontalLayout {
+                spacing: 16px;
+                Card {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: Metrics.space-md;
+                        spacing: 10px;
+                        SectionLabel { text: "INPUTS & SEARCH"; }
+                        SearchInput {
+                            text <=> root.sample-search;
+                            placeholder-text: "Search pages, DevTools, or actions…";
+                            clear-label: "Clear";
+                            shortcut-hint: Theme.command-key + "K";
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            TextField { horizontal-stretch: 1; text <=> root.sample-text; monospace: true; placeholder-text: "Hub IP"; }
+                            TextField { width: 120px; text: "1024"; suffix: "MiB"; input-type: number; }
+                            TextField { horizontal-stretch: 1; text: "Invalid port"; error: true; }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 10px;
+                    ToastBanner {
+                        message: "Appearance saved · Obsidian Dark + Indigo";
+                        tone: 1;
+                        action-label: "Undo";
+                    }
+                    DirtySaveBar {
+                        message: "You have unsaved changes";
+                        discard-label: "Discard";
+                        save-label: "Save changes";
+                    }
+                }
+            }
+
+            // Row 4: Capability Cards
+            HorizontalLayout {
+                spacing: 12px;
+                CapabilityCard { title: "Window control"; value: "Available"; icon: @image-url("../icons/windows.svg"); ready: true; available: true; }
+                CapabilityCard { title: "Global shortcuts"; value: "Available"; icon: @image-url("../icons/keyboard.svg"); ready: true; available: true; }
+                CapabilityCard { title: "Cross-machine Link"; value: "2 peers online"; icon: @image-url("../icons/clipboard.svg"); ready: true; available: true; }
+            }
+        }
+    }
+}

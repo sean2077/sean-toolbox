@@ -1,0 +1,252 @@
+// Design System Inputs: TextField, SearchInput, and TextAreaBox.
+// Wraps native Slint TextInput / TextEdit to guarantee full CJK IME support.
+import { TextEdit } from "std-widgets.slint";
+import { Theme, Metrics } from "tokens.slint";
+import { Icon, SectionLabel } from "primitives.slint";
+import { ActionButton } from "buttons.slint";
+
+export component TextField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder-text;
+    in property <string> label;
+    in property <string> suffix;
+    in property <bool> enabled: true;
+    in property <bool> read-only: false;
+    in property <bool> error: false;
+    in property <bool> monospace: false;
+    in property <InputType> input-type: InputType.text;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+
+    height: Metrics.input-height;
+    min-width: 72px;
+    border-radius: Metrics.radius-md;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: root.error ? Theme.danger
+        : input.has-focus ? Theme.focus
+        : hover-area.has-hover ? Theme.strong-border
+        : Theme.border;
+    background: root.enabled ? Theme.input-bg : Theme.panel;
+    opacity: root.enabled ? 1.0 : 0.6;
+
+    animate border-color, background { duration: 120ms; easing: ease-out; }
+
+    forward-focus: input;
+
+    hover-area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: root.suffix != "" ? 10px : 11px;
+        spacing: 6px;
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            clip: true;
+            Text {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                visible: root.text == "" && root.placeholder-text != "";
+                text: root.placeholder-text;
+                font-size: 13px;
+                font-family: root.monospace ? "monospace" : "";
+                color: Theme.muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            input := TextInput {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                text <=> root.text;
+                enabled: root.enabled;
+                read-only: root.read-only;
+                input-type: root.input-type;
+                single-line: true;
+                font-size: 13px;
+                font-family: root.monospace ? "monospace" : "";
+                color: Theme.text;
+                selection-background-color: Theme.selection;
+                selection-foreground-color: Theme.text;
+                vertical-alignment: center;
+                accessible-label: root.label != "" ? root.label : root.placeholder-text;
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(self.text); }
+            }
+        }
+        if root.suffix != "": Text {
+            text: root.suffix;
+            font-size: 12px;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component SearchInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder-text;
+    in property <string> clear-label;
+    in property <string> shortcut-hint;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+
+    height: Metrics.search-height;
+    border-radius: Metrics.radius-md;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.focus
+        : hover-area.has-hover ? Theme.strong-border
+        : Theme.border;
+    background: Theme.input-bg;
+
+    animate border-color, background { duration: 120ms; easing: ease-out; }
+
+    forward-focus: input;
+
+    hover-area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+
+    Icon {
+        source: @image-url("../icons/search.svg");
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        min-height: 16px;
+        colorize: input.has-focus ? Theme.accent : Theme.muted;
+    }
+
+    Text {
+        x: 36px;
+        y: 0px;
+        height: parent.height;
+        width: parent.width - (root.text != "" ? 76px : root.shortcut-hint != "" ? 92px : 48px);
+        visible: root.text == "";
+        text: root.placeholder-text;
+        font-size: 13.5px;
+        color: Theme.muted;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    input := TextInput {
+        x: 36px;
+        y: 1px;
+        width: parent.width - (root.text != "" ? 76px : root.shortcut-hint != "" ? 92px : 48px);
+        height: parent.height - 2px;
+        text <=> root.text;
+        enabled: root.enabled;
+        single-line: true;
+        font-size: 13.5px;
+        color: Theme.text;
+        selection-background-color: Theme.selection;
+        selection-foreground-color: Theme.text;
+        vertical-alignment: center;
+        accessible-label: root.placeholder-text;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+
+    if root.text == "" && root.shortcut-hint != "": Rectangle {
+        x: parent.width - self.width - 10px;
+        y: (parent.height - self.height) / 2;
+        height: 22px;
+        width: hint-txt.preferred-width + 12px;
+        border-radius: 5px;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.panel;
+        hint-txt := Text {
+            text: root.shortcut-hint;
+            font-size: 11px;
+            color: Theme.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.text != "": ActionButton {
+        x: parent.width - 34px;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        small: true;
+        text: root.clear-label;
+        with-icon: true;
+        icon-only: true;
+        subtle: true;
+        icon: @image-url("../icons/close.svg");
+        enabled: root.enabled;
+        clicked => { root.text = ""; root.edited(""); input.focus(); }
+    }
+}
+
+// Styled multi-line code / text container wrapping native TextEdit.
+export component TextAreaBox inherits Rectangle {
+    in-out property <string> text;
+    in property <string> header-title;
+    in property <string> meta-text;
+    in property <bool> read-only: false;
+    in property <bool> monospace: true;
+    in property <bool> enabled: true;
+    callback edited(string);
+
+    border-radius: Metrics.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.panel;
+    clip: true;
+
+    VerticalLayout {
+        spacing: 0px;
+        Rectangle {
+            visible: root.header-title != "" || root.meta-text != "";
+            height: (root.header-title != "" || root.meta-text != "") ? 34px : 0px;
+            background: Theme.surface;
+            clip: true;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 10px;
+                spacing: 8px;
+                if root.header-title != "": SectionLabel {
+                    text: root.header-title;
+                    vertical-alignment: center;
+                }
+                if root.meta-text != "": Text {
+                    text: root.meta-text;
+                    font-size: 11px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                @children
+            }
+        }
+        if root.header-title != "" || root.meta-text != "": Rectangle {
+            height: 1px;
+            background: Theme.subtle-border;
+        }
+        TextEdit {
+            vertical-stretch: 1;
+            text <=> root.text;
+            read-only: root.read-only;
+            enabled: root.enabled;
+            font-size: root.monospace ? 12.5px : 13px;
+            wrap: word-wrap;
+            edited(val) => { root.edited(val); }
+        }
+    }
+}

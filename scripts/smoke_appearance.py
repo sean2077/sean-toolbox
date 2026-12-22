@@ -54,9 +54,9 @@ APPEARANCE_POINTS = {
     "profile-shortcut": (780, 325),
     "profile-record": (1035, 325),
     "profile-record-fill": (1066, 329),
-    "quake-toggle": (479, 419),
-    "quake-preview-fill": (770, 485),
-    "quake-right-preset": (753, 587),
+    "quake-toggle": (479, 435),
+    "quake-preview-fill": (770, 501),
+    "quake-right-preset": (753, 603),
 }
 
 
