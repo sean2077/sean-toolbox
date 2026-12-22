@@ -21,7 +21,13 @@ pub enum RouterAction {
         message: KvmMessage,
     },
     /// Release Hub input capture and place the local cursor at `(x, y)`.
-    ReleaseLocalCapture { x: i32, y: i32 },
+    /// When `capture_id` is `Some(id)`, the backend only releases that exact
+    /// activation so stale commands can never tear down a newer capture.
+    ReleaseLocalCapture {
+        x: i32,
+        y: i32,
+        capture_id: Option<u64>,
+    },
     /// Begin Hub input capture (used when jumping to a peer via hotkey/CLI).
     BeginLocalCapture,
 }
@@ -33,6 +39,7 @@ pub struct HubRouter {
     peer_displays: HashMap<String, Vec<DisplayRect>>,
     online_peers: HashSet<String>,
     active_peer: Option<String>,
+    active_capture_id: Option<u64>,
     locked_to_screen: bool,
     suspended: bool,
     wake_on_enter: bool,
@@ -68,6 +75,7 @@ impl HubRouter {
             peer_displays: HashMap::new(),
             online_peers: HashSet::new(),
             active_peer: None,
+            active_capture_id: None,
             locked_to_screen: false,
             suspended: false,
             wake_on_enter: kvm_cfg.wake_on_enter,
@@ -126,9 +134,25 @@ impl HubRouter {
         self.peer_displays.remove(device_id);
         if self.active_peer.as_deref() == Some(device_id) {
             self.active_peer = None;
+            let capture_id = self.active_capture_id.take();
             self.clear_captured_state();
             let (x, y) = primary_display_center(&self.local_displays);
-            return vec![RouterAction::ReleaseLocalCapture { x, y }];
+            return vec![RouterAction::ReleaseLocalCapture { x, y, capture_id }];
+        }
+        Vec::new()
+    }
+
+    /// Called when an existing peer establishes a fresh TCP connection while
+    /// it was still considered the active target. Returning focus to the Hub
+    /// prevents the Hub from staying captured while the newly connected client
+    /// starts in `active_controlled = false` and silently drops all input.
+    pub fn on_peer_reconnected(&mut self, device_id: &str) -> Vec<RouterAction> {
+        if self.active_peer.as_deref() == Some(device_id) {
+            self.active_peer = None;
+            let capture_id = self.active_capture_id.take();
+            self.clear_captured_state();
+            let (x, y) = primary_display_center(&self.local_displays);
+            return vec![RouterAction::ReleaseLocalCapture { x, y, capture_id }];
         }
         Vec::new()
     }
@@ -147,11 +171,12 @@ impl HubRouter {
     /// Triggered when the Hub capture backend detects a barrier crossing on `edge`.
     pub fn on_local_edge_crossed(
         &mut self,
+        capture_id: u64,
         edge: Edge,
         norm_pos_q16: u16,
         lock_state: u8,
     ) -> Vec<RouterAction> {
-        if self.suspended || self.locked_to_screen || self.active_peer.is_some() {
+        if self.suspended || self.locked_to_screen {
             return Vec::new();
         }
         let Some(target) = self
@@ -167,7 +192,44 @@ impl HubRouter {
         {
             return Vec::new();
         }
-        self.enter_peer(target, edge.opposite(), norm_pos_q16, lock_state)
+        // Self-healing invariant: if the OS compositor just reported a fresh
+        // local barrier crossing while `active_peer` was still set, the prior
+        // remote session had already lost compositor capture. Cleanly leave the
+        // stale peer instead of permanently locking out future crossings.
+        let mut actions = if self.active_peer.is_some() {
+            self.leave_current_peer()
+        } else {
+            Vec::new()
+        };
+        self.active_capture_id = Some(capture_id);
+        actions.extend(self.enter_peer(target, edge.opposite(), norm_pos_q16, lock_state));
+        actions
+    }
+
+    /// Handle compositor/OS capture cancellation while ignoring stale
+    /// cancellations that belong to an earlier superseded activation.
+    pub fn on_capture_cancelled(&mut self, capture_id: Option<u64>) -> Vec<RouterAction> {
+        if let Some(cid) = capture_id
+            && self.active_capture_id.is_some_and(|cur| cur != cid)
+        {
+            return Vec::new();
+        }
+        if self.active_peer.is_none() {
+            if capture_id.is_none() || self.active_capture_id == capture_id {
+                self.active_capture_id = None;
+            }
+            return Vec::new();
+        }
+        let mut actions = self.leave_current_peer();
+        let release_cid = capture_id.or(self.active_capture_id.take());
+        self.active_capture_id = None;
+        let (x, y) = primary_display_center(&self.local_displays);
+        actions.push(RouterAction::ReleaseLocalCapture {
+            x,
+            y,
+            capture_id: release_cid,
+        });
+        actions
     }
 
     /// Triggered when the active remote peer reaches one of its outer edges.
@@ -176,12 +238,16 @@ impl HubRouter {
         from_peer: &str,
         exit_edge: Edge,
         norm_pos_q16: u16,
+        seq: u32,
         lock_state: u8,
     ) -> Vec<RouterAction> {
         if self.suspended || self.locked_to_screen {
             return Vec::new();
         }
         if self.active_peer.as_deref() != Some(from_peer) {
+            return Vec::new();
+        }
+        if seq != 0 && seq != self.seq {
             return Vec::new();
         }
         let Some(target) = self
@@ -209,7 +275,8 @@ impl HubRouter {
                 filter,
                 norm_pos_q16,
             );
-            actions.push(RouterAction::ReleaseLocalCapture { x, y });
+            let capture_id = self.active_capture_id.take();
+            actions.push(RouterAction::ReleaseLocalCapture { x, y, capture_id });
         } else {
             actions.extend(self.enter_peer(target, exit_edge.opposite(), norm_pos_q16, lock_state));
         }
@@ -372,21 +439,39 @@ impl HubRouter {
     /// Force emergency return to the local Hub from any state.
     pub fn force_return_local(&mut self) -> Vec<RouterAction> {
         self.locked_to_screen = false;
-        self.return_to_hub_center()
+        let mut actions = self.leave_current_peer();
+        self.active_capture_id = None;
+        let (x, y) = primary_display_center(&self.local_displays);
+        actions.push(RouterAction::ReleaseLocalCapture {
+            x,
+            y,
+            capture_id: None,
+        });
+        actions
     }
 
     /// Release local capture near the edge without jumping to center or clearing
     /// `locked_to_screen` (used when an edge hit is rejected by SwitchGuard,
     /// screen lock, or an offline neighbor).
-    pub fn reject_local_edge_crossing(&self, edge: Edge, norm_pos_q16: u16) -> Vec<RouterAction> {
+    pub fn reject_local_edge_crossing(
+        &self,
+        capture_id: u64,
+        edge: Edge,
+        norm_pos_q16: u16,
+    ) -> Vec<RouterAction> {
         let (x, y) = norm_q16_to_position(&self.local_displays, edge, None, norm_pos_q16);
-        vec![RouterAction::ReleaseLocalCapture { x, y }]
+        vec![RouterAction::ReleaseLocalCapture {
+            x,
+            y,
+            capture_id: Some(capture_id),
+        }]
     }
 
     fn return_to_hub_center(&mut self) -> Vec<RouterAction> {
         let mut actions = self.leave_current_peer();
+        let capture_id = self.active_capture_id.take();
         let (x, y) = primary_display_center(&self.local_displays);
-        actions.push(RouterAction::ReleaseLocalCapture { x, y });
+        actions.push(RouterAction::ReleaseLocalCapture { x, y, capture_id });
         actions
     }
 
@@ -498,20 +583,36 @@ mod tests {
     fn multi_hop_hub_to_w11_to_mbp_and_modifier_remap_work() {
         let mut router = sample_router();
         // Cross bottom edge of u26 -> enter w11 from Top.
-        let actions = router.on_local_edge_crossed(Edge::Bottom, 32768, 0);
+        let actions = router.on_local_edge_crossed(1, Edge::Bottom, 32768, 0);
         assert_eq!(router.active_device(), "w11");
-        assert!(actions.iter().any(|a| matches!(
-            a,
-            RouterAction::SendToPeer {
-                device_id,
-                message: KvmMessage::Enter { entry_edge: Edge::Top, .. }
-            } if device_id == "w11"
-        )));
+        let enter_seq = actions
+            .iter()
+            .find_map(|a| match a {
+                RouterAction::SendToPeer {
+                    device_id,
+                    message:
+                        KvmMessage::Enter {
+                            entry_edge: Edge::Top,
+                            seq,
+                            ..
+                        },
+                } if device_id == "w11" => Some(*seq),
+                _ => None,
+            })
+            .expect("expected Enter for w11");
+
+        // Stale LeaveRequest with mismatched seq must be ignored!
+        assert!(
+            router
+                .on_peer_leave_request("w11", Edge::Right, 16384, enter_seq + 99, 0)
+                .is_empty()
+        );
+        assert_eq!(router.active_device(), "w11");
 
         // Hold a key on w11, then cross w11's right edge -> directly enter mbp from Left,
         // releasing held keys on w11 first.
         let _ = router.on_captured_key(USAGE_PAGE_KEYBOARD, 0x04, true);
-        let actions = router.on_peer_leave_request("w11", Edge::Right, 16384, 0);
+        let actions = router.on_peer_leave_request("w11", Edge::Right, 16384, enter_seq, 0);
         assert_eq!(router.active_device(), "mbp");
         assert!(actions.iter().any(|a| matches!(
             a,
@@ -546,7 +647,7 @@ mod tests {
     #[test]
     fn emergency_release_chord_forces_return_to_hub_and_clears_stuck_keys() {
         let mut router = sample_router();
-        let _ = router.on_local_edge_crossed(Edge::Bottom, 32768, 0);
+        let _ = router.on_local_edge_crossed(1, Edge::Bottom, 32768, 0);
         assert_eq!(router.active_device(), "w11");
 
         // Lock to screen with ScrollLock -> edge leave ignored.
@@ -554,7 +655,7 @@ mod tests {
         assert!(router.is_locked());
         assert!(
             router
-                .on_peer_leave_request("w11", Edge::Top, 32768, 0)
+                .on_peer_leave_request("w11", Edge::Top, 32768, 0, 0)
                 .is_empty()
         );
 
@@ -582,12 +683,15 @@ mod tests {
     #[test]
     fn disconnect_while_active_releases_local_capture_immediately() {
         let mut router = sample_router();
-        let _ = router.on_local_edge_crossed(Edge::Bottom, 32768, 0);
+        let _ = router.on_local_edge_crossed(7, Edge::Bottom, 32768, 0);
         let actions = router.on_peer_disconnected("w11");
         assert_eq!(router.active_device(), "u26");
         assert!(matches!(
             actions.as_slice(),
-            [RouterAction::ReleaseLocalCapture { .. }]
+            [RouterAction::ReleaseLocalCapture {
+                capture_id: Some(7),
+                ..
+            }]
         ));
     }
 
@@ -597,14 +701,20 @@ mod tests {
         router.locked_to_screen = true;
         assert!(
             router
-                .on_local_edge_crossed(Edge::Bottom, 32768, 0)
+                .on_local_edge_crossed(9, Edge::Bottom, 32768, 0)
                 .is_empty()
         );
-        let actions = router.reject_local_edge_crossing(Edge::Bottom, 32768);
+        let actions = router.reject_local_edge_crossing(9, Edge::Bottom, 32768);
         assert!(router.is_locked());
         assert_eq!(router.active_device(), "u26");
         match actions.as_slice() {
-            [RouterAction::ReleaseLocalCapture { x, y }] => {
+            [
+                RouterAction::ReleaseLocalCapture {
+                    x,
+                    y,
+                    capture_id: Some(9),
+                },
+            ] => {
                 assert!(*y > 1000, "expected warp near bottom edge, got y={y}");
                 assert!(
                     (*x - 1024).abs() <= 4,
@@ -613,5 +723,62 @@ mod tests {
             }
             other => panic!("unexpected actions: {other:?}"),
         }
+    }
+
+    #[test]
+    fn stale_capture_cancel_cannot_kill_newer_activation_and_edge_cross_self_heals() {
+        let mut router = sample_router();
+        let _ = router.on_local_edge_crossed(10, Edge::Bottom, 32768, 0);
+        assert_eq!(router.active_device(), "w11");
+
+        // Fresh local barrier crossing while router still thinks w11 is active
+        // (e.g. compositor silently dropped prior capture) must self-heal and re-enter!
+        let actions = router.on_local_edge_crossed(11, Edge::Bottom, 32768, 0);
+        assert_eq!(router.active_device(), "w11");
+        assert!(actions.iter().any(|a| matches!(
+            a,
+            RouterAction::SendToPeer {
+                device_id,
+                message: KvmMessage::Leave { .. }
+            } if device_id == "w11"
+        )));
+        assert!(actions.iter().any(|a| matches!(
+            a,
+            RouterAction::SendToPeer {
+                device_id,
+                message: KvmMessage::Enter { .. }
+            } if device_id == "w11"
+        )));
+
+        // Stale cancellation from activation 10 must be ignored now that 11 is active.
+        assert!(router.on_capture_cancelled(Some(10)).is_empty());
+        assert_eq!(router.active_device(), "w11");
+
+        // Cancellation matching active capture 11 cleanly leaves w11.
+        let cancel_acts = router.on_capture_cancelled(Some(11));
+        assert_eq!(router.active_device(), "u26");
+        assert!(cancel_acts.iter().any(|a| matches!(
+            a,
+            RouterAction::ReleaseLocalCapture {
+                capture_id: Some(11),
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn peer_reconnect_while_active_returns_control_to_hub() {
+        let mut router = sample_router();
+        let _ = router.on_local_edge_crossed(4, Edge::Bottom, 32768, 0);
+        assert_eq!(router.active_device(), "w11");
+        let acts = router.on_peer_reconnected("w11");
+        assert_eq!(router.active_device(), "u26");
+        assert!(matches!(
+            acts.as_slice(),
+            [RouterAction::ReleaseLocalCapture {
+                capture_id: Some(4),
+                ..
+            }]
+        ));
     }
 }

@@ -255,8 +255,8 @@ pub fn position_to_norm_q16(
 }
 
 /// Map normalized `[0, 65535]` along `entry_edge` back to an interior landing
-/// point `(x, y)` inside `displays` (inset by 2px so it does not immediately
-/// re-trigger the same boundary).
+/// point `(x, y)` inside `displays` using a DPI-scaled inset so high-DPI
+/// monitors do not immediately re-trigger the same boundary on micro-jitter.
 pub fn norm_q16_to_position(
     displays: &[DisplayRect],
     entry_edge: Edge,
@@ -268,7 +268,10 @@ pub fn norm_q16_to_position(
         return (100, 100);
     }
     let ratio = f64::from(norm_pos_q16) / 65535.0;
-    let inset = 6i32;
+    let scaled_inset = |d: &DisplayRect, span: u32| -> i32 {
+        let base = ((12.0 * f64::from(d.scale_pct.max(100)) / 100.0).round() as i32).clamp(12, 24);
+        base.min(((span as i32) / 4).max(1))
+    };
     if entry_edge.is_vertical_edge() {
         let min_y = selected.iter().map(|d| d.y).min().unwrap_or(0);
         let max_y = selected.iter().map(|d| d.bottom()).max().unwrap_or(1);
@@ -292,6 +295,7 @@ pub fn norm_q16_to_position(
                 (dy, edge_rank)
             })
             .unwrap();
+        let inset = scaled_inset(target, target.width);
         let x = match entry_edge {
             Edge::Left => target.x + inset,
             Edge::Right => target.right() - inset,
@@ -324,6 +328,7 @@ pub fn norm_q16_to_position(
                 (dx, edge_rank)
             })
             .unwrap();
+        let inset = scaled_inset(target, target.height);
         let y = match entry_edge {
             Edge::Top => target.y + inset,
             Edge::Bottom => target.bottom() - inset,
@@ -333,6 +338,50 @@ pub fn norm_q16_to_position(
             x.clamp(target.x + 1, (target.right() - 1).max(target.x + 1)),
             y,
         )
+    }
+}
+
+/// Detect up to two crossed outer screen edges at `(nx, ny)` relative to
+/// desktop bounds `(min_x, min_y, max_x, max_y)`, ordered by overshoot
+/// magnitude descending so diagonal corner swipes never trap the pointer on an
+/// unconnected perpendicular edge. Optionally suppresses bounce-back across
+/// `suppress_edge` during the post-entry grace window.
+pub fn detect_exit_edges(
+    nx: f64,
+    ny: f64,
+    bounds: (i32, i32, i32, i32),
+    suppress_edge: Option<Edge>,
+) -> ([Option<Edge>; 2], usize) {
+    let (min_x, min_y, max_x, max_y) = bounds;
+    let horiz = if nx < f64::from(min_x) {
+        Some((Edge::Left, f64::from(min_x) - nx))
+    } else if nx > f64::from(max_x) {
+        Some((Edge::Right, nx - f64::from(max_x)))
+    } else {
+        None
+    }
+    .filter(|(e, _)| suppress_edge != Some(*e));
+
+    let vert = if ny < f64::from(min_y) {
+        Some((Edge::Top, f64::from(min_y) - ny))
+    } else if ny > f64::from(max_y) {
+        Some((Edge::Bottom, ny - f64::from(max_y)))
+    } else {
+        None
+    }
+    .filter(|(e, _)| suppress_edge != Some(*e));
+
+    match (horiz, vert) {
+        (Some((he, hd)), Some((ve, vd))) => {
+            if vd >= hd {
+                ([Some(ve), Some(he)], 2)
+            } else {
+                ([Some(he), Some(ve)], 2)
+            }
+        }
+        (Some((he, _)), None) => ([Some(he), None], 1),
+        (None, Some((ve, _))) => ([Some(ve), None], 1),
+        (None, None) => ([None, None], 0),
     }
 }
 
@@ -484,7 +533,26 @@ mod tests {
         }];
         let (lx, ly) = norm_q16_to_position(&w11_screen, Edge::Top, None, mid);
         assert!((1250..=1310).contains(&lx), "lx={lx}");
-        assert_eq!(ly, 6);
+        assert_eq!(ly, 18);
+    }
+
+    #[test]
+    fn detect_exit_edges_handles_corners_and_entry_bounce_suppression() {
+        let bounds = (0, 0, 2879, 1799);
+        // Diagonal up-left with larger vertical overshoot prefers Top, still reports Left.
+        let (edges, count) = detect_exit_edges(-3.0, -14.0, bounds, None);
+        assert_eq!(count, 2);
+        assert_eq!(edges, [Some(Edge::Top), Some(Edge::Left)]);
+
+        // Post-entry grace suppresses accidental Top bounce while keeping Left.
+        let (edges, count) = detect_exit_edges(-3.0, -14.0, bounds, Some(Edge::Top));
+        assert_eq!(count, 1);
+        assert_eq!(edges, [Some(Edge::Left), None]);
+
+        // Pure Top bounce inside grace window produces no exit.
+        let (edges, count) = detect_exit_edges(1000.0, -4.0, bounds, Some(Edge::Top));
+        assert_eq!(count, 0);
+        assert_eq!(edges, [None, None]);
     }
 
     #[test]

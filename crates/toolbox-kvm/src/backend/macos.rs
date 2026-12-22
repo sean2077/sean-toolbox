@@ -10,7 +10,8 @@ use crate::hid::{
 };
 use crate::protocol::{DisplayRect, Edge, MouseButton, f64_to_fp16, fp16_to_f64};
 use crate::topology::{
-    EdgeSegment, norm_q16_to_position, position_to_norm_q16, primary_display_center,
+    EdgeSegment, detect_exit_edges, norm_q16_to_position, position_to_norm_q16,
+    primary_display_center,
 };
 use core_foundation::{
     base::TCFType,
@@ -32,7 +33,10 @@ use std::{
         mpsc::Sender,
     },
     thread,
+    time::{Duration, Instant},
 };
+
+const ENTRY_EDGE_GRACE: Duration = Duration::from_millis(120);
 
 type CGEventTapCallback = unsafe extern "C" fn(
     proxy: *const c_void,
@@ -211,6 +215,8 @@ struct MacCaptureState {
     displays: Vec<DisplayRect>,
     barriers: Vec<EdgeSegment>,
     captured: bool,
+    next_capture_id: u64,
+    active_capture_id: Option<u64>,
     last_flags: CGEventFlags,
 }
 
@@ -230,6 +236,8 @@ impl MacosCaptureBackend {
                 displays,
                 barriers: Vec::new(),
                 captured: false,
+                next_capture_id: 1,
+                active_capture_id: None,
                 last_flags: CGEventFlags::empty(),
             })),
             runloop: Arc::new(Mutex::new(None)),
@@ -352,6 +360,9 @@ impl CaptureBackend for MacosCaptureBackend {
 
     fn begin_capture(&mut self) -> Result<(), String> {
         let mut s = self.state.lock().unwrap();
+        let cid = s.next_capture_id;
+        s.next_capture_id = s.next_capture_id.wrapping_add(1).max(1);
+        s.active_capture_id = Some(cid);
         s.captured = true;
         unsafe {
             CGAssociateMouseAndMouseCursorPosition(false);
@@ -360,9 +371,20 @@ impl CaptureBackend for MacosCaptureBackend {
         Ok(())
     }
 
-    fn release_capture(&mut self, warp_x: i32, warp_y: i32) -> Result<(), String> {
+    fn release_capture(
+        &mut self,
+        warp_x: i32,
+        warp_y: i32,
+        capture_id: Option<u64>,
+    ) -> Result<(), String> {
         let mut s = self.state.lock().unwrap();
+        if let Some(expected) = capture_id
+            && s.active_capture_id != Some(expected)
+        {
+            return Ok(());
+        }
         s.captured = false;
+        s.active_capture_id = None;
         unsafe {
             CGWarpMouseCursorPosition(CGPoint::new(f64::from(warp_x), f64::from(warp_y)));
             CGAssociateMouseAndMouseCursorPosition(true);
@@ -552,12 +574,16 @@ fn handle_mac_tap_event(
             .copied();
         if let Some(seg) = hit {
             let norm = position_to_norm_q16(&s.displays, seg.edge, None, px, py);
+            let cid = s.next_capture_id;
+            s.next_capture_id = s.next_capture_id.wrapping_add(1).max(1);
+            s.active_capture_id = Some(cid);
             s.captured = true;
             unsafe {
                 CGAssociateMouseAndMouseCursorPosition(false);
                 CGDisplayHideCursor(CGDisplay::main().id);
             }
             let _ = events.send(CaptureEvent::EdgeCrossed {
+                capture_id: cid,
                 edge: seg.edge,
                 norm_pos_q16: norm,
                 lock_state: 0,
@@ -577,6 +603,7 @@ pub struct MacosEmulateBackend {
     events: Option<Sender<EmulateEvent>>,
     cursor_x: f64,
     cursor_y: f64,
+    entry_guard: Option<(Edge, Instant)>,
     pressed_keys: HashSet<u16>,
     pressed_buttons: HashSet<MouseButton>,
     mod_flags: CGEventFlags,
@@ -592,6 +619,7 @@ impl MacosEmulateBackend {
             events: None,
             cursor_x: f64::from(cx),
             cursor_y: f64::from(cy),
+            entry_guard: None,
             pressed_keys: HashSet::new(),
             pressed_buttons: HashSet::new(),
             mod_flags: CGEventFlags::empty(),
@@ -643,6 +671,7 @@ impl EmulateBackend for MacosEmulateBackend {
         let (x, y) = norm_q16_to_position(&self.displays, entry_edge, None, norm_pos_q16);
         self.cursor_x = f64::from(x);
         self.cursor_y = f64::from(y);
+        self.entry_guard = Some((entry_edge, Instant::now()));
         unsafe {
             CGWarpMouseCursorPosition(CGPoint::new(self.cursor_x, self.cursor_y));
         }
@@ -650,41 +679,42 @@ impl EmulateBackend for MacosEmulateBackend {
     }
 
     fn leave(&mut self) -> Result<(), String> {
+        self.entry_guard = None;
         self.release_all()
     }
 
     fn motion_rel(&mut self, dx_fp16: i32, dy_fp16: i32) -> Result<(), String> {
         let nx = self.cursor_x + fp16_to_f64(dx_fp16);
         let ny = self.cursor_y + fp16_to_f64(dy_fp16);
-        let (min_x, min_y, max_x, max_y) = self.bounds();
-        let exit = if nx < f64::from(min_x) {
-            Some(Edge::Left)
-        } else if nx > f64::from(max_x) {
-            Some(Edge::Right)
-        } else if ny < f64::from(min_y) {
-            Some(Edge::Top)
-        } else if ny > f64::from(max_y) {
-            Some(Edge::Bottom)
-        } else {
-            None
-        };
+        let bounds = self.bounds();
+        let (min_x, min_y, max_x, max_y) = bounds;
+        let suppress = self
+            .entry_guard
+            .filter(|(_, at)| at.elapsed() < ENTRY_EDGE_GRACE)
+            .map(|(edge, _)| edge);
+        if suppress.is_none() {
+            self.entry_guard = None;
+        }
+        let (exits, exit_count) = detect_exit_edges(nx, ny, bounds, suppress);
         self.cursor_x = nx.clamp(f64::from(min_x), f64::from(max_x));
         self.cursor_y = ny.clamp(f64::from(min_y), f64::from(max_y));
 
-        if let Some(exit_edge) = exit
+        if exit_count > 0
             && let Some(tx) = &self.events
         {
-            let norm = position_to_norm_q16(
-                &self.displays,
-                exit_edge,
-                None,
-                self.cursor_x.round() as i32,
-                self.cursor_y.round() as i32,
-            );
-            let _ = tx.send(EmulateEvent::LeaveRequested {
-                exit_edge,
-                norm_pos_q16: norm,
-            });
+            for exit_edge in exits.into_iter().take(exit_count).flatten() {
+                let norm = position_to_norm_q16(
+                    &self.displays,
+                    exit_edge,
+                    None,
+                    self.cursor_x.round() as i32,
+                    self.cursor_y.round() as i32,
+                );
+                let _ = tx.send(EmulateEvent::LeaveRequested {
+                    exit_edge,
+                    norm_pos_q16: norm,
+                });
+            }
         }
 
         let src = Self::source()?;

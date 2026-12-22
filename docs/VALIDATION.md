@@ -1218,3 +1218,15 @@ Deskflow 切屏后粘贴和 Windows toast 外观。`wl-clipboard 2.2.1` 不能�
   - `python scripts/translations.py check`、`cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace` 全通过。
   - `python scripts/render_ui.py` 渲染并目检中英文、浅深色、`1120×780` 与 `800×580` 全部新增及改版场景，并通过 `--verify-appearance-controls` 指针命中回归校验。
 - 待后续双机验证项：Windows 11（`w11`）实机构建同步与高 DPI 透明浮窗/截图工具栏验收，以及 macOS 原生 CI 回归。
+
+## 2026-12-22：跨机 KVM（u26 ↔ w11）鼠标丢失根因治理
+
+- 环境：u26（Ubuntu 26.04.1 x86_64，KDE Plasma 6.6.7 Wayland/KWin，双屏 2048×1152 @ 125%，Hub）↔ w11（Windows 11 26H2 Build 26300，Intel Arc 2880×1800 @ 200% / 120Hz，无外接物理鼠标，实测 `EnableCursorSuppression=1` 且 `SPI_GETMOUSEVANISH=True`，Client + `SeanToolboxKvm` Session 1 提权服务）；Rust 1.99.1。
+- 根因与修复覆盖：
+  - **Windows 11 光标隐身/抑制闭环唤醒**：原 `SetCursorPos` + 零位移 `SendInput(MOUSEEVENTF_MOVE, 0, 0)` 无法清除 `SPI_GETMOUSEVANISH`（本机或跨机打字触发）与 Windows 11 `CURSOR_SUPPRESSED`；改为入屏与移动期通过 `GetCursorInfo()` 闭环监测 `CURSOR_SHOWING` / `hCursor`，必要时注入**非零相对位移** `SendInput`（按移动方向微移 + 立即 `SetCursorPos` 精确回正，并在仍隐藏时分两次反向微移防止 `win32k` 合并归零），同步修复 `wake_display` 零位移无效、显示唤醒期空枚举回退到 `1920×1080`、外部触控板/应用位移失步与对角线退出被单轴抢占问题。
+  - **Windows 提权管道自愈与桌面强制重挂**：`WindowsEmulateBackend` 从一次性管道连接改为事件线程断线感知 + 节流自动重连（降级前先同步 `GetCursorPos`）；`sean-toolbox-kvm-service` 在任意注入失败时强制重新调用 `SetThreadDesktop`（不再因桌面名同为 `Default` 而跳过）。
+  - **Wayland InputCapture 零轮询事件循环、端到端 `capture_id` 关联与 EIS 自动重连**：移除 `run_wayland_capture` 的 10ms `sleep` 轮询改为单通道阻塞事件循环；`Deactivated` 校验 `activation_id`，`ReleaseCapture` 携带 `capture_id` 防止陈旧释放杀死新捕获；`ZonesChanged` 仅刷新几何交由 `HubWorker` 重算屏障且捕获中延迟重装、`arm_barriers` 幂等去重；EIS 意外断开时自动使用 `restore_token` 重建会话。
+  - **Hub 路由状态机自愈、重连黑洞与防反弹**：`HubRouter::on_local_edge_crossed` 收到真实物理越界时自动清理陈旧 `active_peer` 防止永久锁死；`begin_capture` 失败时回滚路由状态（Wayland 不再静默毒化 `active_peer`）；`peer_connected` 遇到活跃被控端重连时先释放本机捕获避免鼠标落入双端黑洞；`LeaveRequest` 严格校验 `seq`；落点内缩改为按 DPI 缩放（12–24px）+ 120ms 同边防反弹保护；心跳收紧至 2s / 静默 8s，并在 `Enter` 时立即探测活跃端存活（3s 无响应即自动释放本机捕获）。
+- 自动化门禁：
+  - Linux：`cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace`（`toolbox-kvm` 19 项单测与回环测试全通过，含新增状态机自愈、重连释放、`begin_capture` 回滚、对角退出与防反弹回归）及 `git diff --check` 全通过。
+  - Windows MSVC 交叉检查：`cargo clippy --locked --target x86_64-pc-windows-msvc -p toolbox-kvm -p toolbox-kvm-service --all-targets -- -D warnings` 通过。

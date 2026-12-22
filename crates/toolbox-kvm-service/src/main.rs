@@ -294,12 +294,14 @@ mod win_service {
         Some(String::from_utf16_lossy(&buf[..end]))
     }
 
-    fn attach_active_input_desktop(current_name: &mut Option<String>) {
+    fn attach_active_input_desktop(current_name: &mut Option<String>, force: bool) {
         unsafe {
             let desktop = OpenInputDesktop(0, 0, 0x01FF);
             if !desktop.is_null() {
                 let name = desktop_name(desktop);
-                if (name.is_none() || name != *current_name) && SetThreadDesktop(desktop) != 0 {
+                if (force || name.is_none() || name != *current_name)
+                    && SetThreadDesktop(desktop) != 0
+                {
                     *current_name = name;
                 }
                 CloseDesktop(desktop);
@@ -435,7 +437,7 @@ mod win_service {
         let mut reader = BufReader::with_capacity(4096, cmd_file);
 
         let mut current_desktop: Option<String> = None;
-        attach_active_input_desktop(&mut current_desktop);
+        attach_active_input_desktop(&mut current_desktop, true);
         let mut injector = Win32Injector::new();
 
         while !STOP_REQUESTED.load(Ordering::Acquire) {
@@ -492,20 +494,27 @@ mod win_service {
                         }
                         break;
                     }
-                    let (leave, ok) = injector.motion_rel(dx_fp16, dy_fp16);
-                    if !ok {
-                        attach_active_input_desktop(&mut current_desktop);
+                    let motion = injector.motion_rel(dx_fp16, dy_fp16);
+                    if !motion.cursor_ok {
+                        attach_active_input_desktop(&mut current_desktop, true);
                         let _ = injector.replay_cursor();
                     }
-                    if let Some((exit_edge, norm_pos_q16)) = leave
-                        && !write_evt(
+                    let mut evt_ok = true;
+                    for (exit_edge, norm_pos_q16) in
+                        motion.leaves.into_iter().take(motion.leaf_count).flatten()
+                    {
+                        if !write_evt(
                             &mut evt_file,
                             &ElevatedEvt::LeaveRequested {
                                 exit_edge,
                                 norm_pos_q16,
                             },
-                        )
-                    {
+                        ) {
+                            evt_ok = false;
+                            break;
+                        }
+                    }
+                    if !evt_ok {
                         break;
                     }
                 }
@@ -513,13 +522,13 @@ mod win_service {
                     if let Some(btn) = MouseButton::from_u8(button)
                         && !injector.button(btn, pressed)
                     {
-                        attach_active_input_desktop(&mut current_desktop);
+                        attach_active_input_desktop(&mut current_desktop, true);
                         let _ = injector.button(btn, pressed);
                     }
                 }
                 ElevatedCmd::Scroll { dx_v120, dy_v120 } => {
                     if !injector.scroll(dx_v120, dy_v120) {
-                        attach_active_input_desktop(&mut current_desktop);
+                        attach_active_input_desktop(&mut current_desktop, true);
                         let _ = injector.scroll(dx_v120, dy_v120);
                     }
                 }
@@ -529,7 +538,7 @@ mod win_service {
                     pressed,
                 } => {
                     if !injector.key(usage_page, usage, pressed) {
-                        attach_active_input_desktop(&mut current_desktop);
+                        attach_active_input_desktop(&mut current_desktop, true);
                         let _ = injector.key(usage_page, usage, pressed);
                     }
                 }
@@ -538,24 +547,28 @@ mod win_service {
                     norm_pos_q16,
                     ..
                 } => {
-                    attach_active_input_desktop(&mut current_desktop);
-                    let _ = injector.enter(entry_edge, norm_pos_q16);
+                    attach_active_input_desktop(&mut current_desktop, false);
+                    if !injector.enter(entry_edge, norm_pos_q16) {
+                        attach_active_input_desktop(&mut current_desktop, true);
+                        let _ = injector.enter(entry_edge, norm_pos_q16);
+                    }
                 }
                 ElevatedCmd::Leave => {
-                    attach_active_input_desktop(&mut current_desktop);
+                    attach_active_input_desktop(&mut current_desktop, false);
                     injector.leave();
                 }
                 ElevatedCmd::ReleaseAll => {
                     injector.release_all();
                 }
                 ElevatedCmd::WakeDisplay => {
+                    attach_active_input_desktop(&mut current_desktop, false);
                     injector.wake_display();
                 }
                 ElevatedCmd::SetPreventSleep { active } => {
                     injector.set_prevent_sleep(active);
                 }
                 ElevatedCmd::Ping => {
-                    attach_active_input_desktop(&mut current_desktop);
+                    attach_active_input_desktop(&mut current_desktop, false);
                     let evt = ElevatedEvt::Pong {
                         elevated: true,
                         session_id: unsafe { WTSGetActiveConsoleSessionId() },
