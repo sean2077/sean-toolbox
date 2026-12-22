@@ -385,6 +385,28 @@ pub fn detect_exit_edges(
     }
 }
 
+/// Convert physical virtual-desktop coordinates `(ix, iy)` into normalized
+/// `SendInput(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)` `[0, 65535]`
+/// coordinates targeting the center of pixel `(ix, iy)`.
+///
+/// Using pixel-center mapping `((2 * u + 1) * 65536) / (2 * span)` ensures
+/// exact 1:1 round-trip under both `((dx * span) >> 16)` and
+/// `round(dx * (span - 1) / 65535)` across single- and multi-monitor layouts,
+/// including negative virtual-screen origins.
+pub fn pixel_to_virtual_desktop_abs(
+    ix: i32,
+    iy: i32,
+    virtual_metrics: (i32, i32, i32, i32),
+) -> (i32, i32) {
+    let (vx, vy, vw, vh) = virtual_metrics;
+    let map_axis = |pos: i32, origin: i32, span: i32| -> i32 {
+        let span = i64::from(span.max(1));
+        let rel = (i64::from(pos) - i64::from(origin)).clamp(0, span - 1);
+        (((rel * 2 + 1) * 65536) / (2 * span)).clamp(0, 65535) as i32
+    };
+    (map_axis(ix, vx, vw), map_axis(iy, vy, vh))
+}
+
 /// Center of the primary display (used as fallback when releasing capture or
 /// switching by hotkey).
 pub fn primary_display_center(displays: &[DisplayRect]) -> (i32, i32) {
@@ -553,6 +575,55 @@ mod tests {
         let (edges, count) = detect_exit_edges(1000.0, -4.0, bounds, Some(Edge::Top));
         assert_eq!(count, 0);
         assert_eq!(edges, [None, None]);
+    }
+
+    #[test]
+    fn pixel_to_virtual_desktop_abs_round_trips_exact_pixels_across_layouts() {
+        for &(vx, vy, vw, vh) in &[
+            (0, 0, 1920, 1080),
+            (0, 0, 2560, 1440),
+            (0, 0, 2880, 1800),
+            (0, 0, 3840, 2160),
+            (-1920, -360, 4480, 1800),
+        ] {
+            for x in [vx, vx + 1, vx + vw / 2, vx + vw - 2, vx + vw - 1] {
+                let (dx, _) = pixel_to_virtual_desktop_abs(x, vy, (vx, vy, vw, vh));
+                assert!((0..=65535).contains(&dx));
+                // Verify exact round-trip under both kernel floor-shift (`>> 16`)
+                // and inclusive 65535 rounding.
+                let px_shift = vx + ((i64::from(dx) * i64::from(vw)) >> 16) as i32;
+                let px_round = vx + ((i64::from(dx) * i64::from(vw - 1) + 32767) / 65535) as i32;
+                assert_eq!(px_shift, x, "vx={vx} vw={vw} x={x} dx={dx}");
+                assert_eq!(px_round, x, "vx={vx} vw={vw} x={x} dx={dx}");
+            }
+            for y in [vy, vy + 1, vy + vh / 2, vy + vh - 2, vy + vh - 1] {
+                let (_, dy) = pixel_to_virtual_desktop_abs(vx, y, (vx, vy, vw, vh));
+                assert!((0..=65535).contains(&dy));
+                let py_shift = vy + ((i64::from(dy) * i64::from(vh)) >> 16) as i32;
+                let py_round = vy + ((i64::from(dy) * i64::from(vh - 1) + 32767) / 65535) as i32;
+                assert_eq!(py_shift, y, "vy={vy} vh={vh} y={y} dy={dy}");
+                assert_eq!(py_round, y, "vy={vy} vh={vh} y={y} dy={dy}");
+            }
+        }
+        // Out-of-bounds inputs clamp safely inside [0, 65535].
+        let (dx_lo, dy_lo) = pixel_to_virtual_desktop_abs(-500, -500, (0, 0, 2560, 1440));
+        let (dx_hi, dy_hi) = pixel_to_virtual_desktop_abs(9999, 9999, (0, 0, 2560, 1440));
+        assert_eq!(
+            dx_lo,
+            pixel_to_virtual_desktop_abs(0, 0, (0, 0, 2560, 1440)).0
+        );
+        assert_eq!(
+            dy_lo,
+            pixel_to_virtual_desktop_abs(0, 0, (0, 0, 2560, 1440)).1
+        );
+        assert_eq!(
+            dx_hi,
+            pixel_to_virtual_desktop_abs(2559, 1439, (0, 0, 2560, 1440)).0
+        );
+        assert_eq!(
+            dy_hi,
+            pixel_to_virtual_desktop_abs(2559, 1439, (0, 0, 2560, 1440)).1
+        );
     }
 
     #[test]

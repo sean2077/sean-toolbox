@@ -11,8 +11,8 @@ use crate::hid::{
 };
 use crate::protocol::{DisplayRect, Edge, MouseButton, f64_to_fp16, fp16_to_f64};
 use crate::topology::{
-    EdgeSegment, detect_exit_edges, norm_q16_to_position, position_to_norm_q16,
-    primary_display_center,
+    EdgeSegment, detect_exit_edges, norm_q16_to_position, pixel_to_virtual_desktop_abs,
+    position_to_norm_q16, primary_display_center,
 };
 use crate::win_ipc::{
     ElevatedCmd, ElevatedEvt, WINDOWS_KVM_CMD_PIPE, WINDOWS_KVM_EVT_PIPE, encode_cmd_into, read_evt,
@@ -53,10 +53,11 @@ use windows_sys::{
             },
             Input::KeyboardAndMouse::{
                 INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-                KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
-                MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
-                MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
-                MOUSEEVENTF_XUP, MOUSEINPUT, SendInput,
+                KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
+                MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
+                MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+                MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP,
+                MOUSEINPUT, SendInput,
             },
             WindowsAndMessaging::{
                 CURSOR_SHOWING, CURSORINFO, CallNextHookEx, DispatchMessageW, GetCursorInfo,
@@ -242,9 +243,10 @@ fn set_win_prevent_sleep(active: bool) {
 // ---------------------------------------------------------------------------
 // Direct Win32 Input Injector (shared by user-mode backend & elevated service)
 
-/// Keep `GetLastInputInfo()` fresh during long mouse-only sessions without
-/// injecting `SendInput` on every motion frame.
-const IDLE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+/// Idle gap after the last injected motion before resyncing `cursor_x/y` from
+/// `GetCursorPos()`, avoiding rubber-banding against in-flight `SendInput`
+/// packets queued in `RawInputThread` while still picking up local mouse moves.
+const OS_CURSOR_SYNC_IDLE: Duration = Duration::from_millis(50);
 /// Closed-loop interval for polling `GetCursorInfo()` during motion so cursor
 /// suppression (`CURSOR_SUPPRESSED`) or local keyboard `SPI_GETMOUSEVANISH` is
 /// detected and un-hidden immediately even when typing happened on the local PC.
@@ -276,12 +278,12 @@ pub struct Win32Injector {
     cursor_x: f64,
     cursor_y: f64,
     last_committed: Option<(i32, i32)>,
+    last_motion_at: Option<Instant>,
     entry_guard: Option<(Edge, Instant)>,
     pressed_keys: HashSet<(u8, u16)>,
     pressed_buttons: HashSet<MouseButton>,
     need_unvanish: bool,
     cursor_wake_needed: bool,
-    last_input_pulse: Instant,
     last_visibility_check: Instant,
 }
 
@@ -308,12 +310,12 @@ impl Win32Injector {
             cursor_x: f64::from(cx),
             cursor_y: f64::from(cy),
             last_committed: None,
+            last_motion_at: None,
             entry_guard: None,
             pressed_keys: HashSet::new(),
             pressed_buttons: HashSet::new(),
             need_unvanish: false,
             cursor_wake_needed: false,
-            last_input_pulse: now,
             last_visibility_check: now,
         }
     }
@@ -327,6 +329,41 @@ impl Win32Injector {
         }
     }
 
+    fn effective_virtual_metrics(&self) -> (i32, i32, i32, i32) {
+        let (vx, vy, vw, vh) = self.cached_virtual_metrics;
+        if vw > 0 && vh > 0 {
+            (vx, vy, vw, vh)
+        } else {
+            let (min_x, min_y, max_x, max_y) = self.cached_bounds;
+            (
+                min_x,
+                min_y,
+                (max_x - min_x + 1).max(1),
+                (max_y - min_y + 1).max(1),
+            )
+        }
+    }
+
+    /// Move the cursor to exact virtual-desktop pixel `(ix, iy)` through
+    /// `win32k`'s `CMouseProcessor` via `SendInput(MOUSEEVENTF_MOVE |
+    /// MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)`.
+    ///
+    /// Unlike `SetCursorPos`, absolute `SendInput` avoids Windows pointer
+    /// acceleration while still generating `WM_POINTERUPDATE` / `PointerMoved`
+    /// events required by Windows 11 XAML Islands / WinUI (such as dragging
+    /// system tray icons on the taskbar) and updating `GetLastInputInfo()`.
+    fn send_absolute_move(&self, ix: i32, iy: i32) -> bool {
+        let (dx, dy) = pixel_to_virtual_desktop_abs(ix, iy, self.effective_virtual_metrics());
+        send_mouse_input(MOUSEINPUT {
+            dx,
+            dy,
+            mouseData: 0,
+            dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            time: 0,
+            dwExtraInfo: 0,
+        })
+    }
+
     pub fn displays(&mut self) -> Vec<DisplayRect> {
         self.refresh_displays();
         self.displays.clone()
@@ -338,18 +375,20 @@ impl Win32Injector {
             self.cursor_x = f64::from(pt.x);
             self.cursor_y = f64::from(pt.y);
             self.last_committed = Some((pt.x, pt.y));
+            self.last_motion_at = None;
         }
     }
 
     /// Wake a vanished (`SPI_GETMOUSEVANISH`) or suppressed (`CURSOR_SUPPRESSED`)
     /// Windows 11 cursor by sending a genuine NON-ZERO relative `SendInput`
-    /// nudge through `CMouseProcessor` and immediately snapping to exact
-    /// physical coordinates `(ix, iy)` via `SetCursorPos`.
+    /// nudge through `CMouseProcessor` and immediately positioning at exact
+    /// physical coordinates `(ix, iy)` via absolute virtual-desktop `SendInput`.
     ///
     /// Zero-delta `SendInput(MOUSEEVENTF_MOVE, 0, 0)` is treated as a no-op by
-    /// Windows 11 when clearing `CURSOR_SUPPRESSED` / `gfMouseVanished`, so a
-    /// real non-zero relative displacement is required whenever visibility is
-    /// uncertain.
+    /// Windows 11 when clearing `CURSOR_SUPPRESSED` / `gfMouseVanished`, and on
+    /// touch-capable devices absolute moves alone may not clear
+    /// `CURSOR_SUPPRESSED`, so a small non-zero relative displacement is used
+    /// whenever visibility is uncertain.
     fn wake_cursor_with_nudge(
         &mut self,
         ix: i32,
@@ -371,7 +410,7 @@ impl Win32Injector {
             time: 0,
             dwExtraInfo: 0,
         });
-        let mut pos_ok = unsafe { SetCursorPos(ix, iy) != 0 };
+        let mut pos_ok = self.send_absolute_move(ix, iy);
 
         if verify_strong && !is_cursor_fully_visible() {
             // Send two separate non-zero relative events (never in one batch, so
@@ -393,16 +432,16 @@ impl Win32Injector {
                 time: 0,
                 dwExtraInfo: 0,
             });
-            pos_ok &= unsafe { SetCursorPos(ix, iy) != 0 };
+            pos_ok &= self.send_absolute_move(ix, iy);
         }
 
         let now = Instant::now();
         self.need_unvanish = false;
-        self.last_input_pulse = now;
         self.last_visibility_check = now;
         self.cursor_wake_needed = !is_cursor_showing_flag();
         if pos_ok {
             self.last_committed = Some((ix, iy));
+            self.last_motion_at = Some(now);
         }
         pos_ok && inp_ok
     }
@@ -413,7 +452,7 @@ impl Win32Injector {
         self.cursor_x = f64::from(x);
         self.cursor_y = f64::from(y);
         self.entry_guard = Some((entry_edge, Instant::now()));
-        let _ = unsafe { SetCursorPos(x, y) };
+        let _ = self.send_absolute_move(x, y);
         let (in_dx, in_dy) = match entry_edge {
             Edge::Top => (0, 1),
             Edge::Bottom => (0, -1),
@@ -426,6 +465,7 @@ impl Win32Injector {
     pub fn leave(&mut self) {
         self.entry_guard = None;
         self.last_committed = None;
+        self.last_motion_at = None;
         self.release_all();
     }
 
@@ -434,15 +474,21 @@ impl Win32Injector {
     ///
     /// Incoming `(dx_fp16, dy_fp16)` are in logical Hub pixels (already
     /// accelerated by the Hub OS). We apply a balanced HiDPI scale
-    /// (`sqrt(scale_pct / 100.0)`), position via `SetCursorPos` for zero
-    /// Windows double acceleration, and run a closed-loop `GetCursorInfo`
-    /// visibility guard that injects non-zero relative `SendInput` nudges
-    /// whenever Windows suppresses or vanishes the cursor.
+    /// (`sqrt(scale_pct / 100.0)`), inject via absolute virtual-desktop
+    /// `SendInput` for zero Windows double acceleration plus full
+    /// `WM_POINTERUPDATE` / XAML taskbar drag compatibility, and run a
+    /// closed-loop `GetCursorInfo` visibility guard that injects non-zero
+    /// relative `SendInput` nudges whenever Windows suppresses or vanishes the
+    /// cursor.
     pub fn motion_rel(&mut self, dx_fp16: i32, dy_fp16: i32) -> MotionResult {
         if query_virtual_screen_metrics() != self.cached_virtual_metrics {
             self.refresh_displays();
         }
-        if let Some((lx, ly)) = self.last_committed {
+        if let Some((lx, ly)) = self.last_committed
+            && self
+                .last_motion_at
+                .is_none_or(|t| t.elapsed() >= OS_CURSOR_SYNC_IDLE)
+        {
             let mut pt = POINT { x: 0, y: 0 };
             if unsafe { GetCursorPos(&raw mut pt) } != 0
                 && ((pt.x - lx).abs() > 4 || (pt.y - ly).abs() > 4)
@@ -481,21 +527,26 @@ impl Win32Injector {
         let new_iy = clamped_y.round() as i32;
         let mut ok = true;
         if new_ix != prev_ix || new_iy != prev_iy {
+            let dragging = !self.pressed_buttons.is_empty();
             let need_wake = self.need_unvanish
                 || self.cursor_wake_needed
-                || self.last_input_pulse.elapsed() >= IDLE_KEEPALIVE_INTERVAL
                 || (self.last_visibility_check.elapsed() >= CURSOR_VISIBILITY_CHECK_INTERVAL && {
                     self.last_visibility_check = Instant::now();
-                    !is_cursor_fully_visible()
+                    if dragging {
+                        !is_cursor_showing_flag()
+                    } else {
+                        !is_cursor_fully_visible()
+                    }
                 });
             if need_wake {
                 let ndx = (new_ix - prev_ix).clamp(-3, 3);
                 let ndy = (new_iy - prev_iy).clamp(-3, 3);
                 ok = self.wake_cursor_with_nudge(new_ix, new_iy, ndx, ndy, false);
             } else {
-                ok = unsafe { SetCursorPos(new_ix, new_iy) != 0 };
+                ok = self.send_absolute_move(new_ix, new_iy);
                 if ok {
                     self.last_committed = Some((new_ix, new_iy));
+                    self.last_motion_at = Some(Instant::now());
                 }
             }
         }
@@ -518,7 +569,7 @@ impl Win32Injector {
         self.refresh_displays();
         let ix = self.cursor_x.round() as i32;
         let iy = self.cursor_y.round() as i32;
-        let _ = unsafe { SetCursorPos(ix, iy) };
+        let _ = self.send_absolute_move(ix, iy);
         self.wake_cursor_with_nudge(ix, iy, 1, 0, true)
     }
 
