@@ -71,7 +71,7 @@ fn start(args: &[String]) -> Result<(), String> {
     let command = match args.first().map(String::as_str) {
         Some("--help" | "-h" | "help") => {
             println!(
-                "Sean Toolbox — 个人工具箱\n\nsean-toolbox                              打开主界面（窗口切换页）\nsean-toolbox show [projects|windows|settings|diagnostics|skills|link|screenshot|emoji|memos|memos-manager|devtools]\n                                         默认打开主界面（窗口切换页）\nsean-toolbox screenshot                   启动交互式截图\nsean-toolbox emoji                        打开 Emoji 智能搜索浮窗\nsean-toolbox devtools                     打开开发工具箱独立窗口\nsean-toolbox memo [status|sync|add [text] [--title T] [--tag TAG]... [--code LANG] [--file PATH] [--image PATH] [--sensitive] [--local] [--pin] [--template]]\n                                         管理备忘快贴与同步\nsean-toolbox --background                 常驻托盘，不打开界面\nsean-toolbox toggle <profile-id>           切换应用窗口\nsean-toolbox launch <profile-id>           仅启动应用，不切换窗口\nsean-toolbox status                       输出 JSON 诊断\nsean-toolbox config                       输出当前配置与版本\nsean-toolbox config-path                  输出配置路径\nsean-toolbox skills [list|status|update|discover]\nsean-toolbox skills daily on|off           每日自动更新 Skills\nsean-toolbox skills deploy symlink|copy     设置默认部署方式\nsean-toolbox link status|keygen [--force]|pause [all|kvm|clipboard]|resume [all|kvm|clipboard]|switch <device|local|next>|clear-cache|service <status|install|uninstall|restart>\n                                         管理跨机协同（鼠键共享与多端剪贴板）\nsean-toolbox quit                         退出宿主与界面\nsean-toolbox --version\n\n首次默认热键：Ctrl+Alt+Space（最近项目）、Ctrl+Alt+A（截图）、Ctrl+Alt+E（Emoji）；VS Code F4、Chrome F5。WezTerm 默认不绑键，由 quake 下拉或托盘切换。\n配置可在界面修改。两份可执行文件必须保留在同一目录。"
+                "Sean Toolbox — 个人工具箱\n\nsean-toolbox                              打开主界面（窗口切换页）\nsean-toolbox show [projects|windows|settings|diagnostics|skills|link|screenshot|emoji|memos|memos-manager|devtools|devtools-<tool>]\n                                         默认打开主界面（窗口切换页）\nsean-toolbox screenshot                   启动交互式截图\nsean-toolbox emoji                        打开 Emoji 智能搜索浮窗\nsean-toolbox devtools [tool] [--paste|--no-paste]\n                                         打开开发工具箱独立窗口或直达单项工具（如 json、jwt）\nsean-toolbox memo [status|sync|add [text] [--title T] [--tag TAG]... [--code LANG] [--file PATH] [--image PATH] [--sensitive] [--local] [--pin] [--template]]\n                                         管理备忘快贴与同步\nsean-toolbox --background                 常驻托盘，不打开界面\nsean-toolbox toggle <profile-id>           切换应用窗口\nsean-toolbox launch <profile-id>           仅启动应用，不切换窗口\nsean-toolbox status                       输出 JSON 诊断\nsean-toolbox config                       输出当前配置与版本\nsean-toolbox config-path                  输出配置路径\nsean-toolbox skills [list|status|update|discover]\nsean-toolbox skills daily on|off           每日自动更新 Skills\nsean-toolbox skills deploy symlink|copy     设置默认部署方式\nsean-toolbox link status|keygen [--force]|pause [all|kvm|clipboard]|resume [all|kvm|clipboard]|switch <device|local|next>|clear-cache|service <status|install|uninstall|restart>\n                                         管理跨机协同（鼠键共享与多端剪贴板）\nsean-toolbox quit                         退出宿主与界面\nsean-toolbox --version\n\n首次默认热键：Ctrl+Alt+Space（最近项目）、Ctrl+Alt+A（截图）、Ctrl+Alt+E（Emoji）；VS Code F4、Chrome F5。WezTerm 默认不绑键，由 quake 下拉或托盘切换。\n配置可在界面修改。两份可执行文件必须保留在同一目录。"
             );
             return Ok(());
         }
@@ -85,12 +85,10 @@ fn start(args: &[String]) -> Result<(), String> {
         }
         Some("--background") if args.len() == 1 => return run_host(),
         None => HostCommand::Show(UiPage::Overview),
-        Some("show") if args.len() <= 2 => HostCommand::Show(parse_page(
-            args.get(1).map(String::as_str).unwrap_or("windows"),
-        )?),
+        Some("show") if args.len() <= 2 => parse_show_command(args.get(1).map(String::as_str))?,
         Some("screenshot") if args.len() == 1 => HostCommand::Show(UiPage::Screenshot),
         Some("emoji") if args.len() == 1 => HostCommand::Show(UiPage::Emoji),
-        Some("devtools") if args.len() == 1 => HostCommand::Show(UiPage::DevTools),
+        Some("devtools") => parse_devtools_command(&args[1..])?,
         Some("memo") => parse_memo_command(&args[1..])?,
         Some("toggle") if args.len() == 2 => HostCommand::Toggle {
             id: args[1].clone(),
@@ -108,8 +106,12 @@ fn start(args: &[String]) -> Result<(), String> {
         Some("quit") if args.len() == 1 => HostCommand::Quit,
         _ => return Err("Unknown arguments. Run sean-toolbox --help".into()),
     };
+    let is_show_command = matches!(
+        command,
+        HostCommand::Show(_) | HostCommand::ShowDevToolsTool { .. }
+    );
     #[cfg(windows)]
-    let initial = if matches!(command, HostCommand::Show(_)) {
+    let initial = if is_show_command {
         // Best-effort foreground grant before asking a running host to present the UI.
         // If Ping already sees the endpoint is absent, jump straight to launch_host()
         // instead of paying a second connect timeout.
@@ -133,7 +135,7 @@ fn start(args: &[String]) -> Result<(), String> {
             allow_host_foreground(&response);
             print_response(response)
         }
-        Err(error) if matches!(command, HostCommand::Show(_)) && error.is_unavailable() => {
+        Err(error) if is_show_command && error.is_unavailable() => {
             launch_host()?;
             let started = Instant::now();
             loop {
@@ -237,6 +239,51 @@ fn parse_link_command(args: &[String]) -> Result<Option<HostCommand>, String> {
             "Usage: sean-toolbox link status|keygen [--force]|pause [all|kvm|clipboard]|resume [all|kvm|clipboard]|switch <device|local|next>|clear-cache|service <status|install|uninstall|restart>"
                 .into(),
         ),
+    }
+}
+
+fn parse_show_command(target: Option<&str>) -> Result<HostCommand, String> {
+    let target = target.unwrap_or("windows");
+    if let Some(tool) = target.strip_prefix("devtools-") {
+        let canonical = toolbox_core::canonical_devtools_tool_id(tool)
+            .ok_or_else(|| format!("Unknown DevTools tool: {tool}"))?;
+        return Ok(HostCommand::ShowDevToolsTool {
+            tool: canonical.to_owned(),
+            paste_clipboard: None,
+        });
+    }
+    Ok(HostCommand::Show(parse_page(target)?))
+}
+
+fn parse_devtools_command(args: &[String]) -> Result<HostCommand, String> {
+    match args {
+        [] => Ok(HostCommand::Show(UiPage::DevTools)),
+        [tool] => {
+            let canonical = toolbox_core::canonical_devtools_tool_id(tool)
+                .ok_or_else(|| format!("Unknown DevTools tool: {tool}"))?;
+            Ok(HostCommand::ShowDevToolsTool {
+                tool: canonical.to_owned(),
+                paste_clipboard: None,
+            })
+        }
+        [tool, flag] => {
+            let canonical = toolbox_core::canonical_devtools_tool_id(tool)
+                .ok_or_else(|| format!("Unknown DevTools tool: {tool}"))?;
+            let paste_clipboard = match flag.as_str() {
+                "--paste" | "--paste-clipboard" => Some(true),
+                "--no-paste" => Some(false),
+                other => {
+                    return Err(format!(
+                        "Unknown devtools flag '{other}' (expected --paste or --no-paste)"
+                    ));
+                }
+            };
+            Ok(HostCommand::ShowDevToolsTool {
+                tool: canonical.to_owned(),
+                paste_clipboard,
+            })
+        }
+        _ => Err("Usage: sean-toolbox devtools [tool] [--paste|--no-paste]".into()),
     }
 }
 
@@ -552,5 +599,43 @@ mod cli_tests {
             false
         ));
         assert!(!should_show_error_dialog(&args(&["quit"]), false));
+    }
+
+    #[test]
+    fn devtools_cli_and_show_targets_parse_tools_and_paste_flags() {
+        assert!(matches!(
+            parse_devtools_command(&[]).unwrap(),
+            HostCommand::Show(UiPage::DevTools)
+        ));
+        assert!(matches!(
+            parse_devtools_command(&args(&["json"])).unwrap(),
+            HostCommand::ShowDevToolsTool {
+                ref tool,
+                paste_clipboard: None,
+            } if tool == "json"
+        ));
+        assert!(matches!(
+            parse_devtools_command(&args(&["qr", "--paste"])).unwrap(),
+            HostCommand::ShowDevToolsTool {
+                ref tool,
+                paste_clipboard: Some(true),
+            } if tool == "qrcode"
+        ));
+        assert!(matches!(
+            parse_devtools_command(&args(&["jwt", "--no-paste"])).unwrap(),
+            HostCommand::ShowDevToolsTool {
+                ref tool,
+                paste_clipboard: Some(false),
+            } if tool == "jwt"
+        ));
+        assert!(matches!(
+            parse_show_command(Some("devtools-json")).unwrap(),
+            HostCommand::ShowDevToolsTool {
+                ref tool,
+                paste_clipboard: None,
+            } if tool == "json"
+        ));
+        assert!(parse_devtools_command(&args(&["nonexistent"])).is_err());
+        assert!(parse_show_command(Some("devtools-nonexistent")).is_err());
     }
 }

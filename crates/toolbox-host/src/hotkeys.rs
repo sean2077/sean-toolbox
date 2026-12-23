@@ -12,6 +12,7 @@ pub enum Binding {
     Emoji,
     Memos,
     DevTools,
+    DevToolsTool(String),
     Profile(String),
 }
 
@@ -232,9 +233,17 @@ fn desired(config: &Config) -> Result<Bindings, String> {
         let memos = native_key(&config.memos.hotkey)?;
         keys.insert(memos.id(), (memos, Binding::Memos));
     }
-    if config.devtools.enabled && !config.devtools.hotkey.is_empty() {
-        let devtools = native_key(&config.devtools.hotkey)?;
-        keys.insert(devtools.id(), (devtools, Binding::DevTools));
+    if config.devtools.enabled {
+        if !config.devtools.hotkey.is_empty() {
+            let devtools = native_key(&config.devtools.hotkey)?;
+            keys.insert(devtools.id(), (devtools, Binding::DevTools));
+        }
+        for (tool_id, hotkey) in &config.devtools.tool_hotkeys {
+            if !hotkey.is_empty() {
+                let key = native_key(hotkey)?;
+                keys.insert(key.id(), (key, Binding::DevToolsTool(tool_id.clone())));
+            }
+        }
     }
     if config.windows.enabled {
         for profile in &config.windows.profiles {
@@ -359,5 +368,37 @@ mod tests {
         keys.commit(keys.prepare(&config).unwrap());
         assert!(held.borrow().is_empty());
         assert!(keys.available());
+    }
+
+    #[test]
+    fn devtools_tool_hotkeys_register_and_release_with_module_toggle() {
+        let held = Rc::new(RefCell::new(HashSet::new()));
+        let mut keys = Hotkeys {
+            manager: Some(Box::new(Fake {
+                held: held.clone(),
+                denied: 0,
+            })),
+            #[cfg(target_os = "linux")]
+            wayland: None,
+            active: HashMap::new(),
+            desired_count: 0,
+        };
+        let mut config = Config::default();
+        config
+            .devtools
+            .tool_hotkeys
+            .insert("json".into(), "Ctrl+Alt+J".into());
+        keys.commit(keys.prepare(&config).unwrap());
+        let json_id = native_key("Ctrl+Alt+J").unwrap().id();
+        assert!(held.borrow().contains(&json_id));
+        assert_eq!(
+            keys.binding(json_id),
+            Some(Binding::DevToolsTool("json".into()))
+        );
+
+        config.devtools.enabled = false;
+        keys.commit(keys.prepare(&config).unwrap());
+        assert!(!held.borrow().contains(&json_id));
+        assert_eq!(keys.binding(json_id), None);
     }
 }

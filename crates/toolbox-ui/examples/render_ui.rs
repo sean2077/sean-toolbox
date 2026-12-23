@@ -207,6 +207,43 @@ fn configure_manager(
     ui.set_setting_emoji_hotkey("Ctrl+Alt+E".into());
     ui.set_setting_memos_hotkey("Ctrl+Alt+M".into());
     ui.set_setting_devtools_hotkey("Ctrl+Alt+D".into());
+    ui.set_setting_devtools_auto_paste(true);
+    let zh = locale == Locale::ZhCn;
+    let tool_rows: Vec<DevToolShortcutRow> = toolbox_devtools::ToolId::ALL
+        .iter()
+        .enumerate()
+        .map(|(idx, &id)| {
+            let spec = toolbox_devtools::tool_spec(id);
+            let hotkey = match id {
+                toolbox_devtools::ToolId::Json => "Ctrl+Alt+J",
+                toolbox_devtools::ToolId::Jwt => "Ctrl+Alt+T",
+                _ => "",
+            };
+            DevToolShortcutRow {
+                id: id.as_str().into(),
+                name: if zh { spec.name_zh } else { spec.name_en }.into(),
+                subtitle: if zh {
+                    spec.subtitle_zh
+                } else {
+                    spec.subtitle_en
+                }
+                .into(),
+                hotkey: hotkey.into(),
+                error: "".into(),
+                target: 100 + idx as i32,
+            }
+        })
+        .collect();
+    ui.set_devtools_tool_shortcuts(model(tool_rows));
+    ui.set_devtools_tool_hotkeys_count(2);
+    ui.set_devtools_tool_hotkeys_summary(
+        if zh {
+            "JSON / TOML: Ctrl+Alt+J · JWT 解析: Ctrl+Alt+T"
+        } else {
+            "JSON / TOML: Ctrl+Alt+J · JWT Inspector: Ctrl+Alt+T"
+        }
+        .into(),
+    );
     ui.set_link_enabled(true);
     ui.set_link_loaded(true);
     ui.set_link_connected(true);
@@ -1293,6 +1330,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             .into(),
         );
+        devtools_win.set_active_hotkey("Ctrl+Alt+J".into());
         devtools_win.set_detect_visible(true);
         devtools_win.set_detect_reason(if zh { "JWT 令牌" } else { "JWT token" }.into());
         devtools_win.set_detect_preview(
@@ -1522,6 +1560,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 ]));
             }
             "devtools-page" => manager.set_page(9),
+            "devtools-shortcuts" => {
+                manager.set_page(9);
+                manager.invoke_focus_settings_problem(13);
+            }
             "settings-emoji" | "emoji-page" => {
                 manager.set_page(7);
                 if scene == "settings-emoji" {

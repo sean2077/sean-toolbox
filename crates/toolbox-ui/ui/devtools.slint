@@ -283,6 +283,7 @@ export component DevToolsWindow inherits Window {
     in-out property <string> active-tool: "json";
     in property <string> active-title: "JSON / TOML";
     in property <string> active-subtitle;
+    in property <string> active-hotkey;
     in property <string> status-message;
     in property <bool> status-is-error: false;
 
@@ -632,12 +633,20 @@ export component DevToolsWindow inherits Window {
                             horizontal-stretch: 1;
                             min-width: 0px;
                             spacing: 2px;
-                            Text {
-                                text: root.active-title;
-                                font-size: 18px;
-                                font-weight: 700;
-                                color: Theme.text;
-                                overflow: elide;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Text {
+                                    text: root.active-title;
+                                    font-size: 18px;
+                                    font-weight: 700;
+                                    color: Theme.text;
+                                    overflow: elide;
+                                }
+                                if root.active-hotkey != "": VerticalLayout {
+                                    alignment: center;
+                                    Keycap { text: root.active-hotkey; }
+                                }
                             }
                             Caption { text: root.active-subtitle; }
                         }

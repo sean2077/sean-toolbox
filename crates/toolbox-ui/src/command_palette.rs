@@ -522,7 +522,7 @@ impl Controller {
         ui.set_palette_visible(false);
         if let Some(tool_id) = id.strip_prefix("devtools:") {
             if let Some(tool) = ToolId::parse(tool_id)
-                && let Err(err) = self.show_devtools_tool(tool)
+                && let Err(err) = self.show_devtools_tool(tool, false)
             {
                 self.error(err);
             }

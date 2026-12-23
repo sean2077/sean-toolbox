@@ -78,6 +78,12 @@ function show_devtools() {
     start_unit('sean-toolbox-show@devtools.service');
 }
 
+function show_devtools_tool_callback(id) {
+    return function () {
+        start_unit('sean-toolbox-show@devtools-' + id + '.service');
+    };
+}
+
 function is_window_on_current_desktop(w) {
     if (w.onAllDesktops) {
         return true;
@@ -330,6 +336,18 @@ if (DEVTOOLS) {
                           DEVTOOLS, show_devtools)) {
         log('could not register ' + DEVTOOLS + ' for devtools');
     }
+}
+
+if (typeof DEVTOOLS_TOOLS !== 'undefined' && DEVTOOLS_TOOLS.length > 0) {
+    DEVTOOLS_TOOLS.forEach(function (tool) {
+        if (tool.hotkey) {
+            if (!registerShortcut('Sean Toolbox: devtools:' + tool.id,
+                                  'Sean Toolbox: DevTools (' + tool.id + ')',
+                                  tool.hotkey, show_devtools_tool_callback(tool.id))) {
+                log('could not register ' + tool.hotkey + ' for devtools:' + tool.id);
+            }
+        }
+    });
 }
 
 // Wayland has no client-side skip-taskbar hint. The recent-projects surface is

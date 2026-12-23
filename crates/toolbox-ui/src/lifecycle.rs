@@ -91,6 +91,16 @@ impl Controller {
     }
 
     pub(crate) fn show(&self, page: UiPage, refresh: bool) -> Result<(), String> {
+        self.show_request(page, None, false, refresh)
+    }
+
+    pub(crate) fn show_request(
+        &self,
+        page: UiPage,
+        devtools_tool: Option<&str>,
+        paste_clipboard: bool,
+        refresh: bool,
+    ) -> Result<(), String> {
         if self.state.borrow().exit_requested {
             // quit_event_loop queues a terminal event; showing a window cannot
             // retract it. Let the supervisor replace us after confirmed exit.
@@ -113,6 +123,12 @@ impl Controller {
             return self.show_memo_panel();
         }
         if page == UiPage::DevTools && !modal {
+            if let Some(tool_id) = devtools_tool {
+                if let Some(tool) = toolbox_devtools::ToolId::parse(tool_id) {
+                    return self.show_devtools_tool(tool, paste_clipboard);
+                }
+                return Err(format!("Unknown DevTools tool: {tool_id}"));
+            }
             return self.show_devtools();
         }
         self.idle_timer.stop();

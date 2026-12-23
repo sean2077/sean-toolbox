@@ -241,6 +241,9 @@ pub fn shortcut_problem(
     {
         return Some(messages::shortcut_conflict_app("DevTools"));
     }
+    if let Some(conflict) = devtools_tool_conflict(&canonical, config, None) {
+        return Some(conflict);
+    }
     if config.windows.enabled {
         for (index, profile) in config.windows.profiles.iter().enumerate() {
             if Some(index) != editing
@@ -296,6 +299,9 @@ pub fn screenshot_shortcut_problem(
             .is_ok_and(|other| other.canonical() == canonical)
     {
         return Some(messages::shortcut_conflict_app("DevTools"));
+    }
+    if let Some(conflict) = devtools_tool_conflict(&canonical, config, None) {
+        return Some(conflict);
     }
     if config.windows.enabled {
         for profile in &config.windows.profiles {
@@ -353,6 +359,9 @@ pub fn emoji_shortcut_problem(
     {
         return Some(messages::shortcut_conflict_app("DevTools"));
     }
+    if let Some(conflict) = devtools_tool_conflict(&canonical, config, None) {
+        return Some(conflict);
+    }
     if config.windows.enabled {
         for profile in &config.windows.profiles {
             if profile.enabled
@@ -409,6 +418,9 @@ pub fn memos_shortcut_problem(
     {
         return Some(messages::shortcut_conflict_app("DevTools"));
     }
+    if let Some(conflict) = devtools_tool_conflict(&canonical, config, None) {
+        return Some(conflict);
+    }
     if config.windows.enabled {
         for profile in &config.windows.profiles {
             if profile.enabled
@@ -423,7 +435,7 @@ pub fn memos_shortcut_problem(
     None
 }
 
-/// Validate the DevTools global shortcut against active launcher, screenshot, emoji, memos, and profile bindings.
+/// Validate the DevTools global shortcut against active launcher, screenshot, emoji, memos, tool hotkeys, and profile bindings.
 pub fn devtools_shortcut_problem(
     value: &str,
     config: &Config,
@@ -464,6 +476,9 @@ pub fn devtools_shortcut_problem(
     {
         return Some(messages::shortcut_conflict_app("Memo quick-paste"));
     }
+    if let Some(conflict) = devtools_tool_conflict(&canonical, config, None) {
+        return Some(conflict);
+    }
     if config.windows.enabled {
         for profile in &config.windows.profiles {
             if profile.enabled
@@ -473,6 +488,94 @@ pub fn devtools_shortcut_problem(
             {
                 return Some(messages::shortcut_conflict_app(&profile.name));
             }
+        }
+    }
+    None
+}
+
+/// Validate a per-tool DevTools shortcut against all active global shortcuts.
+pub fn devtools_tool_shortcut_problem(
+    tool_id: &str,
+    value: &str,
+    config: &Config,
+    active: bool,
+) -> Option<toolbox_i18n::Message> {
+    if value.trim().is_empty() {
+        return None;
+    }
+    let Ok(key) = HotkeySpec::parse(value) else {
+        return Some(messages::shortcut_supported_keys());
+    };
+    if !active {
+        return None;
+    }
+    let canonical = key.canonical();
+    if config.projects.enabled
+        && HotkeySpec::parse(&config.projects.hotkey)
+            .is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_launcher());
+    }
+    if config.screenshot.enabled
+        && !config.screenshot.hotkey.is_empty()
+        && HotkeySpec::parse(&config.screenshot.hotkey)
+            .is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_screenshot());
+    }
+    if config.emoji.enabled
+        && !config.emoji.hotkey.is_empty()
+        && HotkeySpec::parse(&config.emoji.hotkey).is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_emoji());
+    }
+    if config.memos.enabled
+        && !config.memos.hotkey.is_empty()
+        && HotkeySpec::parse(&config.memos.hotkey).is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_app("Memo quick-paste"));
+    }
+    if config.devtools.enabled
+        && !config.devtools.hotkey.is_empty()
+        && HotkeySpec::parse(&config.devtools.hotkey)
+            .is_ok_and(|other| other.canonical() == canonical)
+    {
+        return Some(messages::shortcut_conflict_app("DevTools"));
+    }
+    if let Some(conflict) = devtools_tool_conflict(&canonical, config, Some(tool_id)) {
+        return Some(conflict);
+    }
+    if config.windows.enabled {
+        for profile in &config.windows.profiles {
+            if profile.enabled
+                && profile.platform == Platform::current()
+                && HotkeySpec::parse(&profile.hotkey)
+                    .is_ok_and(|other| other.canonical() == canonical)
+            {
+                return Some(messages::shortcut_conflict_app(&profile.name));
+            }
+        }
+    }
+    None
+}
+
+fn devtools_tool_conflict(
+    canonical: &str,
+    config: &Config,
+    exclude_tool_id: Option<&str>,
+) -> Option<toolbox_i18n::Message> {
+    if !config.devtools.enabled {
+        return None;
+    }
+    for (other_id, other_hotkey) in &config.devtools.tool_hotkeys {
+        if exclude_tool_id.is_some_and(|id| id == other_id) || other_hotkey.trim().is_empty() {
+            continue;
+        }
+        if HotkeySpec::parse(other_hotkey).is_ok_and(|other| other.canonical() == canonical) {
+            let label = toolbox_devtools::ToolId::parse(other_id)
+                .map(|id| toolbox_devtools::tool_spec(id).name_en)
+                .unwrap_or(other_id.as_str());
+            return Some(messages::shortcut_conflict_app(label));
         }
     }
     None

@@ -480,6 +480,14 @@ sean-toolbox link service status|install|uninstall|restart
 
 开启“剪贴板智能探测”（默认开启）后，打开窗口若检测到剪贴板为 JWT、JSON、Unix 时间戳、颜色、CIDR、带参 URL 或 Base64，会在顶部显示一条推荐横幅，一键填入对应工具执行。
 
+### 单项工具全局快捷键与自动粘贴
+
+在主界面「开发工具箱 → 快捷键与探测」页签（也可从「设置 → 全局快捷键总表」一键跳转）中，除了为整个开发工具箱窗口设置全局热键外，还可以为 13 项工具中的任意一项单独绑定全局快捷键（例如为 `JSON / TOML` 绑定 `Ctrl+Alt+J`），并与其它模块、应用和工具热键做双向冲突校验。
+
+默认开启“按单项工具快捷键时自动粘贴剪贴板”：复制一段 JSON（或 JWT、时间戳、URL、颜色、CIDR、待哈希文本等）后，直接按下对应工具的全局快捷键，工具箱会自动展开/聚焦该工具、粘贴剪贴板文本并立即格式化或求值；若剪贴板为空或非文本，则仅展开该工具而保留现有输入。关闭“启用开发工具箱快捷键”会同时释放主窗口和全部单项工具快捷键。
+
+命令行同样支持直达单项工具：`sean-toolbox devtools json`（遵循自动粘贴设置）、`sean-toolbox devtools json --paste`（强制粘贴）或 `sean-toolbox devtools json --no-paste`（仅打开不粘贴）。
+
 ## 命令行
 
 ```text
@@ -495,9 +503,11 @@ sean-toolbox show clipboard               打开跨机剪贴板
 sean-toolbox show memos                   打开备忘快贴浮动面板
 sean-toolbox show memos-manager           打开主界面的“备忘快贴”管理页
 sean-toolbox show devtools                打开开发工具箱独立窗口
+sean-toolbox show devtools-<tool>         直达指定开发工具（如 devtools-json）
 sean-toolbox screenshot                   启动交互式截图（等同 show screenshot）
 sean-toolbox emoji                        打开 Emoji 智能搜索浮窗（等同 show emoji）
-sean-toolbox devtools                     打开开发工具箱独立窗口（等同 show devtools）
+sean-toolbox devtools [tool] [--paste|--no-paste]
+                                         打开开发工具箱独立窗口或直达单项工具并可选自动粘贴剪贴板
 sean-toolbox memo                         打开备忘快贴浮动面板
 sean-toolbox memo status                  输出备忘快贴与同步状态
 sean-toolbox memo sync                    立即执行一次 GitHub 备忘同步

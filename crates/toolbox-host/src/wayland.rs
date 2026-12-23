@@ -27,6 +27,7 @@ const SCREENSHOT_ACTION: &str = "Sean Toolbox: screenshot";
 const EMOJI_ACTION: &str = "Sean Toolbox: emoji";
 const MEMOS_ACTION: &str = "Sean Toolbox: memos";
 const DEVTOOLS_ACTION: &str = "Sean Toolbox: devtools";
+const DEVTOOLS_TOOL_ACTION_PREFIX: &str = "Sean Toolbox: devtools:";
 const PROFILE_ACTION_PREFIX: &str = "Sean Toolbox: profile:";
 const LAUNCHER_RULE_GROUP: &str = "sean-toolbox-launcher-panel";
 const LAUNCHER_RULE_TITLE: &str = "Sean Toolbox · ";
@@ -526,19 +527,40 @@ pub fn render(config: &Config) -> String {
     } else {
         None
     };
+    let devtools_tools: Vec<serde_json::Value> = if config.devtools.enabled {
+        config
+            .devtools
+            .tool_hotkeys
+            .iter()
+            .filter(|(_, hotkey)| !hotkey.is_empty())
+            .map(|(id, hotkey)| {
+                serde_json::json!({
+                    "id": id,
+                    "hotkey": qt_shortcut_string(hotkey),
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let launcher = serde_json::to_string(&launcher_key).unwrap_or_else(|_| "null".into());
     let screenshot = serde_json::to_string(&screenshot_key).unwrap_or_else(|_| "null".into());
     let emoji = serde_json::to_string(&emoji_key).unwrap_or_else(|_| "null".into());
     let memos = serde_json::to_string(&memos_key).unwrap_or_else(|_| "null".into());
     let devtools = serde_json::to_string(&devtools_key).unwrap_or_else(|_| "null".into());
+    let devtools_tools = serde_json::to_string(&devtools_tools).unwrap_or_else(|_| "[]".into());
     let profiles = serde_json::to_string(&profiles).unwrap_or_else(|_| "[]".into());
     format!(
-        "const PROFILES = {profiles};\nconst LAUNCHER = {launcher};\nconst SCREENSHOT = {screenshot};\nconst EMOJI = {emoji};\nconst MEMOS = {memos};\nconst DEVTOOLS = {devtools};\n{SCRIPT}"
+        "const PROFILES = {profiles};\nconst LAUNCHER = {launcher};\nconst SCREENSHOT = {screenshot};\nconst EMOJI = {emoji};\nconst MEMOS = {memos};\nconst DEVTOOLS = {devtools};\nconst DEVTOOLS_TOOLS = {devtools_tools};\n{SCRIPT}"
     )
 }
 
 fn action_title(profile_id: &str) -> String {
     format!("{PROFILE_ACTION_PREFIX}{profile_id}")
+}
+
+fn devtools_tool_action_title(tool_id: &str) -> String {
+    format!("{DEVTOOLS_TOOL_ACTION_PREFIX}{tool_id}")
 }
 
 /// The bindings the generated script owns. Mirrors `render`: when projects are
@@ -628,6 +650,21 @@ pub fn desired_bindings(config: &Config) -> Vec<ShortcutBinding> {
             keys: Vec::new(),
             optional: true,
         });
+    }
+    if config.devtools.enabled {
+        for (tool_id, hotkey) in &config.devtools.tool_hotkeys {
+            if hotkey.is_empty() {
+                continue;
+            }
+            if let Some(keys) = qt_keys(hotkey) {
+                bindings.push(ShortcutBinding {
+                    action: devtools_tool_action_title(tool_id),
+                    friendly: format!("Sean Toolbox: DevTools ({tool_id})"),
+                    keys,
+                    optional: false,
+                });
+            }
+        }
     }
     if config.windows.enabled {
         for profile in &config.windows.profiles {
@@ -1459,5 +1496,34 @@ mod tests {
         assert!(script.contains("w.minimized || w.deleted || w.hidden || w.shade"));
         assert!(script.contains("w.opacity <= 0.01"));
         assert!(script.contains("caption.indexOf('Sean Toolbox · ') === 0"));
+    }
+
+    #[test]
+    fn devtools_tool_hotkeys_render_in_kwin_script_and_desired_bindings() {
+        let mut config = Config::default();
+        config
+            .devtools
+            .tool_hotkeys
+            .insert("json".into(), "Ctrl+Alt+J".into());
+        let script = render(&config);
+        assert!(
+            script.contains(r#"const DEVTOOLS_TOOLS = [{"hotkey":"Ctrl+Alt+J","id":"json"}];"#)
+        );
+        let bindings = desired_bindings(&config);
+        let json_binding = bindings
+            .iter()
+            .find(|b| b.action == devtools_tool_action_title("json"))
+            .expect("json tool binding");
+        assert_eq!(json_binding.keys, qt_keys("Ctrl+Alt+J").unwrap());
+        assert!(!json_binding.optional);
+
+        config.devtools.enabled = false;
+        let disabled_script = render(&config);
+        assert!(disabled_script.contains("const DEVTOOLS_TOOLS = [];"));
+        assert!(
+            !desired_bindings(&config)
+                .iter()
+                .any(|b| b.action == devtools_tool_action_title("json"))
+        );
     }
 }

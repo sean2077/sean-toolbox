@@ -1,9 +1,12 @@
 //! Controller logic for the independent Developer Tools (`DevToolsWindow`) surface.
 
-use crate::{Controller, DevDiffLineRow, DevKvRow, DevRegexMatchRow, DevToolRow, with_controller};
+use crate::{
+    Controller, DevDiffLineRow, DevKvRow, DevRegexMatchRow, DevToolRow, DevToolShortcutRow,
+    with_controller,
+};
 use slint::{
-    Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer,
-    VecModel, winit_030::WinitWindowAccessor,
+    Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
+    Timer, VecModel, winit_030::WinitWindowAccessor,
 };
 use std::{rc::Rc, time::Duration};
 use toolbox_core::UiPage;
@@ -12,6 +15,19 @@ use toolbox_devtools::{
     qrcode_tool, radix, regex_tool, text_tool, time_tool,
 };
 use toolbox_i18n::{Locale, messages};
+
+pub(crate) const DEVTOOLS_TOOL_SHORTCUT_TARGET_BASE: i32 = 100;
+const MAX_AUTO_PASTE_BYTES: usize = 1024 * 1024;
+
+pub(crate) fn devtools_tool_target_index(target: i32) -> Option<usize> {
+    if target >= DEVTOOLS_TOOL_SHORTCUT_TARGET_BASE {
+        let index = (target - DEVTOOLS_TOOL_SHORTCUT_TARGET_BASE) as usize;
+        if index < ToolId::ALL.len() {
+            return Some(index);
+        }
+    }
+    None
+}
 
 #[derive(Default)]
 pub(crate) struct DevToolsState {
@@ -90,14 +106,22 @@ impl Controller {
     }
 
     pub(crate) fn show_devtools(&self) -> Result<(), String> {
-        self.show_devtools_inner(None)
+        self.show_devtools_inner(None, false)
     }
 
-    pub(crate) fn show_devtools_tool(&self, tool: ToolId) -> Result<(), String> {
-        self.show_devtools_inner(Some(tool))
+    pub(crate) fn show_devtools_tool(
+        &self,
+        tool: ToolId,
+        paste_clipboard: bool,
+    ) -> Result<(), String> {
+        self.show_devtools_inner(Some(tool), paste_clipboard)
     }
 
-    fn show_devtools_inner(&self, explicit_tool: Option<ToolId>) -> Result<(), String> {
+    fn show_devtools_inner(
+        &self,
+        explicit_tool: Option<ToolId>,
+        paste_clipboard: bool,
+    ) -> Result<(), String> {
         let win = self.devtools_window();
         self.idle_timer.stop();
         let was_visible = {
@@ -117,6 +141,10 @@ impl Controller {
             self.devtools_probe_clipboard();
         } else {
             win.set_detect_visible(false);
+            self.state.borrow_mut().devtools.detected_payload = None;
+            if paste_clipboard && let Some(tool) = explicit_tool {
+                self.devtools_auto_paste_clipboard(tool);
+            }
         }
 
         if win
@@ -186,6 +214,20 @@ impl Controller {
     fn sync_active_tool_header(&self, tool: ToolId) {
         let zh = self.is_zh();
         let spec = toolbox_devtools::tool_spec(tool);
+        let hotkey = {
+            let state = self.state.borrow();
+            if state.config.devtools.enabled {
+                state
+                    .config
+                    .devtools
+                    .tool_hotkeys
+                    .get(tool.as_str())
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            }
+        };
         let win = self.devtools_window();
         win.set_active_tool(tool.as_str().into());
         win.set_active_title(if zh { spec.name_zh } else { spec.name_en }.into());
@@ -197,6 +239,98 @@ impl Controller {
             }
             .into(),
         );
+        win.set_active_hotkey(hotkey.into());
+    }
+
+    pub(crate) fn devtools_tool_hotkey_edited(&self, tool_id: &str, value: &str) {
+        let Some(canonical) = toolbox_core::canonical_devtools_tool_id(tool_id) else {
+            return;
+        };
+        {
+            let mut state = self.state.borrow_mut();
+            if value.is_empty() {
+                state.devtools_tool_hotkeys_draft.remove(canonical);
+            } else {
+                state
+                    .devtools_tool_hotkeys_draft
+                    .insert(canonical.to_owned(), value.to_owned());
+            }
+        }
+        self.settings_changed();
+    }
+
+    pub(crate) fn set_devtools_tool_hotkey_from_recorder(&self, index: usize, shortcut: String) {
+        let Some(&tool) = ToolId::ALL.get(index) else {
+            return;
+        };
+        {
+            let mut state = self.state.borrow_mut();
+            if shortcut.is_empty() {
+                state.devtools_tool_hotkeys_draft.remove(tool.as_str());
+            } else {
+                state
+                    .devtools_tool_hotkeys_draft
+                    .insert(tool.as_str().to_owned(), shortcut);
+            }
+        }
+        self.settings_changed();
+    }
+
+    pub(crate) fn set_devtools_tool_hotkey_error(&self, index: usize, error: SharedString) {
+        if let Some(mut row) = self.devtools_tool_shortcuts_model.row_data(index) {
+            row.error = error;
+            self.devtools_tool_shortcuts_model.set_row_data(index, row);
+        }
+    }
+
+    pub(crate) fn sync_devtools_tool_shortcuts_ui(&self, errors: &[String]) {
+        let zh = self.is_zh();
+        let draft = self.state.borrow().devtools_tool_hotkeys_draft.clone();
+        let mut bound_parts = Vec::new();
+        for (idx, &tool) in ToolId::ALL.iter().enumerate() {
+            let spec = toolbox_devtools::tool_spec(tool);
+            let name = if zh { spec.name_zh } else { spec.name_en };
+            let subtitle = if zh {
+                spec.subtitle_zh
+            } else {
+                spec.subtitle_en
+            };
+            let hotkey = draft.get(tool.as_str()).cloned().unwrap_or_default();
+            if !hotkey.trim().is_empty() {
+                bound_parts.push(format!("{name}: {}", hotkey.trim()));
+            }
+            let error = errors.get(idx).cloned().unwrap_or_default();
+            let row = DevToolShortcutRow {
+                id: tool.as_str().into(),
+                name: name.into(),
+                subtitle: subtitle.into(),
+                hotkey: hotkey.into(),
+                error: error.into(),
+                target: DEVTOOLS_TOOL_SHORTCUT_TARGET_BASE + idx as i32,
+            };
+            if idx < self.devtools_tool_shortcuts_model.row_count() {
+                if self.devtools_tool_shortcuts_model.row_data(idx) != Some(row.clone()) {
+                    self.devtools_tool_shortcuts_model.set_row_data(idx, row);
+                }
+            } else {
+                self.devtools_tool_shortcuts_model.push(row);
+            }
+        }
+        let ui = self.ui();
+        ui.set_devtools_tool_hotkeys_count(bound_parts.len() as i32);
+        let summary = if bound_parts.is_empty() {
+            if zh {
+                "尚未绑定单项工具快捷键。可为任意工具（如 JSON）绑定热键，按下即打开并自动粘贴剪贴板。".to_owned()
+            } else {
+                "No per-tool shortcuts bound yet. Bind a shortcut to open any tool directly and auto-paste clipboard text.".to_owned()
+            }
+        } else {
+            bound_parts.join(" · ")
+        };
+        ui.set_devtools_tool_hotkeys_summary(summary.into());
+        let current = ToolId::parse(self.devtools_window().get_active_tool().as_str())
+            .unwrap_or(ToolId::Json);
+        self.sync_active_tool_header(current);
     }
 
     fn select_devtools_tool(&self, tool: ToolId) {
@@ -273,6 +407,8 @@ impl Controller {
         match tool {
             ToolId::Json => {
                 win.set_json_input(text.into());
+                win.set_json_output("".into());
+                win.set_json_stats("".into());
                 self.devtools_json_action(0);
             }
             ToolId::Codec => {
@@ -329,6 +465,16 @@ impl Controller {
                 self.devtools_eval_qr();
             }
         }
+    }
+
+    fn devtools_auto_paste_clipboard(&self, tool: ToolId) {
+        let Some(text) = read_clipboard_text() else {
+            return;
+        };
+        if text.trim().is_empty() || text.len() > MAX_AUTO_PASTE_BYTES {
+            return;
+        }
+        self.apply_input_to_tool(tool, &text);
     }
 
     fn devtools_paste_clipboard(&self) {
@@ -1107,5 +1253,100 @@ mod tests {
         let rows = build_devtools_rows("jwt", false);
         assert!(!rows.is_empty());
         assert!(rows.iter().all(|r| r.group_header.is_empty()));
+    }
+
+    #[test]
+    fn core_devtools_tool_ids_match_devtools_catalog() {
+        let ids: Vec<&str> = ToolId::ALL.iter().map(|id| id.as_str()).collect();
+        assert_eq!(ids.as_slice(), &toolbox_core::DEVTOOLS_TOOL_IDS);
+    }
+
+    #[test]
+    fn apply_input_to_json_tool_formats_valid_json_and_clears_stale_output_on_error() {
+        crate::tests::with_test_ui(|_ui, controller, _| {
+            let win = controller.devtools_window();
+            controller.apply_input_to_tool(ToolId::Json, r#"{"b":2,"a":1}"#);
+            assert_eq!(win.get_active_tool(), "json");
+            assert_eq!(win.get_json_input(), r#"{"b":2,"a":1}"#);
+            assert!(win.get_json_output().contains("\"a\": 1"));
+            assert!(!win.get_json_stats().is_empty());
+            assert!(!win.get_status_is_error());
+
+            controller.apply_input_to_tool(ToolId::Json, "{invalid");
+            assert_eq!(win.get_json_input(), "{invalid");
+            assert!(win.get_json_output().is_empty());
+            assert!(win.get_json_stats().is_empty());
+            assert!(win.get_status_is_error());
+        });
+    }
+
+    #[test]
+    fn devtools_tool_shortcut_editing_validates_conflicts_and_persists_to_config() {
+        crate::tests::with_test_ui(|ui, controller, receive| {
+            controller.devtools_tool_hotkey_edited("json", "Ctrl+Alt+J");
+            assert!(ui.get_settings_dirty());
+            assert_eq!(ui.get_devtools_tool_hotkeys_count(), 1);
+            assert!(
+                controller
+                    .devtools_tool_shortcuts_model
+                    .row_data(0)
+                    .unwrap()
+                    .error
+                    .is_empty()
+            );
+
+            // Duplicate shortcut on another tool reports an inline conflict and blocks save.
+            controller.devtools_tool_hotkey_edited("jwt", "ctrl+alt+j");
+            assert!(
+                !controller
+                    .devtools_tool_shortcuts_model
+                    .row_data(0)
+                    .unwrap()
+                    .error
+                    .is_empty()
+            );
+            assert!(
+                !controller
+                    .devtools_tool_shortcuts_model
+                    .row_data(3)
+                    .unwrap()
+                    .error
+                    .is_empty()
+            );
+            controller.save_settings();
+            assert!(receive.try_recv().is_err());
+
+            // Resolving the conflict lets settings save with both tool hotkeys intact.
+            controller.devtools_tool_hotkey_edited("jwt", "Ctrl+Alt+T");
+            assert!(
+                controller
+                    .devtools_tool_shortcuts_model
+                    .row_data(0)
+                    .unwrap()
+                    .error
+                    .is_empty()
+            );
+            assert!(
+                controller
+                    .devtools_tool_shortcuts_model
+                    .row_data(3)
+                    .unwrap()
+                    .error
+                    .is_empty()
+            );
+            controller.save_settings();
+            let crate::worker::Work::Save { config, .. } = receive.try_recv().unwrap() else {
+                panic!("expected Work::Save");
+            };
+            assert_eq!(
+                config.devtools.tool_hotkeys.get("json").map(String::as_str),
+                Some("Ctrl+Alt+J")
+            );
+            assert_eq!(
+                config.devtools.tool_hotkeys.get("jwt").map(String::as_str),
+                Some("Ctrl+Alt+T")
+            );
+            assert!(config.devtools.auto_paste_on_tool_hotkey);
+        });
     }
 }
