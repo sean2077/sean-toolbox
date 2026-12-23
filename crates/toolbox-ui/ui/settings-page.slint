@@ -15,6 +15,7 @@ export component ShortcutEditor inherits Rectangle {
     in property <string> label;
     in property <bool> recording;
     in property <bool> starting;
+    in property <bool> error: false;
     in property <bool> enabled: true;
     callback edited;
     callback record;
@@ -29,6 +30,7 @@ export component ShortcutEditor inherits Rectangle {
             horizontal-stretch: 1;
             min-width: 110px;
             monospace: true;
+            error: root.error;
             enabled: root.enabled && !root.recording && !root.starting;
             placeholder-text: "Ctrl+Alt+T";
             label: root.label;
@@ -140,6 +142,8 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> setting-devtools-enabled: true;
     in-out property <string> setting-devtools-hotkey;
     in property <string> setting-devtools-hotkey-error;
+    in property <int> devtools-tool-hotkeys-count: 0;
+    in property <string> devtools-tool-hotkeys-summary;
     in property <string> setting-link-lock-hotkey;
     in property <string> setting-link-emergency-hotkey;
 
@@ -154,6 +158,7 @@ export component SettingsPage inherits Rectangle {
     callback export-config;
     callback reload-config;
     callback navigate(int);
+    callback open-devtools-shortcuts;
 
     public function focus-problem(field: int) {
         if field == 1 {
@@ -457,6 +462,19 @@ export component SettingsPage inherits Rectangle {
                                         enabled: !root.saving;
                                         clicked => { root.navigate(5); }
                                     }
+                                }
+                            }
+                            Divider {}
+                            SettingRow {
+                                title: @tr("ui.settings.devtools_tools_row" => "DevTools tool shortcuts");
+                                description: root.devtools-tool-hotkeys-summary;
+                                control-width: 220px;
+                                ActionButton {
+                                    text: @tr("ui.settings.configure_devtools_tools" => "Configure tools ({0})", root.devtools-tool-hotkeys-count);
+                                    small: true;
+                                    subtle: true;
+                                    enabled: !root.saving;
+                                    clicked => { root.open-devtools-shortcuts(); }
                                 }
                             }
                         }

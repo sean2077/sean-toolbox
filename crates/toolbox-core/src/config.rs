@@ -1,6 +1,48 @@
 use crate::memos::MemosConfig;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+
+/// Canonical DevTools sub-tool identifiers (matching `toolbox_devtools::ToolId::ALL`).
+pub const DEVTOOLS_TOOL_IDS: [&str; 13] = [
+    "json",
+    "codec",
+    "hash",
+    "jwt",
+    "time",
+    "regex",
+    "diff",
+    "generator",
+    "text",
+    "radix",
+    "network",
+    "color",
+    "qrcode",
+];
+
+/// Parse a DevTools sub-tool identifier (or common CLI alias) into its canonical id.
+pub fn canonical_devtools_tool_id(id: &str) -> Option<&'static str> {
+    match id.trim().to_ascii_lowercase().as_str() {
+        "json" => Some("json"),
+        "codec" => Some("codec"),
+        "hash" => Some("hash"),
+        "jwt" => Some("jwt"),
+        "time" => Some("time"),
+        "regex" => Some("regex"),
+        "diff" => Some("diff"),
+        "generator" | "uuid" => Some("generator"),
+        "text" => Some("text"),
+        "radix" => Some("radix"),
+        "network" | "ip" | "cidr" => Some("network"),
+        "color" => Some("color"),
+        "qrcode" | "qr" => Some("qrcode"),
+        _ => None,
+    }
+}
+
+/// Returns `true` when `id` is an exact canonical DevTools sub-tool identifier.
+pub fn is_valid_devtools_tool_id(id: &str) -> bool {
+    DEVTOOLS_TOOL_IDS.contains(&id)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -499,6 +541,9 @@ pub struct DevToolsConfig {
     pub enabled: bool,
     pub hotkey: String,
     pub auto_detect_clipboard: bool,
+    pub auto_paste_on_tool_hotkey: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tool_hotkeys: BTreeMap<String, String>,
 }
 
 impl Default for DevToolsConfig {
@@ -507,6 +552,8 @@ impl Default for DevToolsConfig {
             enabled: true,
             hotkey: String::new(),
             auto_detect_clipboard: true,
+            auto_paste_on_tool_hotkey: true,
+            tool_hotkeys: BTreeMap::new(),
         }
     }
 }
@@ -578,6 +625,10 @@ pub enum ConfigError {
     MemosShortcut(String),
     /// The developer tools shortcut does not parse; carries the parser reason.
     DevToolsShortcut(String),
+    /// A DevTools sub-tool id in `devtools.tool_hotkeys` is unknown.
+    InvalidDevToolsToolId(String),
+    /// A DevTools sub-tool shortcut does not parse: tool id and parser reason.
+    DevToolsToolShortcut(String, String),
     /// A profile shortcut does not parse: profile id and parser reason.
     ProfileShortcut(String, String),
     QuakeDimensions(String),
@@ -613,7 +664,9 @@ impl std::fmt::Display for ConfigError {
             | Self::EmojiShortcut(error)
             | Self::MemosShortcut(error)
             | Self::DevToolsShortcut(error)
+            | Self::DevToolsToolShortcut(_, error)
             | Self::ProfileShortcut(_, error) => f.write_str(error),
+            Self::InvalidDevToolsToolId(id) => write!(f, "Unknown DevTools tool id: {id}"),
             Self::QuakeDimensions(id) => write!(
                 f,
                 "{id}: Quake dimensions must be between 10 and 100 percent / 下拉窗口宽高须为 10–100%"
@@ -693,6 +746,18 @@ impl Config {
                 HotkeySpec::parse(&self.devtools.hotkey).map_err(ConfigError::DevToolsShortcut)?;
             if self.devtools.enabled && !hotkeys.insert(devtools_key.canonical()) {
                 return Err(ConfigError::DuplicateShortcut(self.devtools.hotkey.clone()));
+            }
+        }
+        for (tool_id, hotkey) in &self.devtools.tool_hotkeys {
+            if !is_valid_devtools_tool_id(tool_id) {
+                return Err(ConfigError::InvalidDevToolsToolId(tool_id.clone()));
+            }
+            if !hotkey.is_empty() {
+                let parsed = HotkeySpec::parse(hotkey)
+                    .map_err(|err| ConfigError::DevToolsToolShortcut(tool_id.clone(), err))?;
+                if self.devtools.enabled && !hotkeys.insert(parsed.canonical()) {
+                    return Err(ConfigError::DuplicateShortcut(hotkey.clone()));
+                }
             }
         }
         if self
@@ -1384,5 +1449,84 @@ mod tests {
 
         config.emoji.semantic_idle_minutes = 121;
         assert_eq!(config.check(), Err(ConfigError::InvalidEmojiIdleMinutes));
+    }
+
+    #[test]
+    fn devtools_tool_hotkeys_default_round_trip_and_validate_conflicts() {
+        let legacy: Config = serde_json::from_str(
+            r#"{"schema_version":2,"devtools":{"enabled":true,"hotkey":"Ctrl+Alt+D","auto_detect_clipboard":true}}"#,
+        )
+        .unwrap();
+        legacy.check().unwrap();
+        assert!(legacy.devtools.auto_paste_on_tool_hotkey);
+        assert!(legacy.devtools.tool_hotkeys.is_empty());
+
+        let mut config = Config::default();
+        config
+            .devtools
+            .tool_hotkeys
+            .insert("json".into(), "Ctrl+Alt+J".into());
+        config
+            .devtools
+            .tool_hotkeys
+            .insert("jwt".into(), "Ctrl+Alt+T".into());
+        config.check().unwrap();
+
+        let encoded = serde_json::to_string(&config).unwrap();
+        assert_eq!(serde_json::from_str::<Config>(&encoded).unwrap(), config);
+
+        // Unknown tool id is rejected.
+        let mut bad_id = config.clone();
+        bad_id
+            .devtools
+            .tool_hotkeys
+            .insert("unknown".into(), "Ctrl+Alt+U".into());
+        assert_eq!(
+            bad_id.check(),
+            Err(ConfigError::InvalidDevToolsToolId("unknown".into()))
+        );
+
+        // Conflict with another tool hotkey is rejected when enabled, allowed when disabled.
+        let mut dup_tool = config.clone();
+        dup_tool
+            .devtools
+            .tool_hotkeys
+            .insert("codec".into(), "ctrl+alt+j".into());
+        assert!(matches!(
+            dup_tool.check(),
+            Err(ConfigError::DuplicateShortcut(_))
+        ));
+        dup_tool.devtools.enabled = false;
+        assert!(dup_tool.check().is_ok());
+
+        // Conflict with main DevTools shortcut or launcher shortcut is rejected.
+        let mut dup_main = config.clone();
+        dup_main.devtools.hotkey = "Ctrl+Alt+J".into();
+        assert!(matches!(
+            dup_main.check(),
+            Err(ConfigError::DuplicateShortcut(_))
+        ));
+
+        let mut dup_launcher = config.clone();
+        dup_launcher
+            .devtools
+            .tool_hotkeys
+            .insert("json".into(), dup_launcher.projects.hotkey.clone());
+        assert!(matches!(
+            dup_launcher.check(),
+            Err(ConfigError::DuplicateShortcut(_))
+        ));
+
+        // Invalid syntax fails even when module is disabled.
+        let mut bad_syntax = config;
+        bad_syntax.devtools.enabled = false;
+        bad_syntax
+            .devtools
+            .tool_hotkeys
+            .insert("json".into(), "NotAKey".into());
+        assert!(matches!(
+            bad_syntax.check(),
+            Err(ConfigError::DevToolsToolShortcut(id, _)) if id == "json"
+        ));
     }
 }

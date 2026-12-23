@@ -43,7 +43,9 @@ impl From<ConfigError> for UiText {
             | ConfigError::ScreenshotShortcut(_)
             | ConfigError::EmojiShortcut(_)
             | ConfigError::MemosShortcut(_)
-            | ConfigError::DevToolsShortcut(_) => messages::shortcut_supported_keys(),
+            | ConfigError::DevToolsShortcut(_)
+            | ConfigError::DevToolsToolShortcut(_, _) => messages::shortcut_supported_keys(),
+            ConfigError::InvalidDevToolsToolId(_) => return UiText::Raw(error.to_string()),
             ConfigError::ProfileShortcut(id, _) => messages::config_error_profile_shortcut(id),
             ConfigError::QuakeDimensions(id) => messages::config_error_quake_dimensions(id),
             ConfigError::InvalidProfileId(id) => messages::config_error_profile_id(id),

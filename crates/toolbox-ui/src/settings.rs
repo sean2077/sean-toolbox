@@ -180,9 +180,13 @@ impl Controller {
         ui.set_setting_devtools_hotkey(config.devtools.hotkey.clone().into());
         ui.set_setting_devtools_hotkey_error("".into());
         ui.set_setting_devtools_auto_detect(config.devtools.auto_detect_clipboard);
+        ui.set_setting_devtools_auto_paste(config.devtools.auto_paste_on_tool_hotkey);
+        let tool_hotkeys = config.devtools.tool_hotkeys.clone();
         ui.set_settings_dirty(false);
         ui.set_settings_error("".into());
         drop(state);
+        self.state.borrow_mut().devtools_tool_hotkeys_draft = tool_hotkeys;
+        self.sync_devtools_tool_shortcuts_ui(&[]);
         self.sync_link_topology_draft();
         self.apply_language();
         self.sync_ocr_model_ui();
@@ -251,6 +255,14 @@ impl Controller {
         config.memos.hotkey = ui.get_setting_memos_hotkey().trim().to_owned();
         config.devtools.enabled = ui.get_setting_devtools_enabled();
         config.devtools.hotkey = ui.get_setting_devtools_hotkey().trim().to_owned();
+        config.devtools.tool_hotkeys = state
+            .devtools_tool_hotkeys_draft
+            .iter()
+            .filter_map(|(k, v)| {
+                let trimmed = v.trim();
+                (!trimmed.is_empty()).then(|| (k.clone(), trimmed.to_owned()))
+            })
+            .collect();
         let shortcut = shortcut_problem(
             &ui.get_setting_hotkey(),
             &config,
@@ -278,6 +290,25 @@ impl Controller {
             &config,
             config.devtools.enabled,
         );
+        let devtools_tool_errors: Vec<String> = toolbox_devtools::ToolId::ALL
+            .iter()
+            .map(|tool| {
+                let value = state
+                    .devtools_tool_hotkeys_draft
+                    .get(tool.as_str())
+                    .map(String::as_str)
+                    .unwrap_or_default();
+                crate::model::devtools_tool_shortcut_problem(
+                    tool.as_str(),
+                    value,
+                    &config,
+                    config.devtools.enabled,
+                )
+                .map(|message| message.render(locale))
+                .unwrap_or_default()
+            })
+            .collect();
+        let devtools_tools_valid = devtools_tool_errors.iter().all(String::is_empty);
         let memos_branch = ui.get_setting_memos_sync_branch();
         let memos_branch_trimmed = memos_branch.trim();
         let memos_interval_valid = ui
@@ -378,6 +409,7 @@ impl Controller {
                 .unwrap_or_default()
                 .into(),
         );
+        self.sync_devtools_tool_shortcuts_ui(&devtools_tool_errors);
         ui.set_setting_memos_sync_error(memos_sync_err.clone().into());
         ui.set_setting_screenshot_ocr_mirror_error(
             if mirror_valid {
@@ -423,6 +455,7 @@ impl Controller {
             && emoji_shortcut.is_none()
             && memos_shortcut.is_none()
             && devtools_shortcut.is_none()
+            && devtools_tools_valid
             && memos_sync_err.is_empty()
             && mirror_valid
             && emoji_mirror_valid
@@ -591,6 +624,17 @@ impl Controller {
         config.devtools.enabled = ui.get_setting_devtools_enabled();
         config.devtools.hotkey = ui.get_setting_devtools_hotkey().trim().to_owned();
         config.devtools.auto_detect_clipboard = ui.get_setting_devtools_auto_detect();
+        config.devtools.auto_paste_on_tool_hotkey = ui.get_setting_devtools_auto_paste();
+        config.devtools.tool_hotkeys = self
+            .state
+            .borrow()
+            .devtools_tool_hotkeys_draft
+            .iter()
+            .filter_map(|(tool_id, hotkey)| {
+                let trimmed = hotkey.trim();
+                (!trimmed.is_empty()).then(|| (tool_id.clone(), trimmed.to_owned()))
+            })
+            .collect();
         Ok(config)
     }
 
@@ -645,6 +689,11 @@ impl Controller {
             let emoji_idle = !ui.get_setting_emoji_idle_minutes_error().is_empty();
             let memos_hotkey = !ui.get_setting_memos_hotkey_error().is_empty();
             let devtools_hotkey = !ui.get_setting_devtools_hotkey_error().is_empty();
+            let devtools_tool_hotkey =
+                (0..slint::Model::row_count(&self.devtools_tool_shortcuts_model)).any(|idx| {
+                    slint::Model::row_data(&self.devtools_tool_shortcuts_model, idx)
+                        .is_some_and(|row| !row.error.is_empty())
+                });
             if hotkey || idle {
                 if ui.get_page() != page_index(UiPage::Settings) {
                     ui.set_page(page_index(UiPage::Settings));
@@ -674,6 +723,8 @@ impl Controller {
                 ui.invoke_focus_settings_problem(11);
             } else if devtools_hotkey {
                 ui.invoke_focus_settings_problem(12);
+            } else if devtools_tool_hotkey {
+                ui.invoke_focus_settings_problem(13);
             } else if let Some(link_error) = link_error {
                 ui.set_settings_error(ui.get_link_error());
                 ui.invoke_focus_settings_problem(2 + link_error.focus_field());

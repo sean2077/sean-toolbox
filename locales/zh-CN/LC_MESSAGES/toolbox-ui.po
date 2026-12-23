@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Sean Toolbox\n"
 "Report-Msgid-Bugs-To: https://github.com/sean2077/sean-toolbox/issues\n"
-"POT-Creation-Date: 2026-12-23 03:27+0000\n"
+"POT-Creation-Date: 2026-12-23 06:42+0000\n"
 "PO-Revision-Date: 2026-11-07 19:07+0800\n"
 "Last-Translator: Sean Toolbox contributors\n"
 "Language-Team: Simplified Chinese\n"
@@ -29,7 +29,7 @@ msgid "Try a page name, DevTool (JSON, JWT, CIDR), pinyin, or action like theme 
 msgstr "试试页面名称、开发工具（JSON、JWT、CIDR）、拼音，或输入主题/截图等动作。"
 
 #: crates/toolbox-ui/ui/command-palette.slint:279
-#: crates/toolbox-ui/ui/main.slint:995
+#: crates/toolbox-ui/ui/main.slint:1005
 msgctxt "ui.action.select"
 msgid "Select"
 msgstr "选择"
@@ -179,298 +179,298 @@ msgctxt "ui.devtools.title"
 msgid "Sean Toolbox — DevTools"
 msgstr "Sean Toolbox — 开发工具箱"
 
-#: crates/toolbox-ui/ui/devtools.slint:504
+#: crates/toolbox-ui/ui/devtools.slint:505
 msgctxt "ui.devtools.search_placeholder"
 msgid "Search tools (Ctrl+K)…"
 msgstr "搜索工具（Ctrl+K）…"
 
-#: crates/toolbox-ui/ui/devtools.slint:505 crates/toolbox-ui/ui/main.slint:875
-#: crates/toolbox-ui/ui/main.slint:1034
+#: crates/toolbox-ui/ui/devtools.slint:506 crates/toolbox-ui/ui/main.slint:885
+#: crates/toolbox-ui/ui/main.slint:1044
 msgctxt "ui.action.clear_search"
 msgid "Clear search"
 msgstr "清空搜索"
 
-#: crates/toolbox-ui/ui/devtools.slint:526
+#: crates/toolbox-ui/ui/devtools.slint:527
 msgctxt "ui.devtools.no_tools"
 msgid "No matching tools"
 msgstr "没有匹配的工具"
 
-#: crates/toolbox-ui/ui/devtools.slint:594
+#: crates/toolbox-ui/ui/devtools.slint:595
 msgctxt "ui.devtools.detected_prefix"
 msgid "Clipboard detected:"
 msgstr "剪贴板识别到："
 
-#: crates/toolbox-ui/ui/devtools.slint:611
+#: crates/toolbox-ui/ui/devtools.slint:612
 msgctxt "ui.devtools.open_in"
 msgid "Use in"
 msgstr "在以下工具中打开："
 
-#: crates/toolbox-ui/ui/devtools.slint:621
+#: crates/toolbox-ui/ui/devtools.slint:622
 msgctxt "ui.devtools.dismiss"
 msgid "Dismiss"
 msgstr "忽略"
 
-#: crates/toolbox-ui/ui/devtools.slint:648
+#: crates/toolbox-ui/ui/devtools.slint:657
 msgctxt "ui.devtools.paste_clipboard"
 msgid "Paste"
 msgstr "粘贴剪贴板"
 
-#: crates/toolbox-ui/ui/devtools.slint:659
+#: crates/toolbox-ui/ui/devtools.slint:668
 msgctxt "ui.devtools.clear"
 msgid "Clear"
 msgstr "清空"
 
-#: crates/toolbox-ui/ui/devtools.slint:700
+#: crates/toolbox-ui/ui/devtools.slint:709
 msgctxt "ui.devtools.json_format2"
 msgid "Format (2)"
 msgstr "格式化 (2)"
 
-#: crates/toolbox-ui/ui/devtools.slint:701
+#: crates/toolbox-ui/ui/devtools.slint:710
 msgctxt "ui.devtools.json_format4"
 msgid "Format (4)"
 msgstr "格式化 (4)"
 
-#: crates/toolbox-ui/ui/devtools.slint:702
+#: crates/toolbox-ui/ui/devtools.slint:711
 msgctxt "ui.devtools.json_minify"
 msgid "Minify"
 msgstr "压缩"
 
-#: crates/toolbox-ui/ui/devtools.slint:703
+#: crates/toolbox-ui/ui/devtools.slint:712
 msgctxt "ui.devtools.json_sort"
 msgid "Sort Keys"
 msgstr "键排序"
 
-#: crates/toolbox-ui/ui/devtools.slint:710
+#: crates/toolbox-ui/ui/devtools.slint:719
 msgctxt "ui.devtools.more_transforms"
 msgid "More transforms & TOML"
 msgstr "更多转换与 TOML"
 
-#: crates/toolbox-ui/ui/devtools.slint:723
+#: crates/toolbox-ui/ui/devtools.slint:732
 msgctxt "ui.devtools.input"
 msgid "Input"
 msgstr "输入"
 
-#: crates/toolbox-ui/ui/devtools.slint:728
+#: crates/toolbox-ui/ui/devtools.slint:737
 msgctxt "ui.devtools.output"
 msgid "Output"
 msgstr "输出"
 
-#: crates/toolbox-ui/ui/devtools.slint:731
+#: crates/toolbox-ui/ui/devtools.slint:740
 msgctxt "ui.devtools.swap"
 msgid "Swap"
 msgstr "互换"
 
-#: crates/toolbox-ui/ui/devtools.slint:756
+#: crates/toolbox-ui/ui/devtools.slint:765
 msgctxt "ui.devtools.encode"
 msgid "Encode"
 msgstr "编码"
 
-#: crates/toolbox-ui/ui/devtools.slint:757
+#: crates/toolbox-ui/ui/devtools.slint:766
 msgctxt "ui.devtools.decode"
 msgid "Decode"
 msgstr "解码"
 
-#: crates/toolbox-ui/ui/devtools.slint:758
+#: crates/toolbox-ui/ui/devtools.slint:767
 msgctxt "ui.devtools.parse_url"
 msgid "Parse URL"
 msgstr "解析 URL"
 
-#: crates/toolbox-ui/ui/devtools.slint:783
+#: crates/toolbox-ui/ui/devtools.slint:792
 msgctxt "ui.devtools.url_breakdown"
 msgid "URL components & query parameters"
 msgstr "URL 结构与查询参数"
 
-#: crates/toolbox-ui/ui/devtools.slint:813
+#: crates/toolbox-ui/ui/devtools.slint:822
 msgctxt "ui.devtools.hmac_key"
 msgid "HMAC key (optional)"
 msgstr "HMAC 密钥（可选）"
 
-#: crates/toolbox-ui/ui/devtools.slint:818
+#: crates/toolbox-ui/ui/devtools.slint:827
 msgctxt "ui.devtools.hmac_placeholder"
 msgid "Leave empty for plain digest"
 msgstr "留空则计算普通摘要"
 
-#: crates/toolbox-ui/ui/devtools.slint:824
+#: crates/toolbox-ui/ui/devtools.slint:833
 msgctxt "ui.devtools.uppercase"
 msgid "Uppercase"
 msgstr "大写"
 
-#: crates/toolbox-ui/ui/devtools.slint:915
+#: crates/toolbox-ui/ui/devtools.slint:924
 msgctxt "ui.devtools.now"
 msgid "Now:"
 msgstr "当前："
 
-#: crates/toolbox-ui/ui/devtools.slint:919
+#: crates/toolbox-ui/ui/devtools.slint:928
 msgctxt "ui.devtools.use_now"
 msgid "Use Now"
 msgstr "填入当前时间"
 
-#: crates/toolbox-ui/ui/devtools.slint:926
+#: crates/toolbox-ui/ui/devtools.slint:935
 msgctxt "ui.devtools.time_placeholder"
 msgid "Unix s / ms / ns, ISO-8601, or YYYY-MM-DD HH:MM:SS"
 msgstr "Unix 秒/毫秒/纳秒、ISO-8601 或 YYYY-MM-DD HH:MM:SS"
 
-#: crates/toolbox-ui/ui/devtools.slint:956
+#: crates/toolbox-ui/ui/devtools.slint:965
 msgctxt "ui.devtools.regex_pattern"
 msgid "Regex pattern (e.g. (?P<k>[a-z]+)=(\\d+))"
 msgstr "正则表达式（例如 (?P<k>[a-z]+)=(\\d+)）"
 
-#: crates/toolbox-ui/ui/devtools.slint:974
+#: crates/toolbox-ui/ui/devtools.slint:983
 msgctxt "ui.devtools.regex_replace"
 msgid "Replacement template (optional, e.g. $k:$2)"
 msgstr "替换模板（可选，例如 $k:$2）"
 
-#: crates/toolbox-ui/ui/devtools.slint:983
+#: crates/toolbox-ui/ui/devtools.slint:992
 msgctxt "ui.devtools.test_text"
 msgid "Test text"
 msgstr "待匹配文本"
 
-#: crates/toolbox-ui/ui/devtools.slint:1010
+#: crates/toolbox-ui/ui/devtools.slint:1019
 msgctxt "ui.devtools.replaced_preview"
 msgid "Replacement preview"
 msgstr "替换预览"
 
-#: crates/toolbox-ui/ui/devtools.slint:1030
+#: crates/toolbox-ui/ui/devtools.slint:1039
 msgctxt "ui.devtools.diff_original"
 msgid "Original"
 msgstr "原文"
 
-#: crates/toolbox-ui/ui/devtools.slint:1037
+#: crates/toolbox-ui/ui/devtools.slint:1046
 msgctxt "ui.devtools.diff_modified"
 msgid "Modified"
 msgstr "修改后"
 
-#: crates/toolbox-ui/ui/devtools.slint:1049
+#: crates/toolbox-ui/ui/devtools.slint:1058
 msgctxt "ui.devtools.diff_ignore_ws"
 msgid "Ignore whitespace"
 msgstr "忽略空白差异"
 
-#: crates/toolbox-ui/ui/devtools.slint:1057
+#: crates/toolbox-ui/ui/devtools.slint:1066
 msgctxt "ui.devtools.diff_copy_unified"
 msgid "Copy Unified Diff"
 msgstr "复制 Unified Diff"
 
-#: crates/toolbox-ui/ui/devtools.slint:1117
+#: crates/toolbox-ui/ui/devtools.slint:1126
 msgctxt "ui.devtools.gen_password"
 msgid "Password"
 msgstr "随机密码"
 
-#: crates/toolbox-ui/ui/devtools.slint:1129
+#: crates/toolbox-ui/ui/devtools.slint:1138
 msgctxt "ui.devtools.count"
 msgid "Count"
 msgstr "数量"
 
-#: crates/toolbox-ui/ui/devtools.slint:1133
+#: crates/toolbox-ui/ui/devtools.slint:1142
 msgctxt "ui.devtools.length"
 msgid "Length"
 msgstr "长度"
 
-#: crates/toolbox-ui/ui/devtools.slint:1137
+#: crates/toolbox-ui/ui/devtools.slint:1146
 msgctxt "ui.devtools.generate"
 msgid "Generate"
 msgstr "重新生成"
 
-#: crates/toolbox-ui/ui/devtools.slint:1138
+#: crates/toolbox-ui/ui/devtools.slint:1147
 msgctxt "ui.devtools.copy_all"
 msgid "Copy all"
 msgstr "复制全部"
 
-#: crates/toolbox-ui/ui/devtools.slint:1181
+#: crates/toolbox-ui/ui/devtools.slint:1190
 msgctxt "ui.devtools.text_trim"
 msgid "Trim"
 msgstr "去首尾空格"
 
-#: crates/toolbox-ui/ui/devtools.slint:1182
+#: crates/toolbox-ui/ui/devtools.slint:1191
 msgctxt "ui.devtools.text_no_empty"
 msgid "No Empty"
 msgstr "去空行"
 
-#: crates/toolbox-ui/ui/devtools.slint:1183
+#: crates/toolbox-ui/ui/devtools.slint:1192
 msgctxt "ui.devtools.text_dedup"
 msgid "Deduplicate"
 msgstr "去重"
 
-#: crates/toolbox-ui/ui/devtools.slint:1184
+#: crates/toolbox-ui/ui/devtools.slint:1193
 msgctxt "ui.devtools.text_sort_asc"
 msgid "Sort A→Z"
 msgstr "升序 A→Z"
 
-#: crates/toolbox-ui/ui/devtools.slint:1191
+#: crates/toolbox-ui/ui/devtools.slint:1200
 msgctxt "ui.devtools.more_line_ops"
 msgid "More line operations"
 msgstr "更多行处理"
 
-#: crates/toolbox-ui/ui/devtools.slint:1221
+#: crates/toolbox-ui/ui/devtools.slint:1230
 msgctxt "ui.devtools.auto"
 msgid "Auto"
 msgstr "自动"
 
-#: crates/toolbox-ui/ui/devtools.slint:1233
+#: crates/toolbox-ui/ui/devtools.slint:1242
 msgctxt "ui.devtools.radix_placeholder"
 msgid "Enter integer (e.g. 255, 0xFF, 0b1111_0000)"
 msgstr "输入整数（如 255、0xFF、0b1111_0000）"
 
-#: crates/toolbox-ui/ui/devtools.slint:1260
+#: crates/toolbox-ui/ui/devtools.slint:1269
 msgctxt "ui.devtools.net_placeholder"
 msgid "IPv4 or IPv6 CIDR (e.g. 192.168.1.42/24 or 2001:db8::1/64)"
 msgstr "输入 IPv4 或 IPv6 网段（如 192.168.1.42/24 或 2001:db8::1/64）"
 
-#: crates/toolbox-ui/ui/devtools.slint:1287
+#: crates/toolbox-ui/ui/devtools.slint:1296
 msgctxt "ui.devtools.color_placeholder"
 msgid "#315fcb, rgb(49, 95, 203), or hsl(222, 61%, 49%)"
 msgstr "输入 #315fcb、rgb(49, 95, 203) 或 hsl(222, 61%, 49%)"
 
-#: crates/toolbox-ui/ui/devtools.slint:1338
+#: crates/toolbox-ui/ui/devtools.slint:1347
 msgctxt "ui.devtools.qr_ec"
 msgid "Error correction"
 msgstr "容错级别"
 
-#: crates/toolbox-ui/ui/devtools.slint:1352
+#: crates/toolbox-ui/ui/devtools.slint:1361
 msgctxt "ui.devtools.qr_content"
 msgid "Text or URL"
 msgstr "文本或网址"
 
-#: crates/toolbox-ui/ui/devtools.slint:1379
+#: crates/toolbox-ui/ui/devtools.slint:1388
 msgctxt "ui.devtools.qr_empty"
 msgid "Enter content to preview"
 msgstr "输入内容以实时预览二维码"
 
-#: crates/toolbox-ui/ui/devtools.slint:1392
+#: crates/toolbox-ui/ui/devtools.slint:1401
 msgctxt "ui.devtools.qr_copy_png"
 msgid "Copy PNG"
 msgstr "复制 PNG"
 
-#: crates/toolbox-ui/ui/devtools.slint:1399
+#: crates/toolbox-ui/ui/devtools.slint:1408
 msgctxt "ui.devtools.qr_save_png"
 msgid "Save PNG…"
 msgstr "保存 PNG…"
 
-#: crates/toolbox-ui/ui/devtools.slint:1432
+#: crates/toolbox-ui/ui/devtools.slint:1441
 msgctxt "ui.devtools.json_escape"
 msgid "Escape"
 msgstr "转义"
 
-#: crates/toolbox-ui/ui/devtools.slint:1438
+#: crates/toolbox-ui/ui/devtools.slint:1447
 msgctxt "ui.devtools.json_unescape"
 msgid "Unescape"
 msgstr "反转义"
 
-#: crates/toolbox-ui/ui/devtools.slint:1469
+#: crates/toolbox-ui/ui/devtools.slint:1478
 msgctxt "ui.devtools.text_sort_desc"
 msgid "Sort Z→A"
 msgstr "降序 Z→A"
 
-#: crates/toolbox-ui/ui/devtools.slint:1475
+#: crates/toolbox-ui/ui/devtools.slint:1484
 msgctxt "ui.devtools.text_reverse"
 msgid "Reverse"
 msgstr "反转行序"
 
-#: crates/toolbox-ui/ui/devtools.slint:1481
+#: crates/toolbox-ui/ui/devtools.slint:1490
 msgctxt "ui.devtools.text_join_comma"
 msgid "Join ,"
 msgstr "逗号拼接"
 
-#: crates/toolbox-ui/ui/devtools.slint:1487
+#: crates/toolbox-ui/ui/devtools.slint:1496
 msgctxt "ui.devtools.text_number"
 msgid "Number"
 msgstr "加行号"
@@ -590,7 +590,7 @@ msgctxt "ui.launcher.results_heading"
 msgid "Search results"
 msgstr "搜索结果"
 
-#: crates/toolbox-ui/ui/launcher.slint:320 crates/toolbox-ui/ui/main.slint:923
+#: crates/toolbox-ui/ui/launcher.slint:320 crates/toolbox-ui/ui/main.slint:933
 msgctxt "ui.launcher.remote"
 msgid "Remote"
 msgstr "远程"
@@ -600,17 +600,17 @@ msgctxt "ui.status.connecting"
 msgid "Connecting…"
 msgstr "正在连接…"
 
-#: crates/toolbox-ui/ui/launcher.slint:350 crates/toolbox-ui/ui/main.slint:957
+#: crates/toolbox-ui/ui/launcher.slint:350 crates/toolbox-ui/ui/main.slint:967
 msgctxt "ui.projects.disabled"
 msgid "Recent projects is turned off"
 msgstr "最近项目已停用"
 
-#: crates/toolbox-ui/ui/launcher.slint:350 crates/toolbox-ui/ui/main.slint:957
+#: crates/toolbox-ui/ui/launcher.slint:350 crates/toolbox-ui/ui/main.slint:967
 msgctxt "ui.projects.read_failed"
 msgid "Couldn't read recent projects"
 msgstr "暂时无法读取最近项目"
 
-#: crates/toolbox-ui/ui/launcher.slint:350 crates/toolbox-ui/ui/main.slint:957
+#: crates/toolbox-ui/ui/launcher.slint:350 crates/toolbox-ui/ui/main.slint:967
 msgctxt "ui.projects.no_matches"
 msgid "No matching projects"
 msgstr "没有匹配的项目"
@@ -635,12 +635,12 @@ msgctxt "ui.launcher.empty_hint"
 msgid "Open a folder or workspace in VS Code, then refresh."
 msgstr "在 VS Code 中打开文件夹或工作区，然后刷新。"
 
-#: crates/toolbox-ui/ui/launcher.slint:367 crates/toolbox-ui/ui/main.slint:968
+#: crates/toolbox-ui/ui/launcher.slint:367 crates/toolbox-ui/ui/main.slint:978
 msgctxt "ui.action.open_settings"
 msgid "Open settings"
 msgstr "前往设置"
 
-#: crates/toolbox-ui/ui/launcher.slint:367 crates/toolbox-ui/ui/main.slint:968
+#: crates/toolbox-ui/ui/launcher.slint:367 crates/toolbox-ui/ui/main.slint:978
 msgctxt "ui.action.refresh_projects"
 msgid "Refresh projects"
 msgstr "刷新项目"
@@ -665,7 +665,7 @@ msgctxt "ui.launcher.updating"
 msgid "Updating…"
 msgstr "正在更新…"
 
-#: crates/toolbox-ui/ui/launcher.slint:465 crates/toolbox-ui/ui/main.slint:997
+#: crates/toolbox-ui/ui/launcher.slint:465
 msgctxt "ui.action.open"
 msgid "Open"
 msgstr "打开"
@@ -1085,622 +1085,622 @@ msgctxt "ui.link.auto_suspend_hint"
 msgid "Pause Link automatically while a remote-control host process is active."
 msgstr "检测到远控被控端进程活跃时自动暂停跨机协同。"
 
-#: crates/toolbox-ui/ui/main.slint:468 crates/toolbox-ui/ui/main.slint:750
+#: crates/toolbox-ui/ui/main.slint:473 crates/toolbox-ui/ui/main.slint:760
 msgctxt "ui.navigation.windows"
 msgid "Window switcher"
 msgstr "窗口切换"
 
-#: crates/toolbox-ui/ui/main.slint:471 crates/toolbox-ui/ui/main.slint:762
+#: crates/toolbox-ui/ui/main.slint:476 crates/toolbox-ui/ui/main.slint:772
 msgctxt "ui.navigation.link"
 msgid "Cross-machine link"
 msgstr "跨机协同"
 
-#: crates/toolbox-ui/ui/main.slint:476 crates/toolbox-ui/ui/main.slint:769
+#: crates/toolbox-ui/ui/main.slint:481 crates/toolbox-ui/ui/main.slint:779
 msgctxt "ui.navigation.status"
 msgid "Status & about"
 msgstr "运行状态"
 
-#: crates/toolbox-ui/ui/main.slint:479
+#: crates/toolbox-ui/ui/main.slint:484
 msgctxt "ui.page.overview_description"
 msgid "Quick launch, live status, and active global shortcuts."
 msgstr "快捷启动工具、实时运行状态与全局快捷键总览。"
 
-#: crates/toolbox-ui/ui/main.slint:480
+#: crates/toolbox-ui/ui/main.slint:485
 msgctxt "ui.page.projects_description"
 msgid "Pick up where you left off in VS Code."
 msgstr "继续上次的工作，快速回到你的项目。"
 
-#: crates/toolbox-ui/ui/main.slint:481
+#: crates/toolbox-ui/ui/main.slint:486
 msgctxt "ui.page.windows_description"
 msgid "Your everyday apps, one shortcut away."
 msgstr "一个快捷键，启动、切回或收起常用应用。"
 
-#: crates/toolbox-ui/ui/main.slint:482
+#: crates/toolbox-ui/ui/main.slint:487
 msgctxt "ui.page.settings_description"
 msgid "Appearance, global shortcuts, and configuration backup."
 msgstr "外观主题、全局快捷键总表与配置导入导出。"
 
-#: crates/toolbox-ui/ui/main.slint:483
+#: crates/toolbox-ui/ui/main.slint:488
 msgctxt "ui.page.skills_description"
 msgid "Manage skills across your agents and keep them up to date."
 msgstr "统一管理各个 Agent 的技能，并保持每天更新。"
 
-#: crates/toolbox-ui/ui/main.slint:484
+#: crates/toolbox-ui/ui/main.slint:489
 msgctxt "ui.page.link_description"
 msgid "Share keyboard, mouse and clipboard across Linux, Windows and macOS over Noise."
 msgstr "基于 Noise 加密通道，在 Linux、Windows 与 macOS 之间共享键鼠与剪贴板。"
 
-#: crates/toolbox-ui/ui/main.slint:485
+#: crates/toolbox-ui/ui/main.slint:490
 msgctxt "ui.page.screenshot_description"
 msgid "Live-desktop capture, vector annotations, offline OCR & QR, and always-on-top pins."
 msgstr "不冻结屏幕实时框选、矢量标注、离线文字与二维码识别，以及多窗口贴图置顶。"
 
-#: crates/toolbox-ui/ui/main.slint:486
+#: crates/toolbox-ui/ui/main.slint:491
 msgctxt "ui.page.emoji_description"
 msgid "Offline emoji search with pinyin, :shortcode:, aliases, and optional local semantic ranking."
 msgstr "支持中英文、拼音、:shortcode:、别名与可选离线语义模型的智能表情检索。"
 
-#: crates/toolbox-ui/ui/main.slint:487
+#: crates/toolbox-ui/ui/main.slint:492
 msgctxt "ui.page.memos_description"
 msgid "Save frequently used text, code snippets, and images for instant search and one-key paste."
 msgstr "收藏常用文本、代码片段与图片，支持拼音检索与一键快贴。"
 
-#: crates/toolbox-ui/ui/main.slint:488
+#: crates/toolbox-ui/ui/main.slint:493
 msgctxt "ui.page.devtools_description"
 msgid "13 offline developer utilities with pinyin search and smart clipboard detection."
 msgstr "13 项离线开发者高频工具，支持拼音检索与剪贴板智能探测。"
 
-#: crates/toolbox-ui/ui/main.slint:489
+#: crates/toolbox-ui/ui/main.slint:494
 msgctxt "ui.page.status_description"
 msgid "Check device capabilities, backend health, and technical diagnostics."
 msgstr "查看本机桌面能力、后端运行状态与技术诊断详情。"
 
-#: crates/toolbox-ui/ui/main.slint:716
+#: crates/toolbox-ui/ui/main.slint:726
 msgctxt "ui.sidebar.quick_jump"
 msgid "Quick jump…"
 msgstr "快速跳转…"
 
-#: crates/toolbox-ui/ui/main.slint:732
+#: crates/toolbox-ui/ui/main.slint:742
 msgctxt "ui.sidebar.quick_jump_tip"
 msgid "Open command palette"
 msgstr "打开命令面板"
 
-#: crates/toolbox-ui/ui/main.slint:748
+#: crates/toolbox-ui/ui/main.slint:758
 msgctxt "ui.nav.group_launch"
 msgid "LAUNCH"
 msgstr "效率启动"
 
-#: crates/toolbox-ui/ui/main.slint:755
+#: crates/toolbox-ui/ui/main.slint:765
 msgctxt "ui.nav.group_create"
 msgid "CREATE & DEV"
 msgstr "创作与研发"
 
-#: crates/toolbox-ui/ui/main.slint:761
+#: crates/toolbox-ui/ui/main.slint:771
 msgctxt "ui.nav.group_connect"
 msgid "CONNECT"
 msgstr "跨机互联"
 
-#: crates/toolbox-ui/ui/main.slint:780
+#: crates/toolbox-ui/ui/main.slint:790
 msgctxt "ui.main.on_your_device"
 msgid "On your device"
 msgstr "本地运行"
 
-#: crates/toolbox-ui/ui/main.slint:874
+#: crates/toolbox-ui/ui/main.slint:884
 msgctxt "ui.main.search_projects_by_name_or_path"
 msgid "Search projects by name or path…"
 msgstr "搜索项目名称或路径…"
 
-#: crates/toolbox-ui/ui/main.slint:889
+#: crates/toolbox-ui/ui/main.slint:899
 msgctxt "ui.main.recently_opened"
 msgid "RECENTLY OPENED"
 msgstr "最近访问"
 
-#: crates/toolbox-ui/ui/main.slint:889
+#: crates/toolbox-ui/ui/main.slint:899
 msgctxt "ui.main.search_results"
 msgid "SEARCH RESULTS"
 msgstr "搜索结果"
 
-#: crates/toolbox-ui/ui/main.slint:892 crates/toolbox-ui/ui/skills.slint:458
+#: crates/toolbox-ui/ui/main.slint:902 crates/toolbox-ui/ui/skills.slint:458
 msgctxt "ui.action.refresh"
 msgid "Refresh"
 msgstr "刷新"
 
-#: crates/toolbox-ui/ui/main.slint:957
+#: crates/toolbox-ui/ui/main.slint:967
 msgctxt "ui.main.connecting_to_your_toolbox"
 msgid "Connecting to your toolbox"
 msgstr "正在连接工具箱"
 
-#: crates/toolbox-ui/ui/main.slint:957
+#: crates/toolbox-ui/ui/main.slint:967
 msgctxt "ui.main.loading_your_projects"
 msgid "Loading your projects"
 msgstr "正在读取最近项目"
 
-#: crates/toolbox-ui/ui/main.slint:957
+#: crates/toolbox-ui/ui/main.slint:967
 msgctxt "ui.main.your_next_project_starts_here"
 msgid "Your next project starts here"
 msgstr "从这里继续你的工作"
 
-#: crates/toolbox-ui/ui/main.slint:961
+#: crates/toolbox-ui/ui/main.slint:971
 msgctxt "ui.projects.enable_hint"
 msgid "Enable recent projects in Settings to get started."
 msgstr "在设置中启用最近项目，即可开始使用。"
 
-#: crates/toolbox-ui/ui/main.slint:961
+#: crates/toolbox-ui/ui/main.slint:971
 msgctxt "ui.projects.search_hint"
 msgid "Try a shorter name or part of a project path."
 msgstr "试试更短的名称，或输入项目路径的一部分。"
 
-#: crates/toolbox-ui/ui/main.slint:961
+#: crates/toolbox-ui/ui/main.slint:971
 msgctxt "ui.projects.empty_hint"
 msgid "Open a folder or workspace in VS Code, then refresh this list."
 msgstr "在 VS Code 中打开文件夹或工作区，刷新后就会出现在这里。"
 
-#: crates/toolbox-ui/ui/main.slint:984
+#: crates/toolbox-ui/ui/main.slint:994
 msgctxt "ui.main.updating"
 msgid "Updating…"
 msgstr "正在更新…"
 
-#: crates/toolbox-ui/ui/main.slint:984
+#: crates/toolbox-ui/ui/main.slint:994
 msgctxt "ui.main.vs_code_history_stored_locally"
 msgid "VS Code history · stored locally"
 msgstr "VS Code 历史记录 · 数据保留在本机"
 
-#: crates/toolbox-ui/ui/main.slint:1002
+#: crates/toolbox-ui/ui/main.slint:1012
 msgctxt "ui.main.opening"
 msgid "Opening…"
 msgstr "正在打开…"
 
-#: crates/toolbox-ui/ui/main.slint:1002
+#: crates/toolbox-ui/ui/main.slint:1012
 msgctxt "ui.main.open_in_vs_code"
 msgid "Open in VS Code"
 msgstr "在 VS Code 中打开"
 
-#: crates/toolbox-ui/ui/main.slint:1020
+#: crates/toolbox-ui/ui/main.slint:1030
 msgctxt "ui.profiles.disabled_hint"
 msgid "Window switching is turned off. Your app configurations are kept."
 msgstr "窗口切换已停用，应用配置仍会保留。"
 
-#: crates/toolbox-ui/ui/main.slint:1030 crates/toolbox-ui/ui/main.slint:1075
+#: crates/toolbox-ui/ui/main.slint:1040 crates/toolbox-ui/ui/main.slint:1085
 msgctxt "ui.main.add_application"
 msgid "Add application"
 msgstr "添加应用"
 
-#: crates/toolbox-ui/ui/main.slint:1033
+#: crates/toolbox-ui/ui/main.slint:1043
 msgctxt "ui.profiles.search"
 msgid "Find an app…"
 msgstr "查找应用…"
 
-#: crates/toolbox-ui/ui/main.slint:1039 crates/toolbox-ui/ui/main.slint:1045
+#: crates/toolbox-ui/ui/main.slint:1049 crates/toolbox-ui/ui/main.slint:1055
 msgctxt "ui.main.applications"
 msgid "APPLICATIONS"
 msgstr "应用列表"
 
-#: crates/toolbox-ui/ui/main.slint:1056
+#: crates/toolbox-ui/ui/main.slint:1066
 msgctxt "ui.profiles.no_matches"
 msgid "No matching apps. Try a name or shortcut."
 msgstr "没有匹配的应用，请尝试名称或快捷键。"
 
-#: crates/toolbox-ui/ui/main.slint:1056
+#: crates/toolbox-ui/ui/main.slint:1066
 msgctxt "ui.profiles.empty_hint"
 msgid "No applications yet. Add one to create your first shortcut."
 msgstr "还没有应用，添加一个常用应用开始使用。"
 
-#: crates/toolbox-ui/ui/main.slint:1073
+#: crates/toolbox-ui/ui/main.slint:1083
 msgctxt "ui.profiles.select_title"
 msgid "Choose an application"
 msgstr "选择一个应用"
 
-#: crates/toolbox-ui/ui/main.slint:1074
+#: crates/toolbox-ui/ui/main.slint:1084
 msgctxt "ui.profiles.select_hint"
 msgid "Select an app to edit its shortcut and window behavior, or add a new app."
 msgstr "选择应用来调整快捷键和窗口行为，或添加新应用。"
 
-#: crates/toolbox-ui/ui/main.slint:1083
+#: crates/toolbox-ui/ui/main.slint:1093
 msgctxt "ui.main.new_application"
 msgid "New application"
 msgstr "添加应用"
 
-#: crates/toolbox-ui/ui/main.slint:1084
+#: crates/toolbox-ui/ui/main.slint:1094
 msgctxt "ui.main.unsaved"
 msgid "Unsaved"
 msgstr "未保存"
 
-#: crates/toolbox-ui/ui/main.slint:1084
+#: crates/toolbox-ui/ui/main.slint:1094
 msgctxt "ui.main.saved"
 msgid "Saved"
 msgstr "已保存"
 
-#: crates/toolbox-ui/ui/main.slint:1086
+#: crates/toolbox-ui/ui/main.slint:1096
 msgctxt "ui.profiles.test_saved"
 msgid "Test saved"
 msgstr "测试已保存配置"
 
-#: crates/toolbox-ui/ui/main.slint:1090
+#: crates/toolbox-ui/ui/main.slint:1100
 msgctxt "ui.profiles.test_hint"
 msgid "Runs the saved app configuration. Unsaved changes stay in the editor."
 msgstr "按已保存的配置切换应用，编辑中的修改会保留。"
 
-#: crates/toolbox-ui/ui/main.slint:1090
+#: crates/toolbox-ui/ui/main.slint:1100
 msgctxt "ui.profiles.test_unavailable"
 msgid "Save and enable this app for the current operating system to test it."
 msgstr "保存并启用适用于当前系统的应用配置后，即可测试。"
 
-#: crates/toolbox-ui/ui/main.slint:1102 crates/toolbox-ui/ui/main.slint:1108
+#: crates/toolbox-ui/ui/main.slint:1112 crates/toolbox-ui/ui/main.slint:1118
 msgctxt "ui.profiles.program"
 msgid "Program"
 msgstr "启动程序"
 
-#: crates/toolbox-ui/ui/main.slint:1108 crates/toolbox-ui/ui/main.slint:1256
+#: crates/toolbox-ui/ui/main.slint:1118 crates/toolbox-ui/ui/main.slint:1266
 msgctxt "ui.main.choose_a_program"
 msgid "Choose a program…"
 msgstr "选择应用程序…"
 
-#: crates/toolbox-ui/ui/main.slint:1109 crates/toolbox-ui/ui/main.slint:1265
+#: crates/toolbox-ui/ui/main.slint:1119 crates/toolbox-ui/ui/main.slint:1275
 msgctxt "ui.action.browse"
 msgid "Browse"
 msgstr "浏览"
 
-#: crates/toolbox-ui/ui/main.slint:1117 crates/toolbox-ui/ui/main.slint:1118
+#: crates/toolbox-ui/ui/main.slint:1127 crates/toolbox-ui/ui/main.slint:1128
 msgctxt "ui.main.display_name"
 msgid "Display name"
 msgstr "显示名称"
 
-#: crates/toolbox-ui/ui/main.slint:1118
+#: crates/toolbox-ui/ui/main.slint:1128
 msgctxt "ui.main.e_g_vs_code"
 msgid "e.g. VS Code"
 msgstr "例如：VS Code"
 
-#: crates/toolbox-ui/ui/main.slint:1122 crates/toolbox-ui/ui/main.slint:1125
+#: crates/toolbox-ui/ui/main.slint:1132 crates/toolbox-ui/ui/main.slint:1135
 msgctxt "ui.main.shortcut_optional"
 msgid "Shortcut · optional"
 msgstr "快捷键 · 可留空"
 
-#: crates/toolbox-ui/ui/main.slint:1135
+#: crates/toolbox-ui/ui/main.slint:1145
 msgctxt "ui.shortcut.preparing"
 msgid "Preparing recorder…"
 msgstr "正在准备录制…"
 
-#: crates/toolbox-ui/ui/main.slint:1136
+#: crates/toolbox-ui/ui/main.slint:1146
 msgctxt "ui.shortcut.record_hint"
 msgid "Press a shortcut. Esc cancels; Backspace clears."
 msgstr "按下快捷键，Esc 取消，Backspace 清空。"
 
-#: crates/toolbox-ui/ui/main.slint:1139
+#: crates/toolbox-ui/ui/main.slint:1149
 msgctxt "ui.main.enable_this_application"
 msgid "Enable this application"
 msgstr "启用此应用"
 
-#: crates/toolbox-ui/ui/main.slint:1141
+#: crates/toolbox-ui/ui/main.slint:1151
 msgctxt "ui.profiles.window_behavior"
 msgid "Window behavior"
 msgstr "窗口行为"
 
-#: crates/toolbox-ui/ui/main.slint:1142
+#: crates/toolbox-ui/ui/main.slint:1152
 msgctxt "ui.quake.wezterm_enabled"
 msgid "Enable a dedicated WezTerm dropdown"
 msgstr "启用 WezTerm 独立下拉"
 
-#: crates/toolbox-ui/ui/main.slint:1142
+#: crates/toolbox-ui/ui/main.slint:1152
 msgctxt "ui.quake.enabled"
 msgid "Dock one window to the screen edge"
 msgstr "将一个应用窗口停靠到屏幕边缘"
 
-#: crates/toolbox-ui/ui/main.slint:1146
+#: crates/toolbox-ui/ui/main.slint:1156
 msgctxt "ui.profiles.maximize_new"
 msgid "Maximize newly launched windows only"
 msgstr "仅最大化新启动的窗口"
 
-#: crates/toolbox-ui/ui/main.slint:1147
+#: crates/toolbox-ui/ui/main.slint:1157
 msgctxt "ui.profiles.wrap_cycle"
 msgid "Wrap to the first window at the end"
 msgstr "循环到末尾后回到第一个窗口"
 
-#: crates/toolbox-ui/ui/main.slint:1152
+#: crates/toolbox-ui/ui/main.slint:1162
 msgctxt "ui.quake.wezterm_hint"
 msgid "Opens a dedicated window with your WezTerm shell, font and colors. Terminal tasks keep running while hidden."
 msgstr "打开独立窗口，沿用 WezTerm 的 shell、字体与配色。收起后终端任务继续运行。"
 
-#: crates/toolbox-ui/ui/main.slint:1152
+#: crates/toolbox-ui/ui/main.slint:1162
 msgctxt "ui.quake.toggle_hint"
 msgid "Summon the same window with your shortcut. Press again while it is active to hide it."
 msgstr "快捷键唤回同一个窗口；窗口在前台时再按一次即可收起。"
 
-#: crates/toolbox-ui/ui/main.slint:1156
+#: crates/toolbox-ui/ui/main.slint:1166
 msgctxt "ui.main.top_half"
 msgid "Top half"
 msgstr "顶部半屏"
 
-#: crates/toolbox-ui/ui/main.slint:1157
+#: crates/toolbox-ui/ui/main.slint:1167
 msgctxt "ui.main.right_side"
 msgid "Right side"
 msgstr "右侧边栏"
 
-#: crates/toolbox-ui/ui/main.slint:1158
+#: crates/toolbox-ui/ui/main.slint:1168
 msgctxt "ui.main.fill_screen"
 msgid "Fill screen"
 msgstr "铺满工作区"
 
-#: crates/toolbox-ui/ui/main.slint:1165
+#: crates/toolbox-ui/ui/main.slint:1175
 msgctxt "ui.main.screen_edge"
 msgid "Screen edge"
 msgstr "停靠边缘"
 
-#: crates/toolbox-ui/ui/main.slint:1176
+#: crates/toolbox-ui/ui/main.slint:1186
 msgctxt "ui.main.alignment"
 msgid "Alignment"
 msgstr "对齐位置"
 
-#: crates/toolbox-ui/ui/main.slint:1180
+#: crates/toolbox-ui/ui/main.slint:1190
 msgctxt "ui.quake.horizontal_alignment.center"
 msgid "Center"
 msgstr "居中"
 
-#: crates/toolbox-ui/ui/main.slint:1181
+#: crates/toolbox-ui/ui/main.slint:1191
 msgctxt "ui.quake.vertical_alignment.center"
 msgid "Center"
 msgstr "居中"
 
-#: crates/toolbox-ui/ui/main.slint:1192
+#: crates/toolbox-ui/ui/main.slint:1202
 msgctxt "ui.quake.width_percent"
 msgid "Width · % of work area"
 msgstr "宽度 · 工作区百分比"
 
-#: crates/toolbox-ui/ui/main.slint:1197
+#: crates/toolbox-ui/ui/main.slint:1207
 msgctxt "ui.quake.height_percent"
 msgid "Height · % of work area"
 msgstr "高度 · 工作区百分比"
 
-#: crates/toolbox-ui/ui/main.slint:1201
+#: crates/toolbox-ui/ui/main.slint:1211
 msgctxt "ui.main.show_on_display"
 msgid "Show on display"
 msgstr "唤出位置"
 
-#: crates/toolbox-ui/ui/main.slint:1203
+#: crates/toolbox-ui/ui/main.slint:1213
 msgctxt "ui.quake.always_on_top"
 msgid "Keep on top while shown"
 msgstr "显示时保持置顶"
 
-#: crates/toolbox-ui/ui/main.slint:1204
+#: crates/toolbox-ui/ui/main.slint:1214
 msgctxt "ui.quake.hide_on_blur"
 msgid "Hide when focus leaves · Windows"
 msgstr "失去焦点时自动收起 · Windows"
 
-#: crates/toolbox-ui/ui/main.slint:1205
+#: crates/toolbox-ui/ui/main.slint:1215
 msgctxt "ui.quake.macos_hint"
 msgid "macOS supports placement through Accessibility. Keep-on-top and auto-hide are unavailable."
 msgstr "macOS 通过辅助功能定位窗口；暂不支持置顶和失焦收起。"
 
-#: crates/toolbox-ui/ui/main.slint:1205
+#: crates/toolbox-ui/ui/main.slint:1215
 msgctxt "ui.quake.linux_hint"
 msgid "Requires an X11 / EWMH desktop. Auto-hide is currently available on Windows only."
 msgstr "需要 X11 / EWMH 桌面。失焦自动收起目前仅支持 Windows。"
 
-#: crates/toolbox-ui/ui/main.slint:1205
+#: crates/toolbox-ui/ui/main.slint:1215
 msgctxt "ui.quake.placement_hint"
 msgid "Uses the display work area, leaving room for the taskbar. Esc stays available to your app."
 msgstr "按显示器可用工作区定位，避开任务栏；Esc 保留给目标应用。"
 
-#: crates/toolbox-ui/ui/main.slint:1210
+#: crates/toolbox-ui/ui/main.slint:1220
 msgctxt "ui.profiles.hide_advanced"
 msgid "Hide advanced options"
 msgstr "收起高级选项"
 
-#: crates/toolbox-ui/ui/main.slint:1210
+#: crates/toolbox-ui/ui/main.slint:1220
 msgctxt "ui.profiles.show_advanced"
 msgid "Advanced options"
 msgstr "高级选项"
 
-#: crates/toolbox-ui/ui/main.slint:1228
+#: crates/toolbox-ui/ui/main.slint:1238
 msgctxt "ui.profiles.advanced_hint"
 msgid "Adjust matching rules and launch alternatives when automatic suggestions do not fit your app."
 msgstr "自动建议不适用时，可调整匹配规则和备用启动方式。"
 
-#: crates/toolbox-ui/ui/main.slint:1233 crates/toolbox-ui/ui/main.slint:1234
+#: crates/toolbox-ui/ui/main.slint:1243 crates/toolbox-ui/ui/main.slint:1244
 msgctxt "ui.main.application_id"
 msgid "Application ID"
 msgstr "应用标识"
 
-#: crates/toolbox-ui/ui/main.slint:1238
+#: crates/toolbox-ui/ui/main.slint:1248
 msgctxt "ui.main.platform"
 msgid "Platform"
 msgstr "适用系统"
 
-#: crates/toolbox-ui/ui/main.slint:1243 crates/toolbox-ui/ui/main.slint:1244
+#: crates/toolbox-ui/ui/main.slint:1253 crates/toolbox-ui/ui/main.slint:1254
 msgctxt "ui.main.window_match"
 msgid "Window match"
 msgstr "窗口匹配"
 
-#: crates/toolbox-ui/ui/main.slint:1248
+#: crates/toolbox-ui/ui/main.slint:1258
 msgctxt "ui.main.launch_options"
 msgid "LAUNCH OPTIONS"
 msgstr "启动方式"
 
-#: crates/toolbox-ui/ui/main.slint:1249
+#: crates/toolbox-ui/ui/main.slint:1259
 msgctxt "ui.launch_options.order_hint"
 msgid "If the app is closed, try these locations in order."
 msgstr "应用未运行时，按顺序尝试以下启动候选。"
 
-#: crates/toolbox-ui/ui/main.slint:1253
+#: crates/toolbox-ui/ui/main.slint:1263
 msgctxt "ui.main.add_candidate"
 msgid "Add candidate"
 msgstr "添加启动候选"
 
-#: crates/toolbox-ui/ui/main.slint:1254
+#: crates/toolbox-ui/ui/main.slint:1264
 msgctxt "ui.main.remove_candidate"
 msgid "Remove candidate"
 msgstr "移除启动候选"
 
-#: crates/toolbox-ui/ui/main.slint:1257 crates/toolbox-ui/ui/main.slint:1258
+#: crates/toolbox-ui/ui/main.slint:1267 crates/toolbox-ui/ui/main.slint:1268
 msgctxt "ui.main.arguments_json_array"
 msgid "Arguments · JSON array"
 msgstr "启动参数 · JSON 数组"
 
-#: crates/toolbox-ui/ui/main.slint:1259
+#: crates/toolbox-ui/ui/main.slint:1269
 msgctxt "ui.launch_options.arguments_hint"
 msgid "Use [] for no arguments; each argument is a quoted string."
 msgstr "无参数时填写 []；每个参数用双引号包裹。"
 
-#: crates/toolbox-ui/ui/main.slint:1261
+#: crates/toolbox-ui/ui/main.slint:1271
 msgctxt "ui.main.working_directory_optional"
 msgid "Working directory · optional"
 msgstr "工作目录 · 可留空"
 
-#: crates/toolbox-ui/ui/main.slint:1264
+#: crates/toolbox-ui/ui/main.slint:1274
 msgctxt "ui.main.default_directory"
 msgid "Default directory"
 msgstr "默认目录"
 
-#: crates/toolbox-ui/ui/main.slint:1274
+#: crates/toolbox-ui/ui/main.slint:1284
 msgctxt "ui.action.delete"
 msgid "Delete"
 msgstr "删除"
 
-#: crates/toolbox-ui/ui/main.slint:1276 crates/toolbox-ui/ui/main.slint:1608
+#: crates/toolbox-ui/ui/main.slint:1286 crates/toolbox-ui/ui/main.slint:1630
 msgctxt "ui.action.discard"
 msgid "Discard"
 msgstr "撤销修改"
 
-#: crates/toolbox-ui/ui/main.slint:1276
+#: crates/toolbox-ui/ui/main.slint:1286
 msgctxt "ui.profiles.close_details"
 msgid "Close"
 msgstr "关闭详情"
 
-#: crates/toolbox-ui/ui/main.slint:1277 crates/toolbox-ui/ui/main.slint:1609
+#: crates/toolbox-ui/ui/main.slint:1287 crates/toolbox-ui/ui/main.slint:1631
 msgctxt "ui.status.saving"
 msgid "Saving…"
 msgstr "保存中…"
 
-#: crates/toolbox-ui/ui/main.slint:1277
+#: crates/toolbox-ui/ui/main.slint:1287
 msgctxt "ui.main.save_app"
 msgid "Save app"
 msgstr "保存应用"
 
-#: crates/toolbox-ui/ui/main.slint:1528
+#: crates/toolbox-ui/ui/main.slint:1550
 msgctxt "ui.main.device_capabilities"
 msgid "DEVICE CAPABILITIES"
 msgstr "设备能力"
 
-#: crates/toolbox-ui/ui/main.slint:1531
+#: crates/toolbox-ui/ui/main.slint:1553
 msgctxt "ui.main.checking"
 msgid "Checking…"
 msgstr "检查中…"
 
-#: crates/toolbox-ui/ui/main.slint:1531
+#: crates/toolbox-ui/ui/main.slint:1553
 msgctxt "ui.main.check_again"
 msgid "Check again"
 msgstr "重新检查"
 
-#: crates/toolbox-ui/ui/main.slint:1535
+#: crates/toolbox-ui/ui/main.slint:1557
 msgctxt "ui.main.window_control"
 msgid "Window control"
 msgstr "窗口控制"
 
-#: crates/toolbox-ui/ui/main.slint:1535 crates/toolbox-ui/ui/main.slint:1536
+#: crates/toolbox-ui/ui/main.slint:1557 crates/toolbox-ui/ui/main.slint:1558
 msgctxt "ui.status.unchecked"
 msgid "Unchecked"
 msgstr "尚未确认"
 
-#: crates/toolbox-ui/ui/main.slint:1536
+#: crates/toolbox-ui/ui/main.slint:1558
 msgctxt "ui.main.global_shortcuts"
 msgid "Global shortcuts"
 msgstr "全局快捷键"
 
-#: crates/toolbox-ui/ui/main.slint:1537
+#: crates/toolbox-ui/ui/main.slint:1559
 msgctxt "ui.main.system_tray"
 msgid "System tray"
 msgstr "系统托盘"
 
-#: crates/toolbox-ui/ui/main.slint:1547
+#: crates/toolbox-ui/ui/main.slint:1569
 msgctxt "ui.main.last_action"
 msgid "LAST ACTION"
 msgstr "最近操作"
 
-#: crates/toolbox-ui/ui/main.slint:1548
+#: crates/toolbox-ui/ui/main.slint:1570
 msgctxt "ui.main.no_actions_recorded_yet"
 msgid "No actions recorded yet."
 msgstr "暂无操作记录。"
 
-#: crates/toolbox-ui/ui/main.slint:1555
+#: crates/toolbox-ui/ui/main.slint:1577
 msgctxt "ui.main.needs_your_attention"
 msgid "Needs your attention"
 msgstr "需要留意"
 
-#: crates/toolbox-ui/ui/main.slint:1563
+#: crates/toolbox-ui/ui/main.slint:1585
 msgctxt "ui.main.last_interface_error"
 msgid "Last interface error"
 msgstr "最近一次界面错误"
 
-#: crates/toolbox-ui/ui/main.slint:1568
+#: crates/toolbox-ui/ui/main.slint:1590
 msgctxt "ui.main.hide_technical_details"
 msgid "Hide technical details"
 msgstr "收起技术详情"
 
-#: crates/toolbox-ui/ui/main.slint:1568
+#: crates/toolbox-ui/ui/main.slint:1590
 msgctxt "ui.main.show_technical_details"
 msgid "Show technical details"
 msgstr "查看技术详情"
 
-#: crates/toolbox-ui/ui/main.slint:1587
+#: crates/toolbox-ui/ui/main.slint:1609
 msgctxt "ui.about.description"
 msgid "An independent, local-first personal toolbox."
 msgstr "独立运行的个人工具箱，专注本地日常工作。"
 
-#: crates/toolbox-ui/ui/main.slint:1590
+#: crates/toolbox-ui/ui/main.slint:1612
 msgctxt "ui.main.project_licenses"
 msgid "Project & licenses"
 msgstr "项目与许可证"
 
-#: crates/toolbox-ui/ui/main.slint:1591
+#: crates/toolbox-ui/ui/main.slint:1613
 msgctxt "ui.main.slint_website"
 msgid "Slint website"
 msgstr "Slint 网站"
 
-#: crates/toolbox-ui/ui/main.slint:1607
+#: crates/toolbox-ui/ui/main.slint:1629
 msgctxt "ui.main.you_have_unsaved_changes"
 msgid "You have unsaved changes"
 msgstr "有尚未保存的修改"
 
-#: crates/toolbox-ui/ui/main.slint:1609
+#: crates/toolbox-ui/ui/main.slint:1631
 msgctxt "ui.main.save_settings"
 msgid "Save settings"
 msgstr "保存设置"
 
-#: crates/toolbox-ui/ui/main.slint:1623 crates/toolbox-ui/ui/skills.slint:652
+#: crates/toolbox-ui/ui/main.slint:1645 crates/toolbox-ui/ui/skills.slint:652
 msgctxt "ui.action.details"
 msgid "Details"
 msgstr "查看详情"
 
-#: crates/toolbox-ui/ui/main.slint:1656
+#: crates/toolbox-ui/ui/main.slint:1678
 msgctxt "ui.main.review_your_import"
 msgid "Review your import"
 msgstr "确认导入内容"
 
-#: crates/toolbox-ui/ui/main.slint:1657
+#: crates/toolbox-ui/ui/main.slint:1679
 msgctxt "ui.import.review_hint"
 msgid "Review the applications below before applying changes."
 msgstr "先检查应用和设置，再选择如何应用。"
 
-#: crates/toolbox-ui/ui/main.slint:1660
+#: crates/toolbox-ui/ui/main.slint:1682
 msgctxt "ui.import.merge_hint"
 msgid "Merge replaces matching app IDs and keeps current settings. Replace all applies both apps and settings from this JSON backup. No application is launched."
 msgstr "「合并应用」按 ID 更新同名应用并保留当前设置；「替换全部配置」会同时应用此 JSON 备份中的所有应用与设置。整个过程不会启动任何程序。"
 
-#: crates/toolbox-ui/ui/main.slint:1664
+#: crates/toolbox-ui/ui/main.slint:1686
 msgctxt "ui.action.cancel"
 msgid "Cancel"
 msgstr "取消"
 
-#: crates/toolbox-ui/ui/main.slint:1666
+#: crates/toolbox-ui/ui/main.slint:1688
 msgctxt "ui.main.replace_all"
 msgid "Replace all"
 msgstr "替换全部配置"
 
-#: crates/toolbox-ui/ui/main.slint:1667
+#: crates/toolbox-ui/ui/main.slint:1689
 msgctxt "ui.main.merge_apps"
 msgid "Merge apps"
 msgstr "合并应用"
 
-#: crates/toolbox-ui/ui/main.slint:1715
+#: crates/toolbox-ui/ui/main.slint:1737
 msgctxt "ui.dialog.file_chooser_hint"
 msgid "Continue in the file chooser"
 msgstr "请在文件选择窗口中继续"
@@ -2435,272 +2435,282 @@ msgctxt "ui.screenshot.copy_all_text"
 msgid "Copy text"
 msgstr "复制文字"
 
-#: crates/toolbox-ui/ui/settings-page.slint:39
+#: crates/toolbox-ui/ui/settings-page.slint:41
 msgctxt "ui.shortcut.cancel_recording"
 msgid "Cancel"
 msgstr "取消"
 
-#: crates/toolbox-ui/ui/settings-page.slint:40
+#: crates/toolbox-ui/ui/settings-page.slint:42
 msgctxt "ui.shortcut.record"
 msgid "Record"
 msgstr "录入"
 
-#: crates/toolbox-ui/ui/settings-page.slint:176
+#: crates/toolbox-ui/ui/settings-page.slint:181
 msgctxt "ui.settings.tab_general"
 msgid "General & Appearance"
 msgstr "通用与外观"
 
-#: crates/toolbox-ui/ui/settings-page.slint:177
+#: crates/toolbox-ui/ui/settings-page.slint:182
 msgctxt "ui.settings.tab_shortcuts"
 msgid "Global Shortcuts"
 msgstr "全局快捷键"
 
-#: crates/toolbox-ui/ui/settings-page.slint:178
+#: crates/toolbox-ui/ui/settings-page.slint:183
 msgctxt "ui.settings.tab_backup"
 msgid "Config & Backup"
 msgstr "配置与备份"
 
-#: crates/toolbox-ui/ui/settings-page.slint:210
+#: crates/toolbox-ui/ui/settings-page.slint:215
 msgctxt "ui.settings.appearance_heading"
 msgid "Appearance & Language"
 msgstr "外观与语言"
 
-#: crates/toolbox-ui/ui/settings-page.slint:211
+#: crates/toolbox-ui/ui/settings-page.slint:216
 msgctxt "ui.settings.appearance_desc"
 msgid "Changes preview and save automatically across all windows."
 msgstr "所有窗口同步实时预览并自动保存。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:217
+#: crates/toolbox-ui/ui/settings-page.slint:222
 msgctxt "ui.main.language"
 msgid "Language"
 msgstr "界面语言"
 
-#: crates/toolbox-ui/ui/settings-page.slint:218
+#: crates/toolbox-ui/ui/settings-page.slint:223
 msgctxt "ui.settings.language_instant_hint"
 msgid "Applies immediately across menus, tray, and floating panels."
 msgstr "立即生效于主界面、系统托盘与各独立浮窗。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:232
+#: crates/toolbox-ui/ui/settings-page.slint:237
 msgctxt "ui.main.choose_your_theme"
 msgid "Choose your theme"
 msgstr "选择界面主题"
 
-#: crates/toolbox-ui/ui/settings-page.slint:242
+#: crates/toolbox-ui/ui/settings-page.slint:247
 msgctxt "ui.settings.accent_title"
 msgid "Accent color"
 msgstr "强调色"
 
-#: crates/toolbox-ui/ui/settings-page.slint:243
+#: crates/toolbox-ui/ui/settings-page.slint:248
 msgctxt "ui.settings.accent_hint"
 msgid "Choose the highlight tone used across buttons, active states and indicators."
 msgstr "控制按钮、激活项与状态指示器的主题高亮色。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:247
+#: crates/toolbox-ui/ui/settings-page.slint:252
 msgctxt "ui.settings.accent_indigo"
 msgid "Indigo"
 msgstr "靛蓝"
 
-#: crates/toolbox-ui/ui/settings-page.slint:248
+#: crates/toolbox-ui/ui/settings-page.slint:253
 msgctxt "ui.settings.accent_blue"
 msgid "Blue"
 msgstr "电光蓝"
 
-#: crates/toolbox-ui/ui/settings-page.slint:249
+#: crates/toolbox-ui/ui/settings-page.slint:254
 msgctxt "ui.settings.accent_emerald"
 msgid "Emerald"
 msgstr "翡翠绿"
 
-#: crates/toolbox-ui/ui/settings-page.slint:250
+#: crates/toolbox-ui/ui/settings-page.slint:255
 msgctxt "ui.settings.accent_amber"
 msgid "Amber"
 msgstr "琥珀橙"
 
-#: crates/toolbox-ui/ui/settings-page.slint:251
+#: crates/toolbox-ui/ui/settings-page.slint:256
 msgctxt "ui.settings.accent_rose"
 msgid "Rose"
 msgstr "质感玫红"
 
-#: crates/toolbox-ui/ui/settings-page.slint:252
+#: crates/toolbox-ui/ui/settings-page.slint:257
 msgctxt "ui.settings.accent_mono"
 msgid "Monochrome"
 msgstr "极简石墨"
 
-#: crates/toolbox-ui/ui/settings-page.slint:259
+#: crates/toolbox-ui/ui/settings-page.slint:264
 msgctxt "ui.settings.density_title"
 msgid "Interface density"
 msgstr "界面密度"
 
-#: crates/toolbox-ui/ui/settings-page.slint:260
+#: crates/toolbox-ui/ui/settings-page.slint:265
 msgctxt "ui.settings.density_hint"
 msgid "Compact mode trims row padding and control height to show more content at once."
 msgstr "紧凑模式会收窄行间距与控件高度，在同屏内展示更多信息。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:263
+#: crates/toolbox-ui/ui/settings-page.slint:268
 msgctxt "ui.settings.density_comfortable"
 msgid "Comfortable"
 msgstr "舒适"
 
-#: crates/toolbox-ui/ui/settings-page.slint:264
+#: crates/toolbox-ui/ui/settings-page.slint:269
 msgctxt "ui.settings.density_compact"
 msgid "Compact"
 msgstr "紧凑"
 
-#: crates/toolbox-ui/ui/settings-page.slint:274
+#: crates/toolbox-ui/ui/settings-page.slint:279
 msgctxt "ui.settings.system_heading"
 msgid "Startup, Memory & Paths"
 msgstr "启动、内存与路径"
 
-#: crates/toolbox-ui/ui/settings-page.slint:275
+#: crates/toolbox-ui/ui/settings-page.slint:280
 msgctxt "ui.settings.system_desc"
 msgid "Control resident startup, idle UI unloading, and VS Code detection."
 msgstr "控制登录自启、界面空闲释放时长及 VS Code 路径。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:281
+#: crates/toolbox-ui/ui/settings-page.slint:286
 msgctxt "ui.main.launch_at_sign_in"
 msgid "Launch at sign-in"
 msgstr "登录时启动"
 
-#: crates/toolbox-ui/ui/settings-page.slint:282
+#: crates/toolbox-ui/ui/settings-page.slint:287
 msgctxt "ui.settings.autostart_hint"
 msgid "Keep your shortcuts ready when you sign in."
 msgstr "登录系统后，让快捷键随时可用。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:287
+#: crates/toolbox-ui/ui/settings-page.slint:292
 msgctxt "ui.settings.cache_title"
 msgid "Keep the hidden launcher ready · seconds"
 msgstr "收起后保留界面 · 秒"
 
-#: crates/toolbox-ui/ui/settings-page.slint:288
+#: crates/toolbox-ui/ui/settings-page.slint:293
 msgctxt "ui.settings.cache_hint"
 msgid "0 uses less memory. A short delay reopens faster; closing the window releases it immediately."
 msgstr "0 可节省内存，短暂保留可加快再次唤起；主动关闭时立即释放。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:310
+#: crates/toolbox-ui/ui/settings-page.slint:315
 msgctxt "ui.main.vs_code_location"
 msgid "VS Code location"
 msgstr "VS Code 路径"
 
-#: crates/toolbox-ui/ui/settings-page.slint:311
+#: crates/toolbox-ui/ui/settings-page.slint:316
 msgctxt "ui.settings.code_path_hint"
 msgid "Leave empty to locate VS Code automatically."
 msgstr "留空时自动查找；也可以指定可执行文件。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:317
+#: crates/toolbox-ui/ui/settings-page.slint:322
 msgctxt "ui.main.automatically_detect"
 msgid "Automatically detect"
 msgstr "自动查找"
 
-#: crates/toolbox-ui/ui/settings-page.slint:345
+#: crates/toolbox-ui/ui/settings-page.slint:350
 msgctxt "ui.settings.shortcuts_heading"
 msgid "Global Shortcuts Registry"
 msgstr "全局快捷键总表"
 
-#: crates/toolbox-ui/ui/settings-page.slint:346
+#: crates/toolbox-ui/ui/settings-page.slint:351
 msgctxt "ui.settings.shortcuts_desc"
 msgid "View and edit every module shortcut in one place. Conflicts across modules and apps are detected automatically."
 msgstr "在一处集中查看和录制全部模块热键，跨模块与应用热键冲突会自动标出。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:353
+#: crates/toolbox-ui/ui/settings-page.slint:358
 msgctxt "ui.settings.projects_switch_hint"
 msgid "Turning this off also releases the panel shortcut."
 msgstr "关闭后同时释放面板快捷键。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:367
+#: crates/toolbox-ui/ui/settings-page.slint:372
 msgctxt "ui.settings.screenshot_enable_hint"
 msgid "Turning this off releases the global screenshot shortcut."
 msgstr "关闭后会同时释放全局截图快捷键。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:381
+#: crates/toolbox-ui/ui/settings-page.slint:386
 msgctxt "ui.settings.emoji_enable_hint"
 msgid "Turning this off releases the global Emoji picker shortcut."
 msgstr "关闭后会释放全局 Emoji 浮窗快捷键。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:395
+#: crates/toolbox-ui/ui/settings-page.slint:400
 msgctxt "ui.settings.memos_enable_hint"
 msgid "Turning this off releases the global memo panel shortcut and pauses background Git sync."
 msgstr "关闭后会释放备忘快贴全局快捷键并暂停后台 Git 同步。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:409
+#: crates/toolbox-ui/ui/settings-page.slint:414
 msgctxt "ui.settings.devtools_enable_hint"
 msgid "Turning this off releases the global DevTools shortcut. You can still open DevTools from the tray or CLI."
 msgstr "关闭后会释放开发工具箱全局快捷键；仍可通过托盘或命令行打开。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:427
+#: crates/toolbox-ui/ui/settings-page.slint:432
 msgctxt "ui.main.enable_window_switcher"
 msgid "Enable window switcher"
 msgstr "启用窗口切换"
 
-#: crates/toolbox-ui/ui/settings-page.slint:428
+#: crates/toolbox-ui/ui/settings-page.slint:433
 msgctxt "ui.settings.windows_switch_hint"
 msgid "Turning this off releases every app shortcut and keeps their settings."
 msgstr "关闭后释放所有应用快捷键，应用配置保留。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:433
+#: crates/toolbox-ui/ui/settings-page.slint:438
 msgctxt "ui.settings.manage_apps_count"
 msgid "Manage apps ({0})"
 msgstr "管理应用 ({0})"
 
-#: crates/toolbox-ui/ui/settings-page.slint:447
+#: crates/toolbox-ui/ui/settings-page.slint:452
 msgctxt "ui.settings.link_hotkeys_row"
 msgid "Cross-machine KVM hotkeys"
 msgstr "跨机协同 KVM 快捷键"
 
-#: crates/toolbox-ui/ui/settings-page.slint:448
+#: crates/toolbox-ui/ui/settings-page.slint:453
 msgctxt "ui.settings.link_hotkeys_row_hint"
 msgid "Lock to screen and emergency escape keys are configured under Cross-machine link."
 msgstr "锁定屏幕、轮换设备与紧急收回热键请在「跨机协同」页配置。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:454
+#: crates/toolbox-ui/ui/settings-page.slint:459
 msgctxt "ui.settings.open_link_page"
 msgid "Open cross-machine link"
 msgstr "打开跨机协同"
 
-#: crates/toolbox-ui/ui/settings-page.slint:470
+#: crates/toolbox-ui/ui/settings-page.slint:469
+msgctxt "ui.settings.devtools_tools_row"
+msgid "DevTools tool shortcuts"
+msgstr "开发工具单项快捷键"
+
+#: crates/toolbox-ui/ui/settings-page.slint:473
+msgctxt "ui.settings.configure_devtools_tools"
+msgid "Configure tools ({0})"
+msgstr "配置工具快捷键（{0}）"
+
+#: crates/toolbox-ui/ui/settings-page.slint:488
 msgctxt "ui.settings.category.configuration"
 msgid "Configuration file"
 msgstr "配置文件"
 
-#: crates/toolbox-ui/ui/settings-page.slint:471
+#: crates/toolbox-ui/ui/settings-page.slint:489
 msgctxt "ui.settings.import_export_hint"
 msgid "Import a Sean Toolbox JSON backup with a preview. Export backs up the configuration currently in use."
 msgstr "导入 Sean Toolbox JSON 备份并预览后再应用；导出当前已生效的配置以备份。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:477
+#: crates/toolbox-ui/ui/settings-page.slint:495
 msgctxt "ui.settings.import_title"
 msgid "Import configuration"
 msgstr "导入配置"
 
-#: crates/toolbox-ui/ui/settings-page.slint:478
+#: crates/toolbox-ui/ui/settings-page.slint:496
 msgctxt "ui.settings.import_desc"
 msgid "Preview and merge apps or replace all settings from a Sean Toolbox JSON backup."
 msgstr "预览并从 Sean Toolbox JSON 备份中合并应用或全部替换配置。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:479
+#: crates/toolbox-ui/ui/settings-page.slint:497
 msgctxt "ui.main.import"
 msgid "Import…"
 msgstr "导入配置"
 
-#: crates/toolbox-ui/ui/settings-page.slint:483
+#: crates/toolbox-ui/ui/settings-page.slint:501
 msgctxt "ui.settings.export_title"
 msgid "Export backup"
 msgstr "导出备份"
 
-#: crates/toolbox-ui/ui/settings-page.slint:484
+#: crates/toolbox-ui/ui/settings-page.slint:502
 msgctxt "ui.settings.export_desc"
 msgid "Write the currently active configuration to a portable JSON file."
 msgstr "将当前生效的配置导出为可迁移的 JSON 文件。"
 
-#: crates/toolbox-ui/ui/settings-page.slint:485
+#: crates/toolbox-ui/ui/settings-page.slint:503
 msgctxt "ui.main.export_json"
 msgid "Export JSON…"
 msgstr "导出 JSON"
 
-#: crates/toolbox-ui/ui/settings-page.slint:489
+#: crates/toolbox-ui/ui/settings-page.slint:507
 msgctxt "ui.main.reload_saved"
 msgid "Reload saved"
 msgstr "重新载入"
 
-#: crates/toolbox-ui/ui/settings-page.slint:490
+#: crates/toolbox-ui/ui/settings-page.slint:508
 msgctxt "ui.settings.reload_desc"
 msgid "Re-read config.json from the resident host and discard unapplied drafts."
 msgstr "从常驻宿主重新读取磁盘中的 config.json，并放弃未保存草稿。"
@@ -3125,527 +3135,547 @@ msgctxt "ui.action.confirm_uninstall"
 msgid "Uninstall..."
 msgstr "卸载…"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:106
+#: crates/toolbox-ui/ui/workspace-pages.slint:115
 msgctxt "ui.screenshot.tab_capture"
 msgid "Capture & Save"
 msgstr "捕获与保存"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:107
+#: crates/toolbox-ui/ui/workspace-pages.slint:116
 msgctxt "ui.screenshot.tab_ocr"
 msgid "Offline OCR Models"
 msgstr "离线 OCR 模型"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:117
+#: crates/toolbox-ui/ui/workspace-pages.slint:126
 msgctxt "ui.screenshot.open_save_dir"
 msgid "Open save folder"
 msgstr "打开保存目录"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:154
+#: crates/toolbox-ui/ui/workspace-pages.slint:163
 msgctxt "ui.settings.screenshot_enable"
 msgid "Enable screenshot"
 msgstr "启用截图功能"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:162
+#: crates/toolbox-ui/ui/workspace-pages.slint:171
 msgctxt "ui.settings.screenshot_shortcut"
 msgid "Screenshot shortcut"
 msgstr "截图快捷键"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:180
+#: crates/toolbox-ui/ui/workspace-pages.slint:189
 msgctxt "ui.settings.screenshot_save_dir"
 msgid "Quick-save folder"
 msgstr "快速保存目录"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:181
+#: crates/toolbox-ui/ui/workspace-pages.slint:190
 msgctxt "ui.settings.screenshot_save_dir_hint"
 msgid "Leave empty to save into your Pictures/Screenshots folder."
 msgstr "留空则默认保存到系统的 Pictures/Screenshots 目录。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:184
+#: crates/toolbox-ui/ui/workspace-pages.slint:193
 msgctxt "ui.settings.screenshot_default_dir"
 msgid "Default Screenshots folder"
 msgstr "默认截图目录"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:190
+#: crates/toolbox-ui/ui/workspace-pages.slint:199
 msgctxt "ui.settings.screenshot_format"
 msgid "Quick-save format"
 msgstr "快速保存格式"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:191
+#: crates/toolbox-ui/ui/workspace-pages.slint:200
 msgctxt "ui.settings.screenshot_format_hint"
 msgid "PNG keeps sharp text and UI edges; JPEG produces smaller files."
 msgstr "PNG 保留清晰文字与界面边缘；JPEG 文件体积更小。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:211
+#: crates/toolbox-ui/ui/workspace-pages.slint:220
 msgctxt "ui.screenshot.shortcuts_section"
 msgid "SHORTCUTS & WORKFLOW"
 msgstr "操作与快捷键速查"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:215
+#: crates/toolbox-ui/ui/workspace-pages.slint:224
 msgctxt "ui.screenshot.guide_select_title"
 msgid "Selection & fine-tuning"
 msgstr "选区与微调"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:216
+#: crates/toolbox-ui/ui/workspace-pages.slint:225
 msgctxt "ui.screenshot.guide_select_desc"
 msgid "Click to snap a window, drag to draw a custom region, Arrow keys nudge 1 px, Shift+Arrow resizes."
 msgstr "单击智能吸附窗口，拖拽自由框选；方向键逐像素移动，Shift+方向键微调宽高。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:222
+#: crates/toolbox-ui/ui/workspace-pages.slint:231
 msgctxt "ui.screenshot.guide_annotate_title"
 msgid "Annotations & color picker"
 msgstr "标注与取色"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:223
+#: crates/toolbox-ui/ui/workspace-pages.slint:232
 msgctxt "ui.screenshot.guide_annotate_desc"
 msgid "Keys 1–9 switch tools · Ctrl+Z / Ctrl+Y undo/redo · Delete removes selected · C copies pixel HEX."
 msgstr "数字键 1–9 切换标注工具 · Ctrl+Z / Ctrl+Y 撤销重做 · Delete 删除选中 · C 复制当前像素 HEX 色值。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:229
+#: crates/toolbox-ui/ui/workspace-pages.slint:238
 msgctxt "ui.screenshot.guide_ocr_pin_title"
 msgid "Offline OCR, QR & pin"
 msgstr "离线识别与贴图"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:230
+#: crates/toolbox-ui/ui/workspace-pages.slint:239
 msgctxt "ui.screenshot.guide_ocr_pin_desc"
 msgid "O opens the movable text & QR popup · P pins on top (wheel zooms, Ctrl+wheel sets opacity, double-click closes)."
 msgstr "O 弹出独立可拖动的文字与二维码识别窗 · P 贴图置顶（滚轮缩放，Ctrl+滚轮调透明度，双击关闭）。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:250
+#: crates/toolbox-ui/ui/workspace-pages.slint:259
 msgctxt "ui.settings.ocr_models_title"
 msgid "Offline OCR models"
 msgstr "离线 OCR 模型"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:251
+#: crates/toolbox-ui/ui/workspace-pages.slint:260
 msgctxt "ui.settings.ocr_models_desc"
 msgid "Choose the default recognition model. Multiple packs can coexist on disk and be switched in the OCR popup."
 msgstr "选择默认识别模型。多个模型包可在本地共存，并在 OCR 弹窗中临时切换。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:336
+#: crates/toolbox-ui/ui/workspace-pages.slint:345
 msgctxt "ui.settings.ocr_system_lang_title"
 msgid "System OCR language"
 msgstr "系统 OCR 语言"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:337
+#: crates/toolbox-ui/ui/workspace-pages.slint:346
 msgctxt "ui.settings.ocr_system_lang_desc"
 msgid "Follows Windows user profile languages by default, or pick an installed OCR pack."
 msgstr "默认跟随 Windows 系统语言，也可指定已安装的 OCR 语言包。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:351
+#: crates/toolbox-ui/ui/workspace-pages.slint:360
 msgctxt "ui.settings.ocr_doc_ori_title"
 msgid "Page orientation correction (0°/90°/180°/270°)"
 msgstr "页面方向纠偏（0°/90°/180°/270°）"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:371
+#: crates/toolbox-ui/ui/workspace-pages.slint:380
 msgctxt "ui.settings.ocr_textline_ori_title"
 msgid "Text-line orientation correction (0°/180°)"
 msgstr "文本行上下纠偏（0°/180°）"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:393
+#: crates/toolbox-ui/ui/workspace-pages.slint:402
 msgctxt "ui.settings.ocr_mirror"
 msgid "Model download mirror (optional)"
 msgstr "模型下载镜像（可选）"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:394
+#: crates/toolbox-ui/ui/workspace-pages.slint:403
 msgctxt "ui.settings.ocr_mirror_hint"
 msgid "Leave empty to use Hugging Face with automatic hf-mirror fallback."
 msgstr "留空则默认从 Hugging Face 下载，并自动回退至 hf-mirror。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:469
+#: crates/toolbox-ui/ui/workspace-pages.slint:478
 msgctxt "ui.emoji.tab_prefs"
 msgid "Preferences"
 msgstr "检索与偏好"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:470
+#: crates/toolbox-ui/ui/workspace-pages.slint:479
 msgctxt "ui.emoji.tab_semantic"
 msgid "Semantic Model"
 msgstr "离线语义模型"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:471
+#: crates/toolbox-ui/ui/workspace-pages.slint:480
 msgctxt "ui.emoji.tab_personal"
 msgid "Aliases & History"
 msgstr "别名与历史"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:481
+#: crates/toolbox-ui/ui/workspace-pages.slint:490
 msgctxt "ui.settings.open_emoji_picker"
 msgid "Open Emoji picker"
 msgstr "打开 Emoji 浮窗"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:509
+#: crates/toolbox-ui/ui/workspace-pages.slint:518
 msgctxt "ui.settings.emoji_enable"
 msgid "Enable Emoji search"
 msgstr "启用 Emoji 搜索"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:517
+#: crates/toolbox-ui/ui/workspace-pages.slint:526
 msgctxt "ui.settings.emoji_shortcut"
 msgid "Emoji shortcut"
 msgstr "Emoji 快捷键"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:533
+#: crates/toolbox-ui/ui/workspace-pages.slint:542
 msgctxt "ui.settings.emoji_output_mode"
 msgid "Default action on Enter / click"
 msgstr "Enter / 单击默认行为"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:534
+#: crates/toolbox-ui/ui/workspace-pages.slint:543
 msgctxt "ui.settings.emoji_output_mode_hint"
 msgid "Auto-paste inserts directly on Windows/macOS and falls back to clipboard copy on Linux Wayland. Shift+Enter always copies only."
 msgstr "自动粘贴在 Windows/macOS 直接上屏，在 Linux Wayland 自动回退为复制到剪贴板。Shift+Enter 始终仅复制。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:539
+#: crates/toolbox-ui/ui/workspace-pages.slint:548
 msgctxt "ui.settings.emoji_output_auto"
 msgid "Auto-paste (copy fallback)"
 msgstr "自动粘贴（不支持时回退复制）"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:540
+#: crates/toolbox-ui/ui/workspace-pages.slint:549
 msgctxt "ui.settings.emoji_output_copy"
 msgid "Copy to clipboard only"
 msgstr "仅复制到剪贴板"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:549
+#: crates/toolbox-ui/ui/workspace-pages.slint:558
 msgctxt "ui.settings.emoji_skin_tone"
 msgid "Default skin tone"
 msgstr "默认肤色"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:550
+#: crates/toolbox-ui/ui/workspace-pages.slint:559
 msgctxt "ui.settings.emoji_skin_tone_hint"
 msgid "Applies to people and hand emoji. Right-click any tile in the picker to override once."
 msgstr "应用于人物与手势 Emoji。在浮窗右键任意条目可临时选择其他肤色。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:555
+#: crates/toolbox-ui/ui/workspace-pages.slint:564
 msgctxt "ui.settings.emoji_tone_default"
 msgid "Default (Yellow)"
 msgstr "默认（黄色）"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:556
+#: crates/toolbox-ui/ui/workspace-pages.slint:565
 msgctxt "ui.settings.emoji_tone_light"
 msgid "Light"
 msgstr "浅色"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:557
+#: crates/toolbox-ui/ui/workspace-pages.slint:566
 msgctxt "ui.settings.emoji_tone_medium_light"
 msgid "Medium-Light"
 msgstr "中浅色"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:558
+#: crates/toolbox-ui/ui/workspace-pages.slint:567
 msgctxt "ui.settings.emoji_tone_medium"
 msgid "Medium"
 msgstr "中等"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:559
+#: crates/toolbox-ui/ui/workspace-pages.slint:568
 msgctxt "ui.settings.emoji_tone_medium_dark"
 msgid "Medium-Dark"
 msgstr "中深色"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:560
+#: crates/toolbox-ui/ui/workspace-pages.slint:569
 msgctxt "ui.settings.emoji_tone_dark"
 msgid "Dark"
 msgstr "深色"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:569
+#: crates/toolbox-ui/ui/workspace-pages.slint:578
 msgctxt "ui.settings.emoji_semantic_idle"
 msgid "Keep semantic model warm (minutes)"
 msgstr "语义模型空闲保活（分钟）"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:570
+#: crates/toolbox-ui/ui/workspace-pages.slint:579
 msgctxt "ui.settings.emoji_semantic_idle_hint"
 msgid "0–120 minutes. After being idle this long, the UI unloads the semantic model to reclaim memory."
 msgstr "0–120 分钟。超过空闲时长后，界面自动卸载语义模型释放内存。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:601
+#: crates/toolbox-ui/ui/workspace-pages.slint:610
 msgctxt "ui.settings.emoji_semantic_section_title"
 msgid "Offline semantic search model"
 msgstr "离线语义搜索模型"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:602
+#: crates/toolbox-ui/ui/workspace-pages.slint:611
 msgctxt "ui.settings.emoji_semantic_section_hint"
 msgid "Models download on demand and can coexist locally. Pick the default model below; if it is not installed yet, the picker falls back to another installed model."
 msgstr "模型按需下载，可在本地共存。在下方选择默认模型；若尚未下载，搜索浮窗会自动回退到其他已安装模型。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:700
+#: crates/toolbox-ui/ui/workspace-pages.slint:709
 msgctxt "ui.settings.emoji_custom_aliases"
 msgid "Custom aliases"
 msgstr "自定义别名"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:701
+#: crates/toolbox-ui/ui/workspace-pages.slint:710
 msgctxt "ui.settings.emoji_custom_aliases_hint"
 msgid "Saved in emoji/state.json (separate from config.json). Enter an emoji or :shortcode: and comma-separated keywords."
 msgstr "保存在独立的 emoji/state.json（不写入 config.json）。输入 Emoji 或 :shortcode: 及逗号分隔的关键词。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:704
+#: crates/toolbox-ui/ui/workspace-pages.slint:713
 msgctxt "ui.settings.emoji_alias_target_ph"
 msgid "🚀 or :rocket:"
 msgstr "🚀 或 :rocket:"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:705
+#: crates/toolbox-ui/ui/workspace-pages.slint:714
 msgctxt "ui.settings.emoji_alias_words_ph"
 msgid "Keywords, e.g. ship it, 上线"
 msgstr "关键词，如：上线, ship it"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:706
+#: crates/toolbox-ui/ui/workspace-pages.slint:715
 msgctxt "ui.action.add"
 msgid "Add"
 msgstr "添加"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:730
+#: crates/toolbox-ui/ui/workspace-pages.slint:739
 msgctxt "ui.settings.emoji_history_title"
 msgid "Usage history & favorites"
 msgstr "使用历史与收藏"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:732
+#: crates/toolbox-ui/ui/workspace-pages.slint:741
 msgctxt "ui.settings.emoji_clear_history"
 msgid "Clear history"
 msgstr "清空历史"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:821
+#: crates/toolbox-ui/ui/workspace-pages.slint:910
 msgctxt "ui.devtools.tab_hub"
 msgid "Utilities (13)"
 msgstr "全部工具 (13)"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:822
+#: crates/toolbox-ui/ui/workspace-pages.slint:911
 msgctxt "ui.devtools.tab_settings"
 msgid "Shortcut & Detection"
 msgstr "快捷键与智能探测"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:832
+#: crates/toolbox-ui/ui/workspace-pages.slint:921
 msgctxt "ui.settings.open_devtools"
 msgid "Open DevTools"
 msgstr "打开开发工具箱"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:855
+#: crates/toolbox-ui/ui/workspace-pages.slint:944
 msgctxt "ui.devtools.group_format"
 msgid "FORMAT & CODECS"
 msgstr "格式化与编解码"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:858
+#: crates/toolbox-ui/ui/workspace-pages.slint:947
 msgctxt "ui.devtools.card_json"
 msgid "Format, minify, sort keys, escape & TOML"
 msgstr "格式化、压缩、键排序、转义与 TOML 互转"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:859
+#: crates/toolbox-ui/ui/workspace-pages.slint:948
 msgctxt "ui.devtools.card_codec_name"
 msgid "Encode / Decode"
 msgstr "编解码与 URL"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:859
+#: crates/toolbox-ui/ui/workspace-pages.slint:948
 msgctxt "ui.devtools.card_codec"
 msgid "Base64, URL query, Unicode, HTML, Hex & Gzip"
 msgstr "Base64、URL 参数解析、Unicode、HTML、Hex 与 Gzip"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:860
+#: crates/toolbox-ui/ui/workspace-pages.slint:949
 msgctxt "ui.devtools.card_radix_name"
 msgid "Number Base"
 msgstr "进制转换"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:860
+#: crates/toolbox-ui/ui/workspace-pages.slint:949
 msgctxt "ui.devtools.card_radix"
 msgid "Bin, Oct, Dec, Hex & Base36 conversion"
 msgstr "支持 128 位二/八/十/十六与 Base36 互转"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:867
+#: crates/toolbox-ui/ui/workspace-pages.slint:956
 msgctxt "ui.devtools.group_crypto"
 msgid "CRYPTO, TOKENS & TIME"
 msgstr "加密、令牌与时间"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:870
+#: crates/toolbox-ui/ui/workspace-pages.slint:959
 msgctxt "ui.devtools.card_hash"
 msgid "MD5, SHA-1/256/384/512, BLAKE2b & CRC32"
 msgstr "MD5、SHA-1/256/384/512、BLAKE2b 与 CRC32"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:871
+#: crates/toolbox-ui/ui/workspace-pages.slint:960
 msgctxt "ui.devtools.card_jwt_name"
 msgid "JWT Inspector"
 msgstr "JWT 解析"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:871
+#: crates/toolbox-ui/ui/workspace-pages.slint:960
 msgctxt "ui.devtools.card_jwt"
 msgid "Decode Header, Payload & expiry claims"
 msgstr "解码 Header、Payload 并检查过期声明"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:872
+#: crates/toolbox-ui/ui/workspace-pages.slint:961
 msgctxt "ui.devtools.card_time_name"
 msgid "Timestamp"
 msgstr "时间戳转换"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:872
+#: crates/toolbox-ui/ui/workspace-pages.slint:961
 msgctxt "ui.devtools.card_time"
 msgid "Unix s/ms/µs/ns, ISO-8601 & RFC 2822"
 msgstr "Unix 秒/毫秒/微秒/纳秒、ISO-8601 与 RFC 2822"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:879
+#: crates/toolbox-ui/ui/workspace-pages.slint:968
 msgctxt "ui.devtools.group_text"
 msgid "TEXT, REGEX & GENERATORS"
 msgstr "文本、正则与生成"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:882
+#: crates/toolbox-ui/ui/workspace-pages.slint:971
 msgctxt "ui.devtools.card_regex_name"
 msgid "Regex Tester"
 msgstr "正则测试"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:882
+#: crates/toolbox-ui/ui/workspace-pages.slint:971
 msgctxt "ui.devtools.card_regex"
 msgid "Live matches, capture groups & replace"
 msgstr "实时高亮匹配、捕获组与替换预览"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:883
+#: crates/toolbox-ui/ui/workspace-pages.slint:972
 msgctxt "ui.devtools.card_diff_name"
 msgid "Text Diff"
 msgstr "文本对比"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:883
+#: crates/toolbox-ui/ui/workspace-pages.slint:972
 msgctxt "ui.devtools.card_diff"
 msgid "Line diff with unified patch export"
 msgstr "逐行差异对比并支持导出 Unified Diff"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:884
+#: crates/toolbox-ui/ui/workspace-pages.slint:973
 msgctxt "ui.devtools.card_gen_name"
 msgid "UUID & Tokens"
 msgstr "UUID 与随机生成"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:884
+#: crates/toolbox-ui/ui/workspace-pages.slint:973
 msgctxt "ui.devtools.card_gen"
 msgid "UUID v4/v7, strong passwords & hex keys"
 msgstr "UUID v4/v7、强密码、随机 Hex 与令牌"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:885
+#: crates/toolbox-ui/ui/workspace-pages.slint:974
 msgctxt "ui.devtools.card_text_name"
 msgid "Text & Case"
 msgstr "命名与文本处理"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:885
+#: crates/toolbox-ui/ui/workspace-pages.slint:974
 msgctxt "ui.devtools.card_text"
 msgid "camelCase, snake_case, dedupe & sort"
 msgstr "camelCase、snake_case、去重与排序"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:892
+#: crates/toolbox-ui/ui/workspace-pages.slint:981
 msgctxt "ui.devtools.group_visual"
 msgid "NETWORK, COLOR & QR"
 msgstr "网络、颜色与二维码"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:895
+#: crates/toolbox-ui/ui/workspace-pages.slint:984
 msgctxt "ui.devtools.card_net_name"
 msgid "IP / CIDR"
 msgstr "IP / CIDR 计算"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:895
+#: crates/toolbox-ui/ui/workspace-pages.slint:984
 msgctxt "ui.devtools.card_net"
 msgid "Subnet mask, host range & broadcast"
 msgstr "子网掩码、主机范围与广播地址计算"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:896
+#: crates/toolbox-ui/ui/workspace-pages.slint:985
 msgctxt "ui.devtools.card_color_name"
 msgid "Color & Contrast"
 msgstr "颜色与对比度"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:896
+#: crates/toolbox-ui/ui/workspace-pages.slint:985
 msgctxt "ui.devtools.card_color"
 msgid "HEX, RGB, HSL, OKLCH & contrast ratios"
 msgstr "HEX、RGB、HSL、OKLCH 与 WCAG 对比度"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:897
+#: crates/toolbox-ui/ui/workspace-pages.slint:986
 msgctxt "ui.devtools.card_qr_name"
 msgid "QR Code"
 msgstr "二维码生成"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:897
+#: crates/toolbox-ui/ui/workspace-pages.slint:986
 msgctxt "ui.devtools.card_qr"
 msgid "Offline generator with copy & PNG save"
 msgstr "离线生成二维码，支持复制与保存 PNG"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:910
+#: crates/toolbox-ui/ui/workspace-pages.slint:1001
 msgctxt "ui.settings.devtools_enable"
 msgid "Enable DevTools shortcut"
 msgstr "启用开发工具箱快捷键"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:918
+#: crates/toolbox-ui/ui/workspace-pages.slint:1009
 msgctxt "ui.settings.devtools_shortcut"
 msgid "DevTools shortcut"
 msgstr "开发工具箱快捷键"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:919
+#: crates/toolbox-ui/ui/workspace-pages.slint:1010
 msgctxt "ui.settings.devtools_shortcut_hint"
 msgid "Leave empty if you only open DevTools from the tray, settings, or CLI."
 msgstr "如果仅从托盘、设置页或命令行打开，可留空。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:935
+#: crates/toolbox-ui/ui/workspace-pages.slint:1027
 msgctxt "ui.settings.devtools_auto_detect"
 msgid "Smart clipboard detection"
 msgstr "剪贴板智能探测"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:936
+#: crates/toolbox-ui/ui/workspace-pages.slint:1028
 msgctxt "ui.settings.devtools_auto_detect_hint"
 msgid "When DevTools opens, inspect clipboard text for JWT, JSON, timestamps, URLs, colors, CIDR, or Base64 and suggest the matching tool."
 msgstr "打开开发工具箱时自动识别剪贴板中的 JWT、JSON、时间戳、URL、颜色、CIDR 或 Base64，并推荐对应工具。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:973
+#: crates/toolbox-ui/ui/workspace-pages.slint:1033
+msgctxt "ui.settings.devtools_auto_paste"
+msgid "Auto-paste clipboard on tool shortcut"
+msgstr "按单项工具快捷键时自动粘贴剪贴板"
+
+#: crates/toolbox-ui/ui/workspace-pages.slint:1034
+msgctxt "ui.settings.devtools_auto_paste_hint"
+msgid "When opening a specific tool via its global shortcut (for example JSON / TOML), automatically paste clipboard text and format or evaluate it."
+msgstr "通过全局快捷键直达某项工具（例如 JSON / TOML）时，自动粘贴剪贴板文本并立即格式化或求值。"
+
+#: crates/toolbox-ui/ui/workspace-pages.slint:1047
+msgctxt "ui.settings.devtools_tool_shortcuts_title"
+msgid "Per-tool shortcuts"
+msgstr "单项工具快捷键"
+
+#: crates/toolbox-ui/ui/workspace-pages.slint:1053
+msgctxt "ui.settings.devtools_tool_shortcuts_desc"
+msgid "Bind global shortcuts to launch any tool directly. Pressing the shortcut expands that tool and pastes clipboard text when enabled above."
+msgstr "为任意工具绑定独立全局热键；按下快捷键即直接展开该工具，开启上方开关时还会自动粘贴剪贴板内容。"
+
+#: crates/toolbox-ui/ui/workspace-pages.slint:1106
 msgctxt "ui.settings.memos_enable"
 msgid "Enable memo quick-paste"
 msgstr "启用备忘快贴"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:981
+#: crates/toolbox-ui/ui/workspace-pages.slint:1114
 msgctxt "ui.settings.memos_shortcut"
 msgid "Memo panel shortcut"
 msgstr "备忘面板快捷键"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:982
+#: crates/toolbox-ui/ui/workspace-pages.slint:1115
 msgctxt "ui.settings.memos_shortcut_hint"
 msgid "Leave empty if you only open memo quick-paste from the tray or CLI."
 msgstr "若仅通过托盘或命令行打开备忘快贴，可留空不绑键。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:1000
+#: crates/toolbox-ui/ui/workspace-pages.slint:1133
 msgctxt "ui.settings.memos_data_dir"
 msgid "Data directory (optional)"
 msgstr "数据目录（可选）"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:1001
+#: crates/toolbox-ui/ui/workspace-pages.slint:1134
 msgctxt "ui.settings.memos_data_dir_hint"
 msgid "Leave empty to store memos in the default Sean Toolbox data folder."
 msgstr "留空则保存在 Sean Toolbox 默认数据目录中。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:1004
+#: crates/toolbox-ui/ui/workspace-pages.slint:1137
 msgctxt "ui.settings.memos_default_dir"
 msgid "Default memos folder"
 msgstr "默认备忘目录"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:1012
+#: crates/toolbox-ui/ui/workspace-pages.slint:1145
 msgctxt "ui.settings.memos_sync_repo"
 msgid "GitHub sync repository (optional)"
 msgstr "GitHub 同步仓库（可选）"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:1013
+#: crates/toolbox-ui/ui/workspace-pages.slint:1146
 msgctxt "ui.settings.memos_sync_repo_hint"
 msgid "Use a PRIVATE GitHub repository (SSH or HTTPS via local git credentials). Items marked Local only are never pushed."
 msgstr "请务必使用私有 GitHub 仓库（复用本机 Git SSH 或系统 HTTPS 凭证）。标记为“仅本机”的条目不会推送。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:1019
+#: crates/toolbox-ui/ui/workspace-pages.slint:1152
 msgctxt "ui.settings.memos_sync_branch"
 msgid "Branch"
 msgstr "同步分支"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:1024
+#: crates/toolbox-ui/ui/workspace-pages.slint:1157
 msgctxt "ui.settings.memos_sync_interval"
 msgid "Auto-pull interval (min)"
 msgstr "定时拉取间隔（分钟）"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:1032
+#: crates/toolbox-ui/ui/workspace-pages.slint:1165
 msgctxt "ui.settings.memos_wayland_autopaste"
 msgid "Wayland auto-paste permission"
 msgstr "Wayland 自动粘贴权限"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:1034
+#: crates/toolbox-ui/ui/workspace-pages.slint:1167
 msgctxt "ui.settings.memos_wayland_ready"
 msgid "Authorized via XDG RemoteDesktop Portal. Selecting a memo automatically pastes into the previous window."
 msgstr "已通过 XDG RemoteDesktop Portal 授权，选中备忘后会自动粘贴到原窗口。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:1035
+#: crates/toolbox-ui/ui/workspace-pages.slint:1168
 msgctxt "ui.settings.memos_wayland_needed"
 msgid "Authorize once to let Sean Toolbox simulate Ctrl+V on Wayland. Without it, memos fall back to copying to clipboard."
 msgstr "授权一次后即可在 Wayland 下自动模拟 Ctrl+V 粘贴；未授权时自动降级为仅复制到剪贴板。"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:1038
+#: crates/toolbox-ui/ui/workspace-pages.slint:1171
 msgctxt "ui.settings.memos_reauthorize"
 msgid "Re-authorize"
 msgstr "重新授权"
 
-#: crates/toolbox-ui/ui/workspace-pages.slint:1039
+#: crates/toolbox-ui/ui/workspace-pages.slint:1172
 msgctxt "ui.settings.memos_authorize"
 msgid "Authorize"
 msgstr "立即授权"

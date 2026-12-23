@@ -409,6 +409,17 @@ impl App {
         self.ui.show(page)
     }
 
+    fn show_devtools_tool(
+        &mut self,
+        tool: &str,
+        paste_clipboard: Option<bool>,
+    ) -> Result<(), String> {
+        let canonical = toolbox_core::canonical_devtools_tool_id(tool)
+            .ok_or_else(|| format!("Unknown DevTools tool: {tool}"))?;
+        let paste = paste_clipboard.unwrap_or(self.config.devtools.auto_paste_on_tool_hotkey);
+        self.ui.show_devtools_tool(canonical.to_owned(), paste)
+    }
+
     fn trigger_screenshot(&mut self, allow_kwin_snapshot: bool) -> Result<(), String> {
         if !self.config.screenshot.enabled {
             return Err("截图模块已停用 / Screenshot module is disabled".into());
@@ -765,6 +776,32 @@ impl App {
                     Err(e) => Response::error(e),
                 }
             }
+            HostCommand::ShowDevToolsTool {
+                tool,
+                paste_clipboard,
+            } => {
+                let canonical = toolbox_core::canonical_devtools_tool_id(&tool);
+                if self.hotkeys.as_ref().is_some_and(Hotkeys::is_wayland)
+                    && self.config.devtools.enabled
+                    && let Some(id) = canonical
+                {
+                    let shortcut = self
+                        .config
+                        .devtools
+                        .tool_hotkeys
+                        .get(id)
+                        .map(String::as_str)
+                        .filter(|s| !s.is_empty());
+                    if self.shortcut_capture.intercept(shortcut, Instant::now()) {
+                        let _ = reply.send(self.response("Shortcut captured", false));
+                        return;
+                    }
+                }
+                match self.show_devtools_tool(&tool, paste_clipboard) {
+                    Ok(()) => self.response("Opening DevTools tool", false),
+                    Err(e) => Response::error(e),
+                }
+            }
             HostCommand::SaveConfig {
                 config,
                 expected_revision,
@@ -946,6 +983,12 @@ impl ApplicationHandler<Event> for App {
                     Some(Binding::Emoji) => Some(self.config.emoji.hotkey.as_str()),
                     Some(Binding::Memos) => Some(self.config.memos.hotkey.as_str()),
                     Some(Binding::DevTools) => Some(self.config.devtools.hotkey.as_str()),
+                    Some(Binding::DevToolsTool(tool)) => self
+                        .config
+                        .devtools
+                        .tool_hotkeys
+                        .get(tool)
+                        .map(String::as_str),
                     Some(Binding::Profile(id)) => self
                         .config
                         .windows
@@ -989,6 +1032,12 @@ impl ApplicationHandler<Event> for App {
                         }
                     }
                     Some(Binding::DevTools) => {}
+                    Some(Binding::DevToolsTool(tool)) if self.config.devtools.enabled => {
+                        if let Err(e) = self.show_devtools_tool(&tool, None) {
+                            self.status.last_action = e;
+                        }
+                    }
+                    Some(Binding::DevToolsTool(_)) => {}
                     Some(Binding::Profile(id)) => self.toggle(&id, None),
                     None => {}
                 }

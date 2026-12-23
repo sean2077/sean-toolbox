@@ -16,8 +16,33 @@ const WARM_CONNECT_SLICE_MS: u32 = 100;
 const EXIT_GRACE_DEFAULT: Duration = Duration::from_millis(200);
 const EXIT_GRACE_CLOSING: Duration = Duration::from_secs(2);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiLaunch {
+    pub page: UiPage,
+    pub devtools_tool: Option<String>,
+    pub paste_clipboard: bool,
+}
+
+impl UiLaunch {
+    pub fn page(page: UiPage) -> Self {
+        Self {
+            page,
+            devtools_tool: None,
+            paste_clipboard: false,
+        }
+    }
+
+    pub fn devtools_tool(tool: String, paste_clipboard: bool) -> Self {
+        Self {
+            page: UiPage::DevTools,
+            devtools_tool: Some(tool),
+            paste_clipboard,
+        }
+    }
+}
+
 pub struct UiProcess {
-    tx: mpsc::Sender<Option<UiPage>>,
+    tx: mpsc::Sender<Option<UiLaunch>>,
     stopping: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -37,8 +62,8 @@ impl UiProcess {
                 } else {
                     rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
                 };
-                let initial_page = match message {
-                    Ok(Some(page)) => page,
+                let initial_launch = match message {
+                    Ok(Some(launch)) => launch,
                     Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         if child
@@ -53,7 +78,7 @@ impl UiProcess {
                 };
                 // Coalesce burst Show requests so stale presses during slow
                 // startup or shutdown do not replay after the UI is up.
-                let Some(page) = drain_latest_show(&rx, initial_page) else {
+                let Some(launch) = drain_latest_show(&rx, initial_launch) else {
                     break;
                 };
                 if stopping_worker.load(Ordering::Acquire) {
@@ -83,7 +108,7 @@ impl UiProcess {
                     }
                     let outcome = activate_warm_ui(
                         &endpoint,
-                        page,
+                        &launch,
                         child.as_mut().expect("alive child checked above"),
                         &stopping_worker,
                     );
@@ -143,7 +168,7 @@ impl UiProcess {
                         continue;
                     }
                 };
-                let page_name = match page {
+                let page_name = match launch.page {
                     UiPage::Overview => "overview",
                     UiPage::Projects => "projects",
                     UiPage::Windows => "windows",
@@ -161,6 +186,12 @@ impl UiProcess {
                 command
                     .args(["--page", page_name, "--endpoint", &id])
                     .stdin(Stdio::null());
+                if let Some(tool) = &launch.devtools_tool {
+                    command.args(["--tool", tool]);
+                    if launch.paste_clipboard {
+                        command.arg("--paste-clipboard");
+                    }
+                }
                 #[cfg(windows)]
                 {
                     use std::os::windows::process::CommandExt;
@@ -202,8 +233,10 @@ impl UiProcess {
                     if toolbox_ipc::request::<_, Response>(
                         &endpoint,
                         &UiRequest {
-                            page,
+                            page: launch.page,
                             readiness_only: true,
+                            devtools_tool: None,
+                            paste_clipboard: false,
                         },
                         150,
                     )
@@ -235,7 +268,13 @@ impl UiProcess {
 
     pub fn show(&self, page: UiPage) -> Result<(), String> {
         self.tx
-            .send(Some(page))
+            .send(Some(UiLaunch::page(page)))
+            .map_err(|_| "UI supervisor stopped".into())
+    }
+
+    pub fn show_devtools_tool(&self, tool: String, paste_clipboard: bool) -> Result<(), String> {
+        self.tx
+            .send(Some(UiLaunch::devtools_tool(tool, paste_clipboard)))
             .map_err(|_| "UI supervisor stopped".into())
     }
 
@@ -259,7 +298,7 @@ enum WarmOutcome {
 /// so an exiting UI never stalls `Show` for the full 2s timeout.
 fn activate_warm_ui(
     endpoint: &str,
-    page: UiPage,
+    launch: &UiLaunch,
     child: &mut Child,
     stopping: &AtomicBool,
 ) -> WarmOutcome {
@@ -300,8 +339,10 @@ fn activate_warm_ui(
     connection.set_timeout(remaining);
     let result = connection
         .send(&UiRequest {
-            page,
+            page: launch.page,
             readiness_only: false,
+            devtools_tool: launch.devtools_tool.clone(),
+            paste_clipboard: launch.paste_clipboard,
         })
         .and_then(|()| connection.receive::<Response>());
     match result {
@@ -330,7 +371,10 @@ fn is_closing_message(message: &str) -> bool {
 
 /// Coalesce queued `Show` pages to the most recent page while preserving any
 /// queued shutdown sentinel (`None`).
-fn drain_latest_show(rx: &mpsc::Receiver<Option<UiPage>>, mut latest: UiPage) -> Option<UiPage> {
+fn drain_latest_show(
+    rx: &mpsc::Receiver<Option<UiLaunch>>,
+    mut latest: UiLaunch,
+) -> Option<UiLaunch> {
     loop {
         match rx.try_recv() {
             Ok(Some(next)) => latest = next,
@@ -414,15 +458,22 @@ mod tests {
     #[test]
     fn queued_show_requests_coalesce_to_latest_and_preserve_shutdown() {
         let (tx, rx) = mpsc::channel();
-        tx.send(Some(UiPage::Windows)).unwrap();
-        tx.send(Some(UiPage::Settings)).unwrap();
-        tx.send(Some(UiPage::Link)).unwrap();
-        assert_eq!(drain_latest_show(&rx, UiPage::Projects), Some(UiPage::Link));
+        tx.send(Some(UiLaunch::page(UiPage::Windows))).unwrap();
+        tx.send(Some(UiLaunch::page(UiPage::Settings))).unwrap();
+        tx.send(Some(UiLaunch::devtools_tool("json".into(), true)))
+            .unwrap();
+        assert_eq!(
+            drain_latest_show(&rx, UiLaunch::page(UiPage::Projects)),
+            Some(UiLaunch::devtools_tool("json".into(), true))
+        );
 
-        tx.send(Some(UiPage::Windows)).unwrap();
+        tx.send(Some(UiLaunch::page(UiPage::Windows))).unwrap();
         tx.send(None).unwrap();
-        tx.send(Some(UiPage::Projects)).unwrap();
-        assert_eq!(drain_latest_show(&rx, UiPage::Settings), None);
+        tx.send(Some(UiLaunch::page(UiPage::Projects))).unwrap();
+        assert_eq!(
+            drain_latest_show(&rx, UiLaunch::page(UiPage::Settings)),
+            None
+        );
     }
 
     #[test]
@@ -440,7 +491,12 @@ mod tests {
             let _ = stdin.write_all(b"close\n");
         });
         let started = Instant::now();
-        let outcome = activate_warm_ui(&endpoint, UiPage::Windows, &mut child.0, &stopping);
+        let outcome = activate_warm_ui(
+            &endpoint,
+            &UiLaunch::page(UiPage::Windows),
+            &mut child.0,
+            &stopping,
+        );
         closer.join().unwrap();
         assert!(matches!(outcome, WarmOutcome::Exited));
         assert!(

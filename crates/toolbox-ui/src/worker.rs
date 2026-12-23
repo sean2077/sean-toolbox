@@ -235,6 +235,8 @@ pub enum Event {
     },
     Show {
         page: UiPage,
+        devtools_tool: Option<String>,
+        paste_clipboard: bool,
         reply: mpsc::Sender<Response>,
     },
 }
@@ -946,6 +948,8 @@ fn serve(server: toolbox_ipc::PipeServer, stopping: Arc<AtomicBool>) {
         } else {
             crate::post(Event::Show {
                 page: request.page,
+                devtools_tool: request.devtools_tool,
+                paste_clipboard: request.paste_clipboard,
                 reply,
             });
         }

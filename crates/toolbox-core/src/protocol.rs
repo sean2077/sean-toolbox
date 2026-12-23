@@ -27,6 +27,13 @@ pub enum UiPage {
 pub enum HostCommand {
     Ping,
     Show(UiPage),
+    /// Open DevTools directly on a specific sub-tool (e.g. `"json"`),
+    /// optionally overriding the configured `auto_paste_on_tool_hotkey`.
+    ShowDevToolsTool {
+        tool: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paste_clipboard: Option<bool>,
+    },
     GetConfig,
     GetSkills,
     Skills(SkillsCommand),
@@ -129,12 +136,22 @@ impl Response {
         }
     }
 }
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UiRequest {
     pub page: UiPage,
     /// A startup probe acknowledges the UI event loop without activating it again.
     #[serde(default)]
     pub readiness_only: bool,
+    /// Optional DevTools sub-tool id (e.g. `"json"`) when `page == UiPage::DevTools`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devtools_tool: Option<String>,
+    /// Whether DevTools should immediately paste and evaluate clipboard text into `devtools_tool`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub paste_clipboard: bool,
 }
 
 #[cfg(test)]
@@ -154,10 +171,38 @@ mod tests {
             serde_json::from_str(r#"{"page":"settings","readiness_only":true}"#).unwrap();
         assert_eq!(request.page, UiPage::Settings);
         assert!(request.readiness_only);
+        assert!(request.devtools_tool.is_none());
+        assert!(!request.paste_clipboard);
         assert_eq!(
             serde_json::to_value(&request).unwrap(),
             serde_json::json!({"page": "settings", "readiness_only": true})
         );
+    }
+
+    #[test]
+    fn devtools_tool_commands_and_ui_requests_preserve_wire_compatibility() {
+        let cmd = Request::new(HostCommand::ShowDevToolsTool {
+            tool: "json".into(),
+            paste_clipboard: None,
+        });
+        assert_eq!(
+            serde_json::to_value(&cmd).unwrap(),
+            serde_json::json!({
+                "version": 1,
+                "command": {"type": "show_dev_tools_tool", "data": {"tool": "json"}}
+            })
+        );
+        let ui_req = UiRequest {
+            page: UiPage::DevTools,
+            readiness_only: false,
+            devtools_tool: Some("json".into()),
+            paste_clipboard: true,
+        };
+        let encoded = serde_json::to_string(&ui_req).unwrap();
+        let decoded: UiRequest = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.page, UiPage::DevTools);
+        assert_eq!(decoded.devtools_tool.as_deref(), Some("json"));
+        assert!(decoded.paste_clipboard);
     }
 
     #[test]

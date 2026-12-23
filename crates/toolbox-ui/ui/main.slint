@@ -18,7 +18,7 @@ import { DevToolsWindow, DevToolRow, DevKvRow, DevDiffLineRow, DevRegexMatchRow 
 import { OverviewPage } from "overview-page.slint";
 import { CommandPaletteModal, CommandPaletteRow } from "command-palette.slint";
 import { SettingsPage, ShortcutEditor } from "settings-page.slint";
-import { OcrModelRow, EmojiSemanticModelRow, ScreenshotWorkspacePage, EmojiWorkspacePage, DevToolsWorkspacePage } from "workspace-pages.slint";
+import { OcrModelRow, EmojiSemanticModelRow, DevToolShortcutRow, ScreenshotWorkspacePage, EmojiWorkspacePage, DevToolsWorkspacePage } from "workspace-pages.slint";
 
 export { Palette } from "std-widgets.slint";
 export { Theme, Metrics } from "components.slint";
@@ -35,7 +35,7 @@ export { SkillsState, SkillListRow, SkillAppRow, SkillRepositoryRow } from "skil
 export { LinkGridCell, LinkPeerRow, DiscoveredHubRow } from "link-page.slint";
 export { DevToolsWindow, DevToolRow, DevKvRow, DevDiffLineRow, DevRegexMatchRow } from "devtools.slint";
 export { CommandPaletteRow } from "command-palette.slint";
-export { OcrModelRow, EmojiSemanticModelRow } from "workspace-pages.slint";
+export { OcrModelRow, EmojiSemanticModelRow, DevToolShortcutRow } from "workspace-pages.slint";
 
 export struct ProfileRow {
     source-index: int,
@@ -356,6 +356,10 @@ export component AppWindow inherits Window {
     in-out property <string> setting-devtools-hotkey;
     in-out property <string> setting-devtools-hotkey-error;
     in-out property <bool> setting-devtools-auto-detect: true;
+    in-out property <bool> setting-devtools-auto-paste: true;
+    in-out property <[DevToolShortcutRow]> devtools-tool-shortcuts;
+    in-out property <int> devtools-tool-hotkeys-count: 0;
+    in-out property <string> devtools-tool-hotkeys-summary;
 
     // Import, Confirmation & Diagnostics
     in-out property <bool> import-visible: false;
@@ -437,6 +441,7 @@ export component AppWindow inherits Window {
     callback open-memo-panel;
     callback open-devtools;
     callback open-devtools-tool(string);
+    callback devtools-tool-hotkey-edited(string, string);
     callback select-emoji-semantic-model(string);
     callback download-emoji-semantic-model(string);
     callback cancel-emoji-semantic-download;
@@ -517,6 +522,11 @@ export component AppWindow inherits Window {
         if field == 12 {
             root.page = 9;
             devtools-page.focus-shortcut();
+            return;
+        }
+        if field == 13 {
+            root.page = 9;
+            devtools-page.open-shortcuts-tab();
             return;
         }
         if field == 8 || field == 9 || field == 10 {
@@ -1315,6 +1325,8 @@ export component AppWindow inherits Window {
                             setting-devtools-enabled <=> root.setting-devtools-enabled;
                             setting-devtools-hotkey <=> root.setting-devtools-hotkey;
                             setting-devtools-hotkey-error: root.setting-devtools-hotkey-error;
+                            devtools-tool-hotkeys-count: root.devtools-tool-hotkeys-count;
+                            devtools-tool-hotkeys-summary: root.devtools-tool-hotkeys-summary;
                             setting-link-lock-hotkey: root.setting-link-lock-hotkey;
                             setting-link-emergency-hotkey: root.setting-link-emergency-hotkey;
                             instant-changed => { root.instant-setting-changed(); }
@@ -1325,6 +1337,10 @@ export component AppWindow inherits Window {
                             export-config => { root.export-config(); }
                             reload-config => { root.reload-config(); }
                             navigate(p) => { root.navigate(p); }
+                            open-devtools-shortcuts => {
+                                root.navigate(9);
+                                devtools-page.open-shortcuts-tab();
+                            }
                         }
 
                         // PAGE 4: SKILLS
@@ -1510,11 +1526,17 @@ export component AppWindow inherits Window {
                             hotkey-error: root.setting-devtools-hotkey-error;
                             recording: root.shortcut-recording == 6;
                             starting: root.shortcut-pending == 6;
+                            shortcut-recording: root.shortcut-recording;
+                            shortcut-pending: root.shortcut-pending;
                             auto-detect-clipboard <=> root.setting-devtools-auto-detect;
+                            auto-paste-on-tool-hotkey <=> root.setting-devtools-auto-paste;
+                            tool-shortcuts: root.devtools-tool-shortcuts;
                             editable: root.loaded && !root.saving;
                             changed => { root.settings-changed(); }
                             instant-changed => { root.instant-setting-changed(); }
                             record-shortcut => { root.start-shortcut(root.shortcut-recording == 6 || root.shortcut-pending == 6 ? 0 : 6); }
+                            record-tool-shortcut(target) => { root.start-shortcut(target); }
+                            tool-hotkey-edited(id, text) => { root.devtools-tool-hotkey-edited(id, text); }
                             open-devtools => { root.open-devtools(); }
                             open-devtools-tool(id) => { root.open-devtools-tool(id); }
                         }

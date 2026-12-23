@@ -121,6 +121,7 @@ pub(crate) struct State {
     pub link_checked: bool,
     pub link_peers_draft: Vec<LinkPeerConfig>,
     pub link_selected_peer: Option<usize>,
+    pub devtools_tool_hotkeys_draft: std::collections::BTreeMap<String, String>,
     pub last_error: UiText,
     pub status_text: Option<UiText>,
     pub confirmation_text: Option<(Message, Message)>,
@@ -168,6 +169,7 @@ impl State {
             link_checked: false,
             link_peers_draft: Vec::new(),
             link_selected_peer: None,
+            devtools_tool_hotkeys_draft: std::collections::BTreeMap::new(),
             last_error: UiText::default(),
             status_text: None,
             confirmation_text: None,
@@ -207,6 +209,7 @@ pub(crate) struct Controller {
     pub(crate) memo_tags_model: Rc<VecModel<MemoTagChip>>,
     pub(crate) memo_code_model: Rc<VecModel<CodeLine>>,
     pub(crate) memo_text_lines_model: Rc<VecModel<MemoPreviewLine>>,
+    pub(crate) devtools_tool_shortcuts_model: Rc<VecModel<DevToolShortcutRow>>,
 }
 
 impl Controller {
@@ -229,7 +232,9 @@ impl Controller {
         let memo_tags_model = Rc::new(VecModel::<MemoTagChip>::default());
         let memo_code_model = Rc::new(VecModel::<CodeLine>::default());
         let memo_text_lines_model = Rc::new(VecModel::<MemoPreviewLine>::default());
+        let devtools_tool_shortcuts_model = Rc::new(VecModel::<DevToolShortcutRow>::default());
         ui.set_profiles(profiles_model.clone().into());
+        ui.set_devtools_tool_shortcuts(devtools_tool_shortcuts_model.clone().into());
         let skills = ui.global::<SkillsState>();
         skills.set_rows(skills_rows_model.clone().into());
         skills.set_apps(skills_apps_model.clone().into());
@@ -256,6 +261,7 @@ impl Controller {
             memo_tags_model,
             memo_code_model,
             memo_text_lines_model,
+            devtools_tool_shortcuts_model,
         }
     }
 
@@ -985,8 +991,18 @@ impl Controller {
                 };
                 let _ = reply.send(response);
             }
-            Event::Show { page, reply } => {
-                let response = match self.show(page, true) {
+            Event::Show {
+                page,
+                devtools_tool,
+                paste_clipboard,
+                reply,
+            } => {
+                let response = match self.show_request(
+                    page,
+                    devtools_tool.as_deref(),
+                    paste_clipboard,
+                    true,
+                ) {
                     Ok(()) => Response::success("shown"),
                     Err(error) => Response::error(error),
                 };
@@ -996,9 +1012,18 @@ impl Controller {
     }
 }
 
-fn arguments() -> Result<(UiPage, String), String> {
+struct LaunchArgs {
+    page: UiPage,
+    endpoint: String,
+    devtools_tool: Option<String>,
+    paste_clipboard: bool,
+}
+
+fn arguments() -> Result<LaunchArgs, String> {
     let mut page = UiPage::Overview;
     let mut endpoint = "sean-toolbox-ui-v1".to_owned();
+    let mut devtools_tool = None;
+    let mut paste_clipboard = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -1025,16 +1050,23 @@ fn arguments() -> Result<(UiPage, String), String> {
                 }
             }
             "--endpoint" => endpoint = args.next().ok_or("--endpoint expects an identifier")?,
+            "--tool" => devtools_tool = Some(args.next().ok_or("--tool expects a tool id")?),
+            "--paste-clipboard" => paste_clipboard = true,
             "--help" | "-h" => {
                 println!(
-                    "sean-toolbox-ui [--page projects|windows|settings|diagnostics|skills|link] [--endpoint ID]\nDefaults to the management window's window-switcher page (windows).\nStart sean-toolbox to launch the resident host first."
+                    "sean-toolbox-ui [--page projects|windows|settings|diagnostics|skills|link|devtools] [--tool ID] [--paste-clipboard] [--endpoint ID]\nDefaults to the management window's window-switcher page (windows).\nStart sean-toolbox to launch the resident host first."
                 );
                 std::process::exit(0);
             }
             _ => return Err(format!("Unknown argument: {arg}")),
         }
     }
-    Ok((page, endpoint))
+    Ok(LaunchArgs {
+        page,
+        endpoint,
+        devtools_tool,
+        paste_clipboard,
+    })
 }
 
 /// Determine whether frameless floating windows should render in crisp opaque flat mode
@@ -1081,7 +1113,7 @@ pub(crate) fn floating_flat_mode() -> bool {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (page, endpoint) = arguments()?;
+    let launch = arguments()?;
     worker::init_dialog_logging();
     // Prefer femtovg for native transparent screenshot overlays, automatically
     // falling back to the software renderer when OpenGL/EGL is unavailable (e.g. Xvfb).
@@ -1244,11 +1276,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_open_devtools_tool(|id| {
         with_controller(|c| {
             if let Some(tool) = toolbox_devtools::ToolId::parse(id.as_str())
-                && let Err(err) = c.show_devtools_tool(tool)
+                && let Err(err) = c.show_devtools_tool(tool, false)
             {
                 c.error(err);
             }
         });
+    });
+    ui.on_devtools_tool_hotkey_edited(|id, text| {
+        with_controller(|c| c.devtools_tool_hotkey_edited(id.as_str(), text.as_str()));
     });
     ui.on_select_emoji_semantic_model(|id| {
         with_controller(|c| c.select_setting_emoji_semantic_model(id.as_str()))
@@ -1385,11 +1420,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         EventResult::Propagate
     });
     controller.sync_settings();
-    controller.show(page, false)?;
+    controller.show_request(
+        launch.page,
+        launch.devtools_tool.as_deref(),
+        launch.paste_clipboard,
+        false,
+    )?;
     std::thread::Builder::new()
         .name("toolbox-ui-worker".into())
         .spawn(move || worker::run(receive, query_generation))?;
-    let activation = worker::ActivationServer::start(&endpoint);
+    let activation = worker::ActivationServer::start(&launch.endpoint);
     controller.send(Work::Load { force: false });
     slint::run_event_loop_until_quit()?;
     APP.with(|app| *app.borrow_mut() = None);
@@ -2708,7 +2748,12 @@ mod tests {
             assert_eq!(response.message, "UI is closing");
             for page in [UiPage::Projects, UiPage::Settings] {
                 let (reply, shown) = mpsc::channel();
-                controller.handle(Event::Show { page, reply });
+                controller.handle(Event::Show {
+                    page,
+                    devtools_tool: None,
+                    paste_clipboard: false,
+                    reply,
+                });
                 let response = shown.recv().unwrap();
                 assert!(!response.ok);
                 assert_eq!(response.message, "UI is closing");
@@ -2979,6 +3024,8 @@ mod tests {
             let (reply, shown) = mpsc::channel();
             controller.handle(Event::Show {
                 page: UiPage::Projects,
+                devtools_tool: None,
+                paste_clipboard: false,
                 reply,
             });
             assert!(shown.recv().unwrap().ok);

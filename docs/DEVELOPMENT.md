@@ -73,7 +73,7 @@ python scripts/render_ui.py --scenes skills settings launcher --languages en zh-
 python scripts/render_ui.py --scenes apps settings --languages en --sizes 1120x780 --verify-appearance-controls --offline
 ```
 
-默认覆盖管理窗口各页（含 `overview`、`palette`、`link`、`settings-shortcuts`、`devtools-page`、`memos-page`、`design-showcase`）、浮窗家族（`launcher`、`launcher-details`、`emoji`、`emoji-popover`、`memo-panel`、`ocr-popup`、`screenshot-overlay`、`pin-menu`）、独立开发工具箱（`devtools`）及导入/确认弹窗，中英文、浅深色、1120×780 与 800×580。其中 `screenshot-overlay` 预览会真实派发 `PointerMoved` 事件以端到端验证画布内自绘悬浮工具栏提示气泡。
+默认覆盖管理窗口各页（含 `overview`、`palette`、`link`、`settings-shortcuts`、`devtools-page`、`devtools-shortcuts`、`memos-page`、`design-showcase`）、浮窗家族（`launcher`、`launcher-details`、`emoji`、`emoji-popover`、`memo-panel`、`ocr-popup`、`screenshot-overlay`、`pin-menu`）、独立开发工具箱（`devtools`）及导入/确认弹窗，中英文、浅深色、1120×780 与 800×580。其中 `screenshot-overlay` 预览会真实派发 `PointerMoved` 事件以端到端验证画布内自绘悬浮工具栏提示气泡。
 Skills 场景包括详情、问题恢复、本机导入、链接来源、带隐藏选择的批量操作和操作状态，
 其中示例部署数量与应用勾选保持一致。`apps-advanced` 与 `quake` 展示已展开或滚动到对应内容的状态。
 项目面板预览最大为 760×432，`launcher-details` 展开完整路径；Emoji 浮窗为 604×500。可用 `--scenes`、`--languages`、`--themes`、`--sizes` 和

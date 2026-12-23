@@ -45,7 +45,8 @@ impl Controller {
             || target == 3 && (ui.get_page() == 2 || ui.get_page() == 6)
             || target == 4 && (ui.get_page() == 2 || ui.get_page() == 7)
             || target == 5 && (ui.get_page() == 2 || ui.get_page() == 8)
-            || target == 6 && (ui.get_page() == 2 || ui.get_page() == 9))
+            || target == 6 && (ui.get_page() == 2 || ui.get_page() == 9)
+            || crate::devtools::devtools_tool_target_index(target).is_some() && ui.get_page() == 9)
             || !ui.get_loaded()
             || ui.get_saving()
             || ui.get_dialog_busy()
@@ -210,6 +211,8 @@ impl Controller {
             self.ui().set_setting_memos_hotkey_error(error);
         } else if target == 6 {
             self.ui().set_setting_devtools_hotkey_error(error);
+        } else if let Some(idx) = crate::devtools::devtools_tool_target_index(target) {
+            self.set_devtools_tool_hotkey_error(idx, error);
         } else {
             self.ui().set_setting_hotkey_error(error);
         }
@@ -251,6 +254,8 @@ impl Controller {
             ui.set_setting_devtools_hotkey(shortcut.into());
             self.settings_changed();
             ui.invoke_focus_settings_problem(12);
+        } else if let Some(idx) = crate::devtools::devtools_tool_target_index(session.target) {
+            self.set_devtools_tool_hotkey_from_recorder(idx, shortcut);
         } else {
             ui.set_setting_hotkey(shortcut.into());
             self.settings_changed();
@@ -361,6 +366,10 @@ impl Controller {
                     ui.set_setting_memos_hotkey_error(error);
                 } else if session.target == 6 {
                     ui.set_setting_devtools_hotkey_error(error);
+                } else if let Some(idx) =
+                    crate::devtools::devtools_tool_target_index(session.target)
+                {
+                    self.set_devtools_tool_hotkey_error(idx, error);
                 } else {
                     ui.set_setting_hotkey_error(error);
                 }

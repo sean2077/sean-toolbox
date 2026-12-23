@@ -93,7 +93,7 @@ _Equivalent (en)_: pin window, pinned screenshot
 _Equivalent (en)_: memo quick-paste, memo panel
 
 **开发工具箱（DevTools）**：
-纯 Rust + Slint 实现的离线开发者高频工具集（`toolbox-devtools` + `DevToolsWindow`）。以独立可调整大小窗口（标题 `Sean Toolbox — DevTools` / `Sean Toolbox — 开发工具箱`）按需启动，关闭后参与空闲释放；涵盖 JSON/TOML、编解码与 URL 解析、哈希与 HMAC、JWT 解析、时间戳、正则测试、文本对比、UUID/随机生成、命名与文本处理、进制转换、IP/CIDR 子网计算、颜色与对比度、二维码生成 13 项工具，支持 4 分组侧栏、中英文/拼音搜索与剪贴板智能探测。
+纯 Rust + Slint 实现的离线开发者高频工具集（`toolbox-devtools` + `DevToolsWindow`）。以独立可调整大小窗口（标题 `Sean Toolbox — DevTools` / `Sean Toolbox — 开发工具箱`）按需启动，关闭后参与空闲释放；涵盖 JSON/TOML、编解码与 URL 解析、哈希与 HMAC、JWT 解析、时间戳、正则测试、文本对比、UUID/随机生成、命名与文本处理、进制转换、IP/CIDR 子网计算、颜色与对比度、二维码生成 13 项工具，支持 4 分组侧栏、中英文/拼音搜索、剪贴板智能探测以及每项工具独立全局快捷键（按下直达该工具并自动粘贴与格式化剪贴板文本）。
 _Equivalent (en)_: DevTools, developer tools
 
 **跨机协同（Link）**：
