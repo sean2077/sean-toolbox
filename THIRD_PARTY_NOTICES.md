@@ -101,5 +101,6 @@ Unicode CLDR data (Unicode-3.0).
 `scripts/generate_emoji_data.py` from Emojibase's English/Chinese CLDR metadata
 and GitHub/Emojibase shortcodes. The original MIT notice is retained in
 `licenses/Emojibase-MIT.txt`. Optional offline semantic search models
-(`Xenova/multilingual-e5-small`, MIT) are downloaded on demand and are not
-bundled in release archives.
+(`Snowflake/snowflake-arctic-embed-m-v2.0`, Apache-2.0;
+`onnx-community/bge-m3-ONNX`, MIT; `Xenova/multilingual-e5-small`, MIT) are
+downloaded on demand and are not bundled in release archives.

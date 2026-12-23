@@ -151,6 +151,7 @@ impl Controller {
         });
         ui.set_setting_emoji_idle_minutes(config.emoji.semantic_idle_minutes.to_string().into());
         ui.set_setting_emoji_idle_minutes_error("".into());
+        ui.set_setting_emoji_semantic_model(config.emoji.semantic_model.id().into());
         ui.set_setting_emoji_semantic_mirror(
             config
                 .emoji
@@ -565,6 +566,9 @@ impl Controller {
             5 => toolbox_core::EmojiSkinTone::Dark,
             _ => toolbox_core::EmojiSkinTone::Default,
         };
+        config.emoji.semantic_model =
+            toolbox_core::EmojiSemanticModel::from_id(&ui.get_setting_emoji_semantic_model())
+                .unwrap_or_default();
         config.emoji.semantic_idle_minutes = ui
             .get_setting_emoji_idle_minutes()
             .trim()
@@ -1191,6 +1195,36 @@ mod tests {
                 controller.select_setting_ocr_model("system-native");
                 assert_eq!(ui.get_setting_screenshot_ocr_model(), "ppocrv6-tiny");
             }
+        });
+    }
+
+    #[test]
+    fn selecting_emoji_semantic_model_persists_into_saved_config() {
+        use slint::Model;
+        crate::tests::with_test_ui(|ui, controller, receive| {
+            let rows = ui.get_emoji_semantic_models();
+            assert_eq!(
+                rows.row_count(),
+                toolbox_core::EmojiSemanticModel::ALL.len()
+            );
+            assert_eq!(ui.get_setting_emoji_semantic_model(), "arctic-embed-m-v2");
+            assert!(rows.row_data(0).unwrap().selected);
+
+            controller.select_setting_emoji_semantic_model("bge-m3");
+            assert_eq!(ui.get_setting_emoji_semantic_model(), "bge-m3");
+            let updated = ui.get_emoji_semantic_models();
+            assert!(updated.iter().any(|r| r.id == "bge-m3" && r.selected));
+            let Work::Save {
+                config: instant_cfg,
+                ..
+            } = receive.try_recv().unwrap()
+            else {
+                panic!("expected instant settings save");
+            };
+            assert_eq!(
+                instant_cfg.emoji.semantic_model,
+                toolbox_core::EmojiSemanticModel::BgeM3
+            );
         });
     }
 }

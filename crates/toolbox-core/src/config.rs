@@ -431,6 +431,39 @@ pub enum EmojiSkinTone {
     Dark,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum EmojiSemanticModel {
+    #[serde(rename = "bge-m3")]
+    BgeM3,
+    #[default]
+    #[serde(rename = "arctic-embed-m-v2")]
+    ArcticEmbedMV2,
+    #[serde(rename = "multilingual-e5-small")]
+    MultilingualE5Small,
+}
+
+impl EmojiSemanticModel {
+    pub const ALL: &'static [Self] =
+        &[Self::ArcticEmbedMV2, Self::BgeM3, Self::MultilingualE5Small];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::BgeM3 => "bge-m3",
+            Self::ArcticEmbedMV2 => "arctic-embed-m-v2",
+            Self::MultilingualE5Small => "multilingual-e5-small",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "bge-m3" => Some(Self::BgeM3),
+            "arctic-embed-m-v2" => Some(Self::ArcticEmbedMV2),
+            "multilingual-e5-small" => Some(Self::MultilingualE5Small),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EmojiConfig {
@@ -438,6 +471,8 @@ pub struct EmojiConfig {
     pub hotkey: String,
     pub output_mode: EmojiOutputMode,
     pub skin_tone: EmojiSkinTone,
+    /// Selected offline multilingual embedding model for Tier 2 semantic search.
+    pub semantic_model: EmojiSemanticModel,
     /// Optional Hugging Face mirror base URL for offline semantic model downloads.
     pub semantic_mirror: Option<String>,
     /// Minutes to keep the semantic embedding model warm in UI memory after last use (0..=120).
@@ -451,6 +486,7 @@ impl Default for EmojiConfig {
             hotkey: "Ctrl+Alt+E".into(),
             output_mode: EmojiOutputMode::AutoPaste,
             skin_tone: EmojiSkinTone::Default,
+            semantic_model: EmojiSemanticModel::default(),
             semantic_mirror: None,
             semantic_idle_minutes: 5,
         }
@@ -1318,7 +1354,19 @@ mod tests {
         assert_eq!(config.emoji.hotkey, "Ctrl+Alt+E");
         assert_eq!(config.emoji.output_mode, EmojiOutputMode::AutoPaste);
         assert_eq!(config.emoji.skin_tone, EmojiSkinTone::Default);
+        assert_eq!(
+            config.emoji.semantic_model,
+            EmojiSemanticModel::ArcticEmbedMV2
+        );
         assert_eq!(config.emoji.semantic_idle_minutes, 5);
+        for model in EmojiSemanticModel::ALL {
+            assert_eq!(EmojiSemanticModel::from_id(model.id()), Some(*model));
+            let json = serde_json::to_string(model).unwrap();
+            assert_eq!(
+                serde_json::from_str::<EmojiSemanticModel>(&json).unwrap(),
+                *model
+            );
+        }
         assert!(config.check().is_ok());
 
         config.emoji.hotkey = config.projects.hotkey.clone();

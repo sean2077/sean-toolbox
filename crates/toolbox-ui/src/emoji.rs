@@ -2,7 +2,8 @@
 //! ONNX semantic RRF retrieval, personal state management, and Settings UI bindings.
 
 use crate::{
-    Controller, EmojiCategoryTab, EmojiCustomAliasRow, EmojiGridRow, EmojiTile,
+    Controller, EmojiCategoryTab, EmojiCustomAliasRow, EmojiGridRow, EmojiSemanticModelRow,
+    EmojiTile,
     launcher::{DisplayArea, active_display_area, centered_position},
     with_controller,
     worker::Work,
@@ -19,11 +20,12 @@ use std::{
     },
     time::Duration,
 };
-use toolbox_core::{EmojiOutputMode, UiPage};
+use toolbox_core::{EmojiOutputMode, EmojiSemanticModel, UiPage};
 use toolbox_emoji::{
     BrowseTab, Catalog, ColorEmojiRasterizer, EmojiCategory, EmojiState, MatchSource,
-    OutputOutcome, SearchHit, SemanticModelInfo, SkinTone, browse, default_models_root,
-    default_state_path, delete_models, lexical_search, model_status, now_epoch_secs, rrf_fuse,
+    OutputOutcome, SearchHit, SemanticModelInfo, SkinTone, all_model_statuses, browse,
+    default_models_root, default_state_path, delete_model, lexical_search, now_epoch_secs,
+    resolve_installed_model, rrf_fuse, should_run_semantic,
 };
 use toolbox_i18n::{Locale, messages};
 
@@ -51,8 +53,12 @@ pub(crate) struct EmojiUiState {
     pub personal_state: Option<EmojiState>,
     pub rasterizer: Option<ColorEmojiRasterizer>,
     pub semantic_installed: bool,
+    pub semantic_active_model: Option<EmojiSemanticModel>,
     pub semantic_loaded: bool,
     pub semantic_downloading: bool,
+    pub semantic_downloading_model: Option<EmojiSemanticModel>,
+    pub semantic_download_percent: i32,
+    pub semantic_download_file: String,
     pub semantic_busy: bool,
     pub semantic_cancel: Option<Arc<AtomicBool>>,
     pub last_status: Option<String>,
@@ -80,8 +86,12 @@ impl Default for EmojiUiState {
             personal_state: None,
             rasterizer: None,
             semantic_installed: false,
+            semantic_active_model: None,
             semantic_loaded: false,
             semantic_downloading: false,
+            semantic_downloading_model: None,
+            semantic_download_percent: 0,
+            semantic_download_file: String::new(),
             semantic_busy: false,
             semantic_cancel: None,
             last_status: None,
@@ -215,12 +225,37 @@ fn format_mib(bytes: u64) -> String {
     format!("{mib:.1} MB")
 }
 
+fn semantic_model_name(model: EmojiSemanticModel, locale: Locale) -> String {
+    match model {
+        EmojiSemanticModel::ArcticEmbedMV2 => {
+            messages::emoji_semantic_model_name_arctic_v2().render(locale)
+        }
+        EmojiSemanticModel::BgeM3 => messages::emoji_semantic_model_name_bge_m3().render(locale),
+        EmojiSemanticModel::MultilingualE5Small => {
+            messages::emoji_semantic_model_name_e5_small().render(locale)
+        }
+    }
+}
+
+fn semantic_model_desc(model: EmojiSemanticModel, locale: Locale) -> String {
+    match model {
+        EmojiSemanticModel::ArcticEmbedMV2 => {
+            messages::emoji_semantic_model_desc_arctic_v2().render(locale)
+        }
+        EmojiSemanticModel::BgeM3 => messages::emoji_semantic_model_desc_bge_m3().render(locale),
+        EmojiSemanticModel::MultilingualE5Small => {
+            messages::emoji_semantic_model_desc_e5_small().render(locale)
+        }
+    }
+}
+
 impl Controller {
     pub(crate) fn show_emoji(&self) -> Result<(), String> {
         self.idle_timer.stop();
         self.hide_launcher();
         let locale = self.locale();
-        let info = model_status(&default_models_root());
+        let configured_model = self.state.borrow().config.emoji.semantic_model;
+        let active_model = resolve_installed_model(&default_models_root(), configured_model);
         {
             let mut state = self.state.borrow_mut();
             let emoji = &mut state.emoji;
@@ -233,7 +268,8 @@ impl Controller {
             emoji.query.clear();
             emoji.active_tab = BrowseTab::Recent;
             emoji.selected_index = 0;
-            emoji.semantic_installed = info.installed;
+            emoji.semantic_active_model = active_model;
+            emoji.semantic_installed = active_model.is_some();
             emoji.semantic_busy = false;
             emoji.last_status = None;
             emoji.last_status_error = false;
@@ -272,8 +308,8 @@ impl Controller {
 
         // Pre-warm the semantic engine in the background if installed so first natural-language
         // query finishes almost instantaneously.
-        if info.installed {
-            self.send(Work::WarmEmojiSemantic);
+        if let Some(model) = active_model {
+            self.send(Work::WarmEmojiSemantic(model));
         }
         Ok(())
     }
@@ -503,24 +539,33 @@ impl Controller {
 
     pub(crate) fn emoji_query_changed(&self, query: String) {
         self.emoji_debounce_timer.stop();
-        let (generation, should_semantic) = {
+        let generation = {
             let mut state = self.state.borrow_mut();
             state.emoji.query = query.clone();
             state.emoji.selected_index = 0;
             state.emoji.search_generation = state.emoji.search_generation.wrapping_add(1);
             state.emoji.last_status = None;
             state.emoji.last_status_error = false;
-            let sem = state.emoji.semantic_installed && !query.trim().is_empty();
-            state.emoji.semantic_busy = sem;
-            (state.emoji.search_generation, sem)
+            state.emoji.semantic_busy = false;
+            state.emoji.search_generation
         };
         let win = self.emoji_window();
         win.set_status_message("".into());
         win.set_status_error(false);
-        win.set_semantic_busy(should_semantic);
         self.refresh_emoji_results(false);
 
-        if should_semantic {
+        let semantic_model = {
+            let mut state = self.state.borrow_mut();
+            let model = state
+                .emoji
+                .semantic_active_model
+                .filter(|_| should_run_semantic(&query, &state.emoji.lexical_hits));
+            state.emoji.semantic_busy = model.is_some();
+            model
+        };
+        self.sync_emoji_semantic_pill();
+
+        if let Some(model) = semantic_model {
             self.emoji_debounce_timer.start(
                 TimerMode::SingleShot,
                 Duration::from_millis(SEMANTIC_DEBOUNCE_MS),
@@ -535,6 +580,7 @@ impl Controller {
                         if !q.trim().is_empty() {
                             controller.send(Work::EmojiSemanticSearch {
                                 generation,
+                                model,
                                 query: q,
                             });
                         }
@@ -1018,14 +1064,76 @@ impl Controller {
 
     // ---- Settings -> Emoji helpers ----
 
+    pub(crate) fn select_setting_emoji_semantic_model(&self, model_id: &str) {
+        let Some(model) = EmojiSemanticModel::from_id(model_id) else {
+            return;
+        };
+        let ui = self.ui();
+        if ui.get_setting_emoji_semantic_model().as_str() == model.id() {
+            return;
+        }
+        ui.set_setting_emoji_semantic_model(model.id().into());
+        self.unload_emoji_semantic();
+        self.instant_setting_changed();
+        self.sync_emoji_settings_extras();
+    }
+
     pub(crate) fn sync_emoji_settings_extras(&self) {
         let locale = self.locale();
         let ui = self.ui();
-        let info = model_status(&default_models_root());
-        let (downloading, custom_rows, history_count, fav_count) = {
+        let models_root = default_models_root();
+        let statuses = all_model_statuses(&models_root);
+        let selected_model = EmojiSemanticModel::from_id(&ui.get_setting_emoji_semantic_model())
+            .unwrap_or_else(|| self.state.borrow().config.emoji.semantic_model);
+        let active_model = resolve_installed_model(&models_root, selected_model);
+
+        let (model_rows, any_downloading, custom_rows, history_count, fav_count) = {
             let mut state = self.state.borrow_mut();
-            state.emoji.semantic_installed = info.installed;
-            let downloading = state.emoji.semantic_downloading;
+            state.emoji.semantic_active_model = active_model;
+            state.emoji.semantic_installed = active_model.is_some();
+            let any_downloading = state.emoji.semantic_downloading;
+            let downloading_model = state.emoji.semantic_downloading_model;
+            let dl_percent = state.emoji.semantic_download_percent;
+            let dl_file = state.emoji.semantic_download_file.clone();
+
+            let model_rows: Vec<EmojiSemanticModelRow> = statuses
+                .iter()
+                .map(|info| {
+                    let downloading = any_downloading && downloading_model == Some(info.model);
+                    let percent = if downloading { dl_percent } else { 0 };
+                    let status = if downloading {
+                        if dl_file.starts_with("index") {
+                            messages::emoji_semantic_indexing(percent.clamp(0, 100)).render(locale)
+                        } else {
+                            messages::emoji_semantic_downloading(percent.clamp(0, 100))
+                                .render(locale)
+                        }
+                    } else if info.installed && info.indexed {
+                        messages::emoji_semantic_ready(format_mib(info.disk_bytes)).render(locale)
+                    } else if info.installed {
+                        messages::emoji_semantic_installed_unindexed(format_mib(info.disk_bytes))
+                            .render(locale)
+                    } else {
+                        messages::emoji_semantic_not_installed(format_mib(info.expected_bytes))
+                            .render(locale)
+                    };
+                    let action_label =
+                        messages::emoji_semantic_download_action(format_mib(info.expected_bytes))
+                            .render(locale);
+                    EmojiSemanticModelRow {
+                        id: info.model.id().into(),
+                        name: semantic_model_name(info.model, locale).into(),
+                        summary: semantic_model_desc(info.model, locale).into(),
+                        status: status.into(),
+                        action_label: action_label.into(),
+                        selected: info.model == selected_model,
+                        installed: info.installed,
+                        downloading,
+                        percent,
+                    }
+                })
+                .collect();
+
             let personal = state.emoji.ensure_loaded();
             let catalog = Catalog::global();
             let mut rows: Vec<EmojiCustomAliasRow> = personal
@@ -1047,27 +1155,16 @@ impl Controller {
                 .collect();
             rows.sort_by(|a, b| a.id.cmp(&b.id));
             (
-                downloading,
+                model_rows,
+                any_downloading,
                 rows,
                 personal.usage.len(),
                 personal.favorites.len(),
             )
         };
 
-        ui.set_emoji_semantic_installed(info.installed);
-        ui.set_emoji_semantic_downloading(downloading);
-        if !downloading {
-            let status = if info.installed && info.indexed {
-                messages::emoji_semantic_ready(format_mib(info.disk_bytes)).render(locale)
-            } else if info.installed {
-                messages::emoji_semantic_installed_unindexed(format_mib(info.disk_bytes))
-                    .render(locale)
-            } else {
-                messages::emoji_semantic_not_installed(format_mib(info.expected_bytes))
-                    .render(locale)
-            };
-            ui.set_emoji_semantic_status(status.into());
-        }
+        ui.set_emoji_semantic_models(ModelRc::new(VecModel::from(model_rows)));
+        ui.set_emoji_semantic_any_downloading(any_downloading);
         ui.set_emoji_custom_aliases(ModelRc::new(VecModel::from(custom_rows)));
         ui.set_emoji_history_summary(
             messages::emoji_history_summary(history_count, fav_count)
@@ -1077,7 +1174,10 @@ impl Controller {
         self.sync_emoji_semantic_pill();
     }
 
-    pub(crate) fn start_emoji_semantic_download(&self) {
+    pub(crate) fn start_emoji_semantic_download(&self, model_id: &str) {
+        let Some(model) = EmojiSemanticModel::from_id(model_id) else {
+            return;
+        };
         if self.state.borrow().emoji.semantic_downloading {
             return;
         }
@@ -1085,6 +1185,9 @@ impl Controller {
         let mirror = {
             let mut state = self.state.borrow_mut();
             state.emoji.semantic_downloading = true;
+            state.emoji.semantic_downloading_model = Some(model);
+            state.emoji.semantic_download_percent = 0;
+            state.emoji.semantic_download_file.clear();
             state.emoji.semantic_cancel = Some(cancel.clone());
             let ui_mirror = self
                 .ui()
@@ -1097,16 +1200,13 @@ impl Controller {
                 state.config.emoji.semantic_mirror.clone()
             }
         };
-        let ui = self.ui();
-        ui.set_emoji_semantic_downloading(true);
-        ui.set_emoji_semantic_percent(0);
-        ui.set_emoji_semantic_status(
-            messages::emoji_semantic_downloading(0)
-                .render(self.locale())
-                .into(),
-        );
+        self.sync_emoji_settings_extras();
         self.idle_timer.stop();
-        self.send(Work::DownloadEmojiSemanticModel { mirror, cancel });
+        self.send(Work::DownloadEmojiSemanticModel {
+            model,
+            mirror,
+            cancel,
+        });
     }
 
     pub(crate) fn cancel_emoji_semantic_download(&self) {
@@ -1115,25 +1215,36 @@ impl Controller {
         }
     }
 
-    pub(crate) fn handle_emoji_semantic_download_progress(&self, percent: i32, file: String) {
-        let ui = self.ui();
-        ui.set_emoji_semantic_percent(percent.clamp(0, 100));
-        let locale = self.locale();
-        let status = if file.starts_with("index") {
-            messages::emoji_semantic_indexing(percent.clamp(0, 100)).render(locale)
-        } else {
-            messages::emoji_semantic_downloading(percent.clamp(0, 100)).render(locale)
-        };
-        ui.set_emoji_semantic_status(status.into());
+    pub(crate) fn handle_emoji_semantic_download_progress(
+        &self,
+        model: EmojiSemanticModel,
+        percent: i32,
+        file: String,
+    ) {
+        {
+            let mut state = self.state.borrow_mut();
+            if !state.emoji.semantic_downloading
+                || state.emoji.semantic_downloading_model != Some(model)
+            {
+                return;
+            }
+            state.emoji.semantic_download_percent = percent.clamp(0, 100);
+            state.emoji.semantic_download_file = file;
+        }
+        self.sync_emoji_settings_extras();
     }
 
     pub(crate) fn handle_emoji_semantic_download_done(
         &self,
+        _model: EmojiSemanticModel,
         result: Result<SemanticModelInfo, String>,
     ) {
         {
             let mut state = self.state.borrow_mut();
             state.emoji.semantic_downloading = false;
+            state.emoji.semantic_downloading_model = None;
+            state.emoji.semantic_download_percent = 0;
+            state.emoji.semantic_download_file.clear();
             state.emoji.semantic_cancel = None;
         }
         match result {
@@ -1149,12 +1260,17 @@ impl Controller {
         self.schedule_unload();
     }
 
-    pub(crate) fn delete_emoji_semantic_model(&self) {
+    pub(crate) fn delete_emoji_semantic_model(&self, model_id: &str) {
+        let Some(model) = EmojiSemanticModel::from_id(model_id) else {
+            return;
+        };
         if self.state.borrow().emoji.semantic_downloading {
             return;
         }
-        self.unload_emoji_semantic();
-        match delete_models(&default_models_root()) {
+        if self.state.borrow().emoji.semantic_active_model == Some(model) {
+            self.unload_emoji_semantic();
+        }
+        match delete_model(&default_models_root(), model) {
             Ok(()) => {
                 self.say(messages::emoji_semantic_deleted());
                 self.sync_emoji_settings_extras();

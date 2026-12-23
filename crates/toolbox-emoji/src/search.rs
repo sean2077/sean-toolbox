@@ -203,16 +203,55 @@ pub fn lexical_search(
     hits
 }
 
+/// Decide whether Tier 2 offline semantic search should be triggered for `query`.
+///
+/// Skips queries where dense embedding models only inject noise: explicit `:shortcode:`
+/// lookups, single ASCII characters, exact glyph pastes, and pure single-token ASCII pinyin
+/// queries that Tier 1 already resolved cleanly.
+pub fn should_run_semantic(query: &str, lexical: &[SearchHit]) -> bool {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.starts_with(':') {
+        return false;
+    }
+    if lexical.first().is_some_and(|h| h.score >= 900.0) {
+        return false;
+    }
+    if trimmed.is_ascii() {
+        let alnum_len = trimmed.bytes().filter(u8::is_ascii_alphanumeric).count();
+        if alnum_len <= 1 {
+            return false;
+        }
+        let single_word = !trimmed.chars().any(char::is_whitespace);
+        if single_word
+            && lexical
+                .first()
+                .is_some_and(|h| h.source == MatchSource::Pinyin)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// Reciprocal Rank Fusion blending Tier 1 lexical results with Tier 2 semantic results.
 ///
-/// Strong exact/prefix lexical matches retain top priority while semantic hits surface
-/// natural-language intent matches (e.g. "加班到崩溃", "礼貌拒绝") seamlessly.
+/// `semantic` holds `(catalog_index, confidence)` pairs sorted descending, where `confidence`
+/// is a calibrated strength in `[0.0, 1.0]` (or legacy cosine score). Strong exact/prefix
+/// lexical matches retain top priority while high-confidence semantic hits surface
+/// natural-language intent matches (e.g. "加班到崩溃", "礼貌拒绝") without tail noise.
 pub fn rrf_fuse(lexical: &[SearchHit], semantic: &[(usize, f32)], limit: usize) -> Vec<SearchHit> {
     if semantic.is_empty() {
         return lexical.iter().take(limit).cloned().collect();
     }
     const K_LEX: f32 = 18.0;
-    const K_SEM: f32 = 24.0;
+    const K_SEM: f32 = 22.0;
+
+    let has_strong_lexical = lexical
+        .first()
+        .is_some_and(|h| matches!(h.source, MatchSource::Exact | MatchSource::Pinyin));
 
     let mut combined: HashMap<usize, (f32, bool, bool, MatchSource)> = HashMap::new();
 
@@ -220,21 +259,26 @@ pub fn rrf_fuse(lexical: &[SearchHit], semantic: &[(usize, f32)], limit: usize) 
         // Give exact/high-confidence lexical matches extra anchor weight so obvious
         // keyword or shortcode queries never drift away when semantic results arrive.
         let lex_weight = match hit.source {
-            MatchSource::Exact => 2.2,
-            MatchSource::Prefix => 1.5,
-            MatchSource::Pinyin => 1.35,
-            _ => 1.0,
+            MatchSource::Exact => 2.4,
+            MatchSource::Prefix => 1.55,
+            MatchSource::Pinyin => 1.45,
+            _ => 0.9,
         };
         let rrf = lex_weight / (K_LEX + (rank as f32) + 1.0);
         combined.insert(hit.index, (rrf, true, false, hit.source));
     }
 
-    for (rank, &(index, cosine)) in semantic.iter().enumerate() {
-        if cosine < 0.25 {
+    for (rank, &(index, confidence)) in semantic.iter().enumerate() {
+        if confidence < 0.15 {
             continue;
         }
-        // Modulate semantic RRF slightly by cosine strength so weak tail matches don't overpower.
-        let sem_weight = 1.0 + (cosine - 0.5).clamp(0.0, 0.5);
+        let already_lexical = combined.contains_key(&index);
+        // When lexical already nailed an exact/pinyin query, require stronger semantic
+        // confidence before appending purely semantic items to avoid tail clutter.
+        if has_strong_lexical && !already_lexical && confidence < 0.35 {
+            continue;
+        }
+        let sem_weight = 0.45 + 1.25 * confidence.clamp(0.0, 1.0);
         let rrf = sem_weight / (K_SEM + (rank as f32) + 1.0);
         combined
             .entry(index)
@@ -390,6 +434,17 @@ fn score_entry(
         }
     }
 
+    // 6.5. Chinese natural-sentence reverse-term matching: unspaced Chinese phrases like
+    //      "气死我了", "下班喝一杯", "项目上线成功", "修了个严重的bug" contain known 2+ char
+    //      Chinese aliases/names/keywords or embedded >=3 char ASCII dev terms.
+    if best_score < 140.0
+        && query_lc.chars().count() >= 3
+        && has_cjk(query_lc)
+        && let Some((s, src)) = score_chinese_sentence(entry, query_lc, custom_aliases)
+    {
+        consider!(s, src);
+    }
+
     // 7. Bounded fuzzy fallback (edit distance <= 1 for ASCII len 4..=6, <= 2 for >= 7;
     //    or ordered character subsequence for multi-char CJK phrases).
     if best_score == 0.0 {
@@ -508,6 +563,115 @@ fn is_ascii_query(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
+fn has_cjk(s: &str) -> bool {
+    s.chars()
+        .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c) || ('\u{3400}'..='\u{4DBF}').contains(&c))
+}
+
+/// Check whether `needle` (ASCII) appears in `haystack` on ASCII alphanumeric boundaries,
+/// allowing CJK characters directly adjacent (e.g. `"bug"` in `"修了个严重的bug"`).
+fn contains_ascii_word(haystack: &str, needle: &str) -> bool {
+    if needle.len() < 3 || !needle.is_ascii() {
+        return false;
+    }
+    let bytes = haystack.as_bytes();
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(needle) {
+        let idx = start + rel;
+        let end = idx + needle.len();
+        let left_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+/// Score a multi-character Chinese sentence (e.g. "下班喝一杯", "气死我了", "项目上线成功")
+/// by finding distinct 2+ char Chinese aliases/names/keywords (or embedded >=3 char ASCII terms)
+/// contained inside the query.
+fn score_chinese_sentence<'a>(
+    entry: &'a EmojiEntry,
+    query_lc: &str,
+    custom_aliases: Option<&'a [(String, String, String)]>,
+) -> Option<(f32, MatchSource)> {
+    const GENERIC_ZH: &[&str] = &["表情", "颜文字", "符号", "标志", "按钮"];
+    let query_chars = query_lc.chars().filter(|c| !c.is_whitespace()).count();
+    if query_chars < 3 {
+        return None;
+    }
+
+    let mut matched: Vec<&'a str> = Vec::new();
+    let mut covered_chars = 0usize;
+    let mut best_tier = 0u8; // 3=custom, 2=name/alias, 1=keyword
+
+    let mut try_term = |term: &'a str, tier: u8| {
+        if term.is_empty() || GENERIC_ZH.contains(&term) {
+            return;
+        }
+        let t_chars = term.chars().count();
+        let hit = if has_cjk(term) {
+            t_chars >= 2 && t_chars < query_chars && query_lc.contains(term)
+        } else {
+            contains_ascii_word(query_lc, term)
+        };
+        if !hit {
+            return;
+        }
+        // Avoid double-counting substrings of an already-matched longer term (e.g. "上线" inside "上线成功").
+        if matched.iter().any(|m| m.contains(term)) {
+            best_tier = best_tier.max(tier);
+            return;
+        }
+        // If this term subsumes a shorter previous match, replace its char count.
+        matched.retain(|m| {
+            if term.contains(m) {
+                covered_chars = covered_chars.saturating_sub(m.chars().count());
+                false
+            } else {
+                true
+            }
+        });
+        matched.push(term);
+        covered_chars += t_chars;
+        best_tier = best_tier.max(tier);
+    };
+
+    if let Some(aliases) = custom_aliases {
+        for (a, _, _) in aliases {
+            try_term(a, 3);
+        }
+    }
+    try_term(&entry.zh_name_lc, 2);
+    for alias in &entry.aliases_lc {
+        try_term(alias, 2);
+    }
+    for kw in &entry.zh_keywords_lc {
+        try_term(kw, 1);
+    }
+
+    if matched.is_empty() {
+        return None;
+    }
+
+    let coverage = (covered_chars.min(query_chars) as f32) / (query_chars as f32);
+    let multi_bonus = if matched.len() >= 2 { 24.0 } else { 0.0 };
+    let tier_base = match best_tier {
+        3 => 130.0,
+        2 => 102.0,
+        _ => 78.0,
+    };
+    let score = tier_base + coverage * 36.0 + multi_bonus;
+    let source = if best_tier >= 2 && (matched.len() >= 2 || coverage >= 0.45) {
+        MatchSource::Prefix
+    } else {
+        MatchSource::Fuzzy
+    };
+    Some((score, source))
+}
+
 fn bounded_damerau_levenshtein(a: &str, b: &str, max_dist: usize) -> usize {
     let a_bytes = a.as_bytes();
     let b_bytes = b.as_bytes();
@@ -622,6 +786,90 @@ mod tests {
             fused
                 .iter()
                 .any(|h| h.index == 30 && h.source == MatchSource::Semantic)
+        );
+    }
+
+    #[test]
+    fn lexical_search_handles_unspaced_chinese_sentences_and_mixed_dev_terms() {
+        let catalog = Catalog::global();
+        let state = EmojiState::default();
+        let now = 1_750_000_000;
+
+        let angry = lexical_search(catalog, &state, "气死我了", now, 10);
+        assert!(
+            angry.iter().take(5).any(|h| matches!(
+                catalog.get(h.index).unwrap().glyph.as_str(),
+                "😡" | "😤" | "🤬"
+            )),
+            "expected angry emoji for 气死我了"
+        );
+
+        let drinks = lexical_search(catalog, &state, "下班喝一杯", now, 10);
+        assert_eq!(catalog.get(drinks[0].index).unwrap().glyph, "🍺");
+
+        let ship = lexical_search(catalog, &state, "项目上线成功", now, 10);
+        assert!(ship.iter().take(5).any(|h| matches!(
+            catalog.get(h.index).unwrap().glyph.as_str(),
+            "🚀" | "🎉" | "🥳"
+        )));
+
+        let bug = lexical_search(catalog, &state, "修了个严重的bug", now, 10);
+        assert!(
+            bug.iter()
+                .take(5)
+                .any(|h| matches!(catalog.get(h.index).unwrap().glyph.as_str(), "🐛" | "🐞"))
+        );
+    }
+
+    #[test]
+    fn semantic_gating_skips_shortcodes_single_chars_and_pure_pinyin() {
+        let catalog = Catalog::global();
+        let state = EmojiState::default();
+        let now = 1_750_000_000;
+
+        let sc = lexical_search(catalog, &state, ":rocket:", now, 10);
+        assert!(!should_run_semantic(":rocket:", &sc));
+
+        let single = lexical_search(catalog, &state, "z", now, 10);
+        assert!(!should_run_semantic("z", &single));
+
+        let pinyin = lexical_search(catalog, &state, "chigua", now, 10);
+        assert!(!should_run_semantic("chigua", &pinyin));
+
+        let pinyin_init = lexical_search(catalog, &state, "lmjj", now, 10);
+        assert!(!should_run_semantic("lmjj", &pinyin_init));
+
+        let glyph = lexical_search(catalog, &state, "🚀", now, 10);
+        assert!(!should_run_semantic("🚀", &glyph));
+
+        // Natural-language Chinese and English queries MUST run semantic search.
+        let zh_nl = lexical_search(catalog, &state, "下雨了没带伞", now, 10);
+        assert!(should_run_semantic("下雨了没带伞", &zh_nl));
+
+        let en_nl = lexical_search(catalog, &state, "celebrate shipping a new release", now, 10);
+        assert!(should_run_semantic(
+            "celebrate shipping a new release",
+            &en_nl
+        ));
+
+        let en_word = lexical_search(catalog, &state, "coffee", now, 10);
+        assert!(should_run_semantic("coffee", &en_word));
+    }
+
+    #[test]
+    fn rrf_fusion_trims_low_confidence_semantic_tail_on_exact_lexical_queries() {
+        let lex = vec![SearchHit {
+            index: 10,
+            score: 240.0,
+            source: MatchSource::Exact,
+        }];
+        let sem = vec![(10, 0.85), (20, 0.50), (30, 0.20), (40, 0.10)];
+        let fused = rrf_fuse(&lex, &sem, 10);
+        assert_eq!(fused[0].index, 10);
+        assert!(fused.iter().any(|h| h.index == 20));
+        assert!(
+            !fused.iter().any(|h| h.index == 30 || h.index == 40),
+            "weak semantic-only tail should be filtered when lexical has an Exact hit"
         );
     }
 }

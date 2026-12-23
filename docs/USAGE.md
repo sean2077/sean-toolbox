@@ -431,7 +431,11 @@ sean-toolbox link service status|install|uninstall|restart
 ### 双层离线智能检索
 
 - **基础词法层（0 ms，内置零依赖）**：覆盖 Unicode 16.0 全量基础 Emoji（默认折叠肤色变体）与精选常用 Unicode 符号/颜文字（如 `→`、`✓`、`⌘`、`¯\_(ツ)_/¯`），支持 CLDR 中英文、全拼/简拼首字母（如 `chigua`、`lmjj`）、中文口语/网络梗别名（如狗头、吃瓜、摸鱼、加班崩溃）、GitHub/Slack `:shortcode:` 与常见 Gitmoji/开发者词（`lgtm`、`bug`、`deploy`、`wip`）、拼写容错与个人高频（frecency）加权。
-- **离线语义增强层（按需下载）**：在“设置 → Emoji”可按需下载量化多语言语义模型（`multilingual-e5-small` int8，约 135 MB，纯 Rust `tract-onnx` 推理，默认支持 Hugging Face 与 `hf-mirror.com` 自动回退）。输入时先立刻呈现词法结果，停顿约 150 ms 后在后台运行语义向量检索并通过 RRF 混合重排；空闲达到配置的保活分钟数（默认 5 分钟）后自动卸载释放内存，常驻宿主不加载模型。
+- **离线语义增强层（按需下载、多模型共存）**：在“Emoji → 语义模型”可按需选择并下载量化多语言语义模型（纯 Rust `tract-onnx` 推理，默认支持 Hugging Face 与 `hf-mirror.com` 自动回退，各模型可独立下载/删除共存）：
+  - **Arctic Embed M v2.0（推荐默认）**：`Snowflake/snowflake-arctic-embed-m-v2.0` int8，约 313 MB，Apache-2.0，中英检索精度与响应速度均衡（约 87 ms/次）；
+  - **BGE-M3（最高精度）**：`onnx-community/bge-m3-ONNX` int8，约 558 MB，MIT，中文口语、成语与隐晦意图理解最强（约 156 ms/次）；
+  - **Multilingual E5 Small（轻量极速）**：`Xenova/multilingual-e5-small` int8，约 129 MB，MIT，体积最小、推理最快（约 25 ms/次）。
+  输入时先立刻呈现词法结果（含无空格中文短句词项命中）；对自然语言查询停顿约 150 ms 后在后台运行语义向量检索，经每查询 z-score 置信度过滤与 RRF 混合重排（`:shortcode:`、单字符和已命中的纯拼音查询自动跳过语义噪音）；空闲达到配置的保活分钟数（默认 5 分钟）后自动卸载释放内存，常驻宿主不加载模型。
 
 ### 快捷键与右键操作
 

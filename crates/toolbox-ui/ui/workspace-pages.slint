@@ -25,6 +25,18 @@ export struct OcrModelRow {
     percent: int,
 }
 
+export struct EmojiSemanticModelRow {
+    id: string,
+    name: string,
+    summary: string,
+    status: string,
+    action-label: string,
+    selected: bool,
+    installed: bool,
+    downloading: bool,
+    percent: int,
+}
+
 // ==================== SCREENSHOT & OCR PAGE ====================
 
 export component ScreenshotWorkspacePage inherits Rectangle {
@@ -405,10 +417,8 @@ export component EmojiWorkspacePage inherits Rectangle {
     in-out property <int> skin-tone: 0;
     in-out property <string> idle-minutes: "5";
     in property <string> idle-minutes-error;
-    in property <bool> semantic-installed: false;
-    in property <bool> semantic-downloading: false;
-    in property <int> semantic-percent: 0;
-    in property <string> semantic-status;
+    in property <[EmojiSemanticModelRow]> semantic-models;
+    in property <bool> semantic-any-downloading: false;
     in-out property <string> mirror;
     in property <string> mirror-error;
     in-out property <string> target-input;
@@ -425,9 +435,10 @@ export component EmojiWorkspacePage inherits Rectangle {
     callback instant-changed;
     callback record-shortcut;
     callback open-picker;
-    callback download-semantic;
-    callback cancel-semantic;
-    callback delete-semantic;
+    callback select-semantic-model(string);
+    callback download-semantic-model(string);
+    callback cancel-semantic-download;
+    callback delete-semantic-model(string);
     callback add-alias(string, string);
     callback remove-alias(string);
     callback clear-history;
@@ -584,25 +595,91 @@ export component EmojiWorkspacePage inherits Rectangle {
                     }
                     VerticalLayout {
                         spacing: 0px;
-                        SettingRow {
-                            title: @tr("ui.settings.emoji_semantic_title" => "Offline semantic search model (multilingual-e5-small)");
-                            description: root.semantic-status;
-                            control-width: 190px;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                if !root.semantic-downloading && !root.semantic-installed: ActionButton { text: @tr("ui.settings.emoji_semantic_download" => "Download (~135 MB)"); small: true; primary: true; clicked => { root.download-semantic(); } }
-                                if root.semantic-downloading: ActionButton { text: @tr("ui.action.cancel" => "Cancel"); small: true; danger: true; clicked => { root.cancel-semantic(); } }
-                                if !root.semantic-downloading && root.semantic-installed: ActionButton { text: @tr("ui.action.delete" => "Delete"); small: true; danger: true; subtle: true; clicked => { root.delete-semantic(); } }
-                            }
-                        }
-                        if root.semantic-downloading: VerticalLayout {
-                            padding-left: 14px; padding-right: 14px; padding-bottom: 12px;
-                            Rectangle {
-                                height: 6px; border-radius: 3px; background: Theme.raised;
-                                Rectangle { x: 0px; y: 0px; height: 6px; border-radius: 3px; width: parent.width * clamp(root.semantic-percent, 0, 100) / 100; background: Theme.accent; }
-                            }
+                        VerticalLayout {
+                            padding: Metrics.space-md;
+                            spacing: 4px;
+                            FieldLabel { text: @tr("ui.settings.emoji_semantic_section_title" => "Offline semantic search model"); }
+                            Caption { text: @tr("ui.settings.emoji_semantic_section_hint" => "Models download on demand and can coexist locally. Pick the default model below; if it is not installed yet, the picker falls back to another installed model."); }
                         }
                         Divider {}
+                        for row in root.semantic-models: VerticalLayout {
+                            spacing: 0px;
+                            Rectangle {
+                                background: row.selected ? Theme.accent-soft : row-touch.has-hover ? Theme.hover : transparent;
+                                animate background { duration: 110ms; easing: ease-out; }
+                                row-touch := TouchArea {
+                                    enabled: root.editable;
+                                    mouse-cursor: pointer;
+                                    clicked => { root.select-semantic-model(row.id); }
+                                }
+                                HorizontalLayout {
+                                    padding-left: Metrics.space-md;
+                                    padding-right: Metrics.space-md;
+                                    padding-top: 10px;
+                                    padding-bottom: 10px;
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        width: 18px;
+                                        RadioDot { selected: row.selected; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        alignment: center;
+                                        Text {
+                                            text: row.name;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            color: row.selected ? Theme.accent : Theme.text;
+                                            wrap: word-wrap;
+                                        }
+                                        Caption { text: row.summary; }
+                                        Text {
+                                            text: row.status;
+                                            font-size: 11px;
+                                            color: row.installed ? Theme.success : Theme.muted;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            if !row.downloading && !row.installed: ActionButton {
+                                                text: row.action-label;
+                                                small: true;
+                                                primary: row.selected;
+                                                enabled: !root.semantic-any-downloading;
+                                                clicked => { root.download-semantic-model(row.id); }
+                                            }
+                                            if row.downloading: ActionButton {
+                                                text: @tr("ui.action.cancel" => "Cancel");
+                                                small: true;
+                                                danger: true;
+                                                clicked => { root.cancel-semantic-download(); }
+                                            }
+                                            if !row.downloading && row.installed: ActionButton {
+                                                text: @tr("ui.action.delete" => "Delete");
+                                                small: true;
+                                                danger: true;
+                                                subtle: true;
+                                                enabled: !root.semantic-any-downloading;
+                                                clicked => { root.delete-semantic-model(row.id); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if row.downloading: VerticalLayout {
+                                padding-left: 44px; padding-right: 14px; padding-bottom: 10px;
+                                Rectangle {
+                                    height: 5px; border-radius: 2.5px; background: Theme.raised;
+                                    Rectangle { x: 0px; y: 0px; height: 5px; border-radius: 2.5px; width: parent.width * clamp(row.percent, 0, 100) / 100; background: Theme.accent; }
+                                }
+                            }
+                            Divider {}
+                        }
                         VerticalLayout {
                             padding: Metrics.space-md;
                             spacing: 8px;

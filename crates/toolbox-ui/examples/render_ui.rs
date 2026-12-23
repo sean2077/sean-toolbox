@@ -1524,14 +1524,104 @@ fn main() -> Result<(), Box<dyn Error>> {
             "devtools-page" => manager.set_page(9),
             "settings-emoji" | "emoji-page" => {
                 manager.set_page(7);
-                manager.set_emoji_semantic_status(
-                    if locale == Locale::ZhCn {
-                        "尚未下载（约 128.9 MB），下载一次即可离线按情绪或自然语言搜索。"
-                    } else {
-                        "Not downloaded (~128.9 MB). Download once to search by mood or natural language offline."
-                    }
-                    .into(),
-                );
+                if scene == "settings-emoji" {
+                    manager.invoke_focus_settings_problem(9);
+                }
+                manager.set_emoji_semantic_models(ModelRc::new(VecModel::from(vec![
+                    EmojiSemanticModelRow {
+                        id: "arctic-embed-m-v2".into(),
+                        name: if locale == Locale::ZhCn {
+                            "Arctic Embed M v2.0（推荐）"
+                        } else {
+                            "Arctic Embed M v2.0 (Recommended)"
+                        }
+                        .into(),
+                        summary: if locale == Locale::ZhCn {
+                            "中英文精度与响应速度均衡（约 87 ms/次，Apache-2.0）。"
+                        } else {
+                            "Balanced Chinese/English accuracy and speed (~87 ms/query, Apache-2.0)."
+                        }
+                        .into(),
+                        status: if locale == Locale::ZhCn {
+                            "已安装并完成本地索引（318.7 MB），自然语言搜索完全离线运行。"
+                        } else {
+                            "Installed and indexed locally (318.7 MB). Natural-language search runs completely offline."
+                        }
+                        .into(),
+                        action_label: if locale == Locale::ZhCn {
+                            "下载（312.8 MB）"
+                        } else {
+                            "Download (312.8 MB)"
+                        }
+                        .into(),
+                        selected: true,
+                        installed: true,
+                        downloading: false,
+                        percent: 0,
+                    },
+                    EmojiSemanticModelRow {
+                        id: "bge-m3".into(),
+                        name: if locale == Locale::ZhCn {
+                            "BGE-M3（最高精度）"
+                        } else {
+                            "BGE-M3 (Highest precision)"
+                        }
+                        .into(),
+                        summary: if locale == Locale::ZhCn {
+                            "中文口语、成语与隐晦意图理解最强（约 156 ms/次，MIT）。"
+                        } else {
+                            "Best understanding of Chinese idioms, slang, and subtle intent (~156 ms/query, MIT)."
+                        }
+                        .into(),
+                        status: if locale == Locale::ZhCn {
+                            "尚未下载（约 558.4 MB），下载一次即可离线按情绪或自然语言搜索。"
+                        } else {
+                            "Not downloaded (~558.4 MB). Download once to search by mood or natural language offline."
+                        }
+                        .into(),
+                        action_label: if locale == Locale::ZhCn {
+                            "下载（558.4 MB）"
+                        } else {
+                            "Download (558.4 MB)"
+                        }
+                        .into(),
+                        selected: false,
+                        installed: false,
+                        downloading: false,
+                        percent: 0,
+                    },
+                    EmojiSemanticModelRow {
+                        id: "multilingual-e5-small".into(),
+                        name: if locale == Locale::ZhCn {
+                            "Multilingual E5 Small（轻量极速）"
+                        } else {
+                            "Multilingual E5 Small (Lightweight)"
+                        }
+                        .into(),
+                        summary: if locale == Locale::ZhCn {
+                            "体积最小、低配 CPU 推理最快（约 25 ms/次，MIT）。"
+                        } else {
+                            "Smallest footprint and fastest CPU inference (~25 ms/query, MIT)."
+                        }
+                        .into(),
+                        status: if locale == Locale::ZhCn {
+                            "尚未下载（约 128.9 MB），下载一次即可离线按情绪或自然语言搜索。"
+                        } else {
+                            "Not downloaded (~128.9 MB). Download once to search by mood or natural language offline."
+                        }
+                        .into(),
+                        action_label: if locale == Locale::ZhCn {
+                            "下载（128.9 MB）"
+                        } else {
+                            "Download (128.9 MB)"
+                        }
+                        .into(),
+                        selected: false,
+                        installed: false,
+                        downloading: false,
+                        percent: 0,
+                    },
+                ])));
                 manager.set_emoji_history_summary(
                     if locale == Locale::ZhCn {
                         "历史记录 12 项 · 收藏置顶 3 项（保存于 emoji/state.json）"
