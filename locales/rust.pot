@@ -930,6 +930,34 @@ msgctxt "rust.emoji_pill_lexical_only"
 msgid "Fast · +AI"
 msgstr ""
 
+msgctxt "rust.emoji_semantic_model_name_arctic_v2"
+msgid "Arctic Embed M v2.0 (Recommended)"
+msgstr ""
+
+msgctxt "rust.emoji_semantic_model_desc_arctic_v2"
+msgid "Balanced Chinese/English accuracy and speed (~87 ms/query, Apache-2.0)."
+msgstr ""
+
+msgctxt "rust.emoji_semantic_model_name_bge_m3"
+msgid "BGE-M3 (Highest precision)"
+msgstr ""
+
+msgctxt "rust.emoji_semantic_model_desc_bge_m3"
+msgid "Best understanding of Chinese idioms, slang, and subtle intent (~156 ms/query, MIT)."
+msgstr ""
+
+msgctxt "rust.emoji_semantic_model_name_e5_small"
+msgid "Multilingual E5 Small (Lightweight)"
+msgstr ""
+
+msgctxt "rust.emoji_semantic_model_desc_e5_small"
+msgid "Smallest footprint and fastest CPU inference (~25 ms/query, MIT)."
+msgstr ""
+
+msgctxt "rust.emoji_semantic_download_action"
+msgid "Download ({size})"
+msgstr ""
+
 msgctxt "rust.emoji_semantic_ready"
 msgid "Installed and indexed locally ({size}). Natural-language search runs completely offline."
 msgstr ""

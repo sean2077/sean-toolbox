@@ -947,11 +947,15 @@ impl Controller {
             Event::EmojiSemanticResults { generation, result } => {
                 self.handle_emoji_semantic_results(generation, result);
             }
-            Event::EmojiSemanticDownloadProgress { percent, file } => {
-                self.handle_emoji_semantic_download_progress(percent, file);
+            Event::EmojiSemanticDownloadProgress {
+                model,
+                percent,
+                file,
+            } => {
+                self.handle_emoji_semantic_download_progress(model, percent, file);
             }
-            Event::EmojiSemanticDownloadDone(result) => {
-                self.handle_emoji_semantic_download_done(result);
+            Event::EmojiSemanticDownloadDone { model, result } => {
+                self.handle_emoji_semantic_download_done(model, result);
             }
             Event::EmojiEmitted {
                 text,
@@ -1246,13 +1250,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     });
-    ui.on_download_emoji_semantic_model(|| {
-        with_controller(Controller::start_emoji_semantic_download)
+    ui.on_select_emoji_semantic_model(|id| {
+        with_controller(|c| c.select_setting_emoji_semantic_model(id.as_str()))
+    });
+    ui.on_download_emoji_semantic_model(|id| {
+        with_controller(|c| c.start_emoji_semantic_download(id.as_str()))
     });
     ui.on_cancel_emoji_semantic_download(|| {
         with_controller(Controller::cancel_emoji_semantic_download)
     });
-    ui.on_delete_emoji_semantic_model(|| with_controller(Controller::delete_emoji_semantic_model));
+    ui.on_delete_emoji_semantic_model(|id| {
+        with_controller(|c| c.delete_emoji_semantic_model(id.as_str()))
+    });
     ui.on_add_emoji_custom_alias(|target, aliases| {
         with_controller(|c| c.add_emoji_custom_alias(target.into(), aliases.into()))
     });

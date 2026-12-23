@@ -204,27 +204,79 @@ impl EmojiEntry {
         format_codepoints(self.glyph_with_tone(tone))
     }
 
-    /// Build a compact bilingual text passage representing this item for semantic embedding.
-    pub fn semantic_passage(&self) -> String {
-        let mut parts: Vec<&str> = Vec::with_capacity(16);
-        parts.push(&self.zh_name);
-        if self.en_name != self.zh_name {
-            parts.push(&self.en_name);
+    /// Build a deduplicated, language-grouped text description for semantic embedding.
+    ///
+    /// Chinese terms are joined with compact commas (no spaces, avoiding spurious SentencePiece
+    /// metaspace tokens) and generic CLDR anatomy/boilerplate tags are stripped from keyword lists
+    /// so each emoji's distinctive meaning stays sharp.
+    pub fn semantic_passage_body(&self) -> String {
+        const NOISE_ZH: &[&str] = &["脸", "手", "身体", "表情", "颜文字"];
+        const NOISE_EN: &[&str] = &["face", "hand", "body", "person", "kaomoji", "smiley"];
+
+        let mut zh_terms: Vec<&str> = Vec::with_capacity(14);
+        let mut en_terms: Vec<&str> = Vec::with_capacity(12);
+        let mut seen_zh: Vec<String> = Vec::with_capacity(14);
+        let mut seen_en: Vec<String> = Vec::with_capacity(12);
+
+        fn push_unique<'a>(
+            out: &mut Vec<&'a str>,
+            seen: &mut Vec<String>,
+            term: &'a str,
+            cap: usize,
+        ) {
+            let t = term.trim();
+            if t.is_empty() || out.len() >= cap {
+                return;
+            }
+            let lc = t.to_lowercase();
+            if !seen.iter().any(|s| s == &lc) {
+                seen.push(lc);
+                out.push(t);
+            }
         }
-        for alias in self.aliases.iter().take(10) {
-            parts.push(alias);
+
+        if contains_cjk(&self.zh_name) {
+            push_unique(&mut zh_terms, &mut seen_zh, &self.zh_name, 12);
         }
-        for kw in self.zh_keywords.iter().take(8) {
-            parts.push(kw);
+        push_unique(&mut en_terms, &mut seen_en, &self.en_name, 10);
+
+        for alias in &self.aliases {
+            if contains_cjk(alias) {
+                push_unique(&mut zh_terms, &mut seen_zh, alias, 12);
+            } else if alias.is_ascii() {
+                push_unique(&mut en_terms, &mut seen_en, alias, 10);
+            }
         }
-        for kw in self.en_keywords.iter().take(6) {
-            parts.push(kw);
+        for kw in &self.zh_keywords {
+            if !NOISE_ZH.contains(&kw.as_str()) {
+                push_unique(&mut zh_terms, &mut seen_zh, kw, 12);
+            }
         }
-        for sc in self.shortcodes.iter().take(2) {
-            parts.push(sc);
+        for kw in &self.en_keywords {
+            let lc = kw.to_lowercase();
+            if !NOISE_EN.contains(&lc.as_str()) {
+                push_unique(&mut en_terms, &mut seen_en, kw, 10);
+            }
         }
-        format!("passage: {}", parts.join(" "))
+
+        match (zh_terms.is_empty(), en_terms.is_empty()) {
+            (false, false) => format!("{};{}", zh_terms.join(","), en_terms.join(", ")),
+            (false, true) => zh_terms.join(","),
+            (true, false) => en_terms.join(", "),
+            (true, true) => self.zh_name.clone(),
+        }
     }
+
+    /// Build a compact bilingual text passage representing this item for semantic embedding
+    /// (with the E5 `"passage: "` prefix).
+    pub fn semantic_passage(&self) -> String {
+        format!("passage: {}", self.semantic_passage_body())
+    }
+}
+
+fn contains_cjk(s: &str) -> bool {
+    s.chars()
+        .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c) || ('\u{3400}'..='\u{4DBF}').contains(&c))
 }
 
 pub fn format_codepoints(text: &str) -> String {
@@ -468,5 +520,35 @@ mod tests {
         assert_eq!(full, "jiabanbengkui");
         assert_eq!(initials, "jbbk");
         assert!(catalog.pinyin().convert("rocket").is_none());
+    }
+
+    #[test]
+    fn semantic_passage_body_deduplicates_and_groups_by_language() {
+        let catalog = Catalog::global();
+        let rocket = catalog.by_id("1f680").unwrap();
+        let body = rocket.semantic_passage_body();
+        let (zh_part, en_part) = body.split_once(';').expect("bilingual separator");
+        assert!(zh_part.starts_with("火箭,"));
+        assert!(
+            !zh_part.contains("火箭,火箭"),
+            "duplicates should be stripped"
+        );
+        assert!(
+            !zh_part.contains(' '),
+            "Chinese terms should use compact commas"
+        );
+        assert!(en_part.starts_with("rocket, "));
+        assert!(en_part.contains("deploy"));
+
+        let crying = catalog.by_id("1f62d").unwrap();
+        let cry_body = crying.semantic_passage_body();
+        assert!(
+            !cry_body
+                .split(';')
+                .next()
+                .unwrap()
+                .split(',')
+                .any(|w| w == "脸")
+        );
     }
 }

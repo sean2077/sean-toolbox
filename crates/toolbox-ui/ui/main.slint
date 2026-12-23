@@ -18,7 +18,7 @@ import { DevToolsWindow, DevToolRow, DevKvRow, DevDiffLineRow, DevRegexMatchRow 
 import { OverviewPage } from "overview-page.slint";
 import { CommandPaletteModal, CommandPaletteRow } from "command-palette.slint";
 import { SettingsPage, ShortcutEditor } from "settings-page.slint";
-import { OcrModelRow, ScreenshotWorkspacePage, EmojiWorkspacePage, DevToolsWorkspacePage } from "workspace-pages.slint";
+import { OcrModelRow, EmojiSemanticModelRow, ScreenshotWorkspacePage, EmojiWorkspacePage, DevToolsWorkspacePage } from "workspace-pages.slint";
 
 export { Palette } from "std-widgets.slint";
 export { Theme, Metrics } from "components.slint";
@@ -35,7 +35,7 @@ export { SkillsState, SkillListRow, SkillAppRow, SkillRepositoryRow } from "skil
 export { LinkGridCell, LinkPeerRow, DiscoveredHubRow } from "link-page.slint";
 export { DevToolsWindow, DevToolRow, DevKvRow, DevDiffLineRow, DevRegexMatchRow } from "devtools.slint";
 export { CommandPaletteRow } from "command-palette.slint";
-export { OcrModelRow } from "workspace-pages.slint";
+export { OcrModelRow, EmojiSemanticModelRow } from "workspace-pages.slint";
 
 export struct ProfileRow {
     source-index: int,
@@ -332,12 +332,11 @@ export component AppWindow inherits Window {
     in-out property <int> setting-emoji-skin-tone: 0;
     in-out property <string> setting-emoji-idle-minutes: "5";
     in-out property <string> setting-emoji-idle-minutes-error;
+    in-out property <string> setting-emoji-semantic-model: "arctic-embed-m-v2";
     in-out property <string> setting-emoji-semantic-mirror;
     in-out property <string> setting-emoji-semantic-mirror-error;
-    in-out property <bool> emoji-semantic-installed: false;
-    in-out property <bool> emoji-semantic-downloading: false;
-    in-out property <int> emoji-semantic-percent: 0;
-    in-out property <string> emoji-semantic-status;
+    in-out property <[EmojiSemanticModelRow]> emoji-semantic-models;
+    in-out property <bool> emoji-semantic-any-downloading: false;
     in-out property <string> emoji-alias-target;
     in-out property <string> emoji-alias-input;
     in-out property <string> emoji-alias-error;
@@ -438,9 +437,10 @@ export component AppWindow inherits Window {
     callback open-memo-panel;
     callback open-devtools;
     callback open-devtools-tool(string);
-    callback download-emoji-semantic-model;
+    callback select-emoji-semantic-model(string);
+    callback download-emoji-semantic-model(string);
     callback cancel-emoji-semantic-download;
-    callback delete-emoji-semantic-model;
+    callback delete-emoji-semantic-model(string);
     callback add-emoji-custom-alias(string, string);
     callback remove-emoji-custom-alias(string);
     callback clear-emoji-history;
@@ -1460,10 +1460,8 @@ export component AppWindow inherits Window {
                             skin-tone <=> root.setting-emoji-skin-tone;
                             idle-minutes <=> root.setting-emoji-idle-minutes;
                             idle-minutes-error: root.setting-emoji-idle-minutes-error;
-                            semantic-installed: root.emoji-semantic-installed;
-                            semantic-downloading: root.emoji-semantic-downloading;
-                            semantic-percent: root.emoji-semantic-percent;
-                            semantic-status: root.emoji-semantic-status;
+                            semantic-models: root.emoji-semantic-models;
+                            semantic-any-downloading: root.emoji-semantic-any-downloading;
                             mirror <=> root.setting-emoji-semantic-mirror;
                             mirror-error: root.setting-emoji-semantic-mirror-error;
                             target-input <=> root.emoji-alias-target;
@@ -1476,9 +1474,10 @@ export component AppWindow inherits Window {
                             instant-changed => { root.instant-setting-changed(); }
                             record-shortcut => { root.start-shortcut(root.shortcut-recording == 4 || root.shortcut-pending == 4 ? 0 : 4); }
                             open-picker => { root.open-emoji-picker(); }
-                            download-semantic => { root.download-emoji-semantic-model(); }
-                            cancel-semantic => { root.cancel-emoji-semantic-download(); }
-                            delete-semantic => { root.delete-emoji-semantic-model(); }
+                            select-semantic-model(id) => { root.select-emoji-semantic-model(id); }
+                            download-semantic-model(id) => { root.download-emoji-semantic-model(id); }
+                            cancel-semantic-download => { root.cancel-emoji-semantic-download(); }
+                            delete-semantic-model(id) => { root.delete-emoji-semantic-model(id); }
                             add-alias(t, a) => { root.add-emoji-custom-alias(t, a); }
                             remove-alias(id) => { root.remove-emoji-custom-alias(id); }
                             clear-history => { root.clear-emoji-history(); }
