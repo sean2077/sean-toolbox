@@ -131,6 +131,29 @@ impl Controller {
             }
             return self.show_devtools();
         }
+        self.show_manager_page_inner(page, refresh, modal)
+    }
+
+    /// Show the main management window directly on `page` without redirecting to
+    /// its standalone floating/tool surface (used by Settings buttons inside
+    /// `DevToolsWindow` and `EmojiWindow`).
+    pub(crate) fn show_manager_page(&self, page: UiPage, refresh: bool) -> Result<(), String> {
+        if self.state.borrow().exit_requested {
+            return Err("UI is closing".into());
+        }
+        let ui = self.ui();
+        self.end_shortcut_capture();
+        let modal = ui.get_confirm_visible() || ui.get_import_visible() || ui.get_dialog_busy();
+        self.show_manager_page_inner(page, refresh, modal)
+    }
+
+    fn show_manager_page_inner(
+        &self,
+        page: UiPage,
+        refresh: bool,
+        modal: bool,
+    ) -> Result<(), String> {
+        let ui = self.ui();
         self.idle_timer.stop();
         let was_visible = {
             let mut state = self.state.borrow_mut();

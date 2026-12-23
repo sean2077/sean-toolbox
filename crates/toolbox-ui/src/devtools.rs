@@ -66,11 +66,7 @@ impl Controller {
         win.on_copy_text(|text| with_controller(|c| c.devtools_copy_text(text.as_str())));
         win.on_paste_clipboard(|| with_controller(Controller::devtools_paste_clipboard));
         win.on_clear_active(|| with_controller(Controller::devtools_clear_active));
-        win.on_open_settings(|| {
-            with_controller(|c| {
-                let _ = c.show(UiPage::DevTools, false);
-            });
-        });
+        win.on_open_settings(|| with_controller(Controller::open_devtools_settings));
         win.on_json_action(|action| with_controller(|c| c.devtools_json_action(action)));
         win.on_codec_action(|action| with_controller(|c| c.devtools_codec_action(action)));
         win.on_hash_changed(|| with_controller(Controller::devtools_eval_hash));
@@ -107,6 +103,14 @@ impl Controller {
 
     pub(crate) fn show_devtools(&self) -> Result<(), String> {
         self.show_devtools_inner(None, false)
+    }
+
+    pub(crate) fn open_devtools_settings(&self) {
+        if let Err(err) = self.show_manager_page(UiPage::DevTools, false) {
+            self.error(err);
+            return;
+        }
+        self.ui().invoke_focus_settings_problem(13);
     }
 
     pub(crate) fn show_devtools_tool(
@@ -1347,6 +1351,23 @@ mod tests {
                 Some("Ctrl+Alt+T")
             );
             assert!(config.devtools.auto_paste_on_tool_hotkey);
+        });
+    }
+
+    #[test]
+    fn open_devtools_and_emoji_settings_present_manager_window_instead_of_looping() {
+        crate::tests::with_test_ui(|ui, controller, _| {
+            controller.state.borrow_mut().visible = false;
+            ui.set_page(crate::model::page_index(UiPage::Overview));
+            controller.open_devtools_settings();
+            assert!(controller.state.borrow().visible);
+            assert_eq!(ui.get_page(), crate::model::page_index(UiPage::DevTools));
+
+            controller.state.borrow_mut().visible = false;
+            ui.set_page(crate::model::page_index(UiPage::Overview));
+            controller.open_emoji_settings();
+            assert!(controller.state.borrow().visible);
+            assert_eq!(ui.get_page(), crate::model::page_index(UiPage::Emoji));
         });
     }
 }

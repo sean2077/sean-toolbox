@@ -530,7 +530,7 @@ impl Controller {
 
     pub(crate) fn open_emoji_settings(&self) {
         self.hide_emoji();
-        if let Err(err) = self.show(UiPage::Emoji, false) {
+        if let Err(err) = self.show_manager_page(UiPage::Emoji, false) {
             self.error(err);
             return;
         }
