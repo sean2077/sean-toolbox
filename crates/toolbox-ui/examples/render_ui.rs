@@ -1337,13 +1337,45 @@ fn main() -> Result<(), Box<dyn Error>> {
             "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0…".into(),
         );
         devtools_win.set_detect_target_name(if zh { "JWT 解析" } else { "JWT Inspector" }.into());
-        let sample = r#"{"service":"sean-toolbox","version":"0.5.0","tools":["json","jwt","diff","qrcode"]}"#;
+        let sample = r#"{"service":"sean-toolbox","version":"0.6.0","count":13,"offline":true,"proxy":null,"tools":["json","jwt","diff","qrcode"]}"#;
         devtools_win.set_json_input(sample.into());
         if let Ok(res) = toolbox_devtools::json_tool::run(
             sample,
             toolbox_devtools::json_tool::JsonAction::Format2,
         ) {
+            let highlighted = toolbox_memos::highlight_code(&res.output, Some("json"), 200);
+            let lines: Vec<CodeLine> = highlighted
+                .into_iter()
+                .enumerate()
+                .map(|(idx, line)| {
+                    let empty = line.spans.iter().all(|s| s.text.trim().is_empty());
+                    let tokens: Vec<CodeToken> = line
+                        .spans
+                        .into_iter()
+                        .map(|s| CodeToken {
+                            text: s.text.into(),
+                            kind: match s.kind {
+                                toolbox_memos::TokenKind::Plain => 0,
+                                toolbox_memos::TokenKind::Keyword => 1,
+                                toolbox_memos::TokenKind::Type => 2,
+                                toolbox_memos::TokenKind::String => 3,
+                                toolbox_memos::TokenKind::Number => 4,
+                                toolbox_memos::TokenKind::Comment => 5,
+                                toolbox_memos::TokenKind::Property => 6,
+                                toolbox_memos::TokenKind::Operator => 7,
+                            },
+                        })
+                        .collect();
+                    CodeLine {
+                        index: idx as i32,
+                        empty,
+                        tokens: model(tokens),
+                    }
+                })
+                .collect();
             devtools_win.set_json_output(res.output.into());
+            devtools_win.set_json_output_lines(model(lines));
+            devtools_win.set_json_output_lang("JSON".into());
             devtools_win.set_json_stats(
                 format!(
                     "{} lines · {} chars · {} bytes",

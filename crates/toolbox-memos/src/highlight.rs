@@ -563,6 +563,9 @@ fn highlight_json_line(line: &str) -> Vec<HighlightSpan> {
                 TokenKind::Plain
             };
             push_span(&mut spans, word, kind);
+        } else if matches!(b, b'{' | b'}' | b'[' | b']' | b':' | b',') {
+            push_span(&mut spans, &line[i..i + 1], TokenKind::Operator);
+            i += 1;
         } else {
             let next = next_char_boundary(line, i);
             push_span(&mut spans, &line[i..next], TokenKind::Plain);
