@@ -464,7 +464,7 @@ sean-toolbox link service status|install|uninstall|restart
 
 内置 13 项常用离线工具：
 
-- **JSON / TOML**：2/4 空格格式化、压缩、键排序、字符串转义/反转义、JSON ↔ TOML 互转；输入有效 JSON 时实时格式化，输出区支持语法高亮、行号、点击复制单行以及一键切换纯文本框选。
+- **JSON / TOML**：2/4 空格格式化、压缩、键排序、字符串转义/反转义、JSON ↔ TOML 互转；输入有效 JSON 时实时格式化，输出区支持语法高亮、行号、对象/数组/TOML 节的逐级折叠与一键折叠/展开（折叠后点击整行可直接复制整块子树）、以及一键切换纯文本框选。
 - **编解码与 URL**：Base64（标准/URL 安全）、URL 百分号编解码与 URL 结构/查询参数拆解、Unicode（`\uXXXX`）、HTML 实体、Hex、Gzip+Base64。
 - **哈希与 HMAC**：同时计算 MD5、SHA-1/256/384/512、BLAKE2b-256、CRC32；填写密钥后自动切换为 HMAC 系列并支持大小写切换。
 - **JWT 解析**：解码 Header 与 Payload，自动解析 `iss`/`sub`/`aud`/`iat`/`nbf`/`exp` 并提示有效剩余时间或已过期时长。

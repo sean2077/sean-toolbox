@@ -2,7 +2,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: toolbox-ui VERSION\n"
-"POT-Creation-Date: 2026-12-23 07:17+0000\n"
+"POT-Creation-Date: 2026-12-23 07:33+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -171,331 +171,341 @@ msgctxt "ui.common.with_foreground_window"
 msgid "With foreground window"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:215
-#: crates/toolbox-ui/ui/devtools.slint:215
-#: crates/toolbox-ui/ui/devtools.slint:215
-#: crates/toolbox-ui/ui/devtools.slint:215
-#: crates/toolbox-ui/ui/devtools.slint:215
-#: crates/toolbox-ui/ui/devtools.slint:215
+#: crates/toolbox-ui/ui/devtools.slint:224
+#: crates/toolbox-ui/ui/devtools.slint:224
+#: crates/toolbox-ui/ui/devtools.slint:224
+#: crates/toolbox-ui/ui/devtools.slint:224
+#: crates/toolbox-ui/ui/devtools.slint:224
+#: crates/toolbox-ui/ui/devtools.slint:224
 msgctxt "ui.devtools.copy"
 msgid "Copy"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:315
+#: crates/toolbox-ui/ui/devtools.slint:328
+msgctxt "ui.devtools.expand_all"
+msgid "Expand"
+msgstr ""
+
+#: crates/toolbox-ui/ui/devtools.slint:329
+msgctxt "ui.devtools.collapse_all"
+msgid "Collapse"
+msgstr ""
+
+#: crates/toolbox-ui/ui/devtools.slint:336
 msgctxt "ui.devtools.view_highlighted"
 msgid "Highlight"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:316
+#: crates/toolbox-ui/ui/devtools.slint:337
 msgctxt "ui.devtools.view_raw"
 msgid "Raw"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:403
+#: crates/toolbox-ui/ui/devtools.slint:470
 msgctxt "ui.devtools.title"
 msgid "Sean Toolbox — DevTools"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:649
+#: crates/toolbox-ui/ui/devtools.slint:726
 msgctxt "ui.devtools.search_placeholder"
 msgid "Search tools (Ctrl+K)…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:650
-#: crates/toolbox-ui/ui/devtools.slint:650
-#: crates/toolbox-ui/ui/devtools.slint:650 crates/toolbox-ui/ui/main.slint:885
-#: crates/toolbox-ui/ui/devtools.slint:650 crates/toolbox-ui/ui/main.slint:885 crates/toolbox-ui/ui/main.slint:1044
-#: crates/toolbox-ui/ui/devtools.slint:650 crates/toolbox-ui/ui/main.slint:885 crates/toolbox-ui/ui/main.slint:1044
+#: crates/toolbox-ui/ui/devtools.slint:727
+#: crates/toolbox-ui/ui/devtools.slint:727
+#: crates/toolbox-ui/ui/devtools.slint:727 crates/toolbox-ui/ui/main.slint:885
+#: crates/toolbox-ui/ui/devtools.slint:727 crates/toolbox-ui/ui/main.slint:885 crates/toolbox-ui/ui/main.slint:1044
+#: crates/toolbox-ui/ui/devtools.slint:727 crates/toolbox-ui/ui/main.slint:885 crates/toolbox-ui/ui/main.slint:1044
 msgctxt "ui.action.clear_search"
 msgid "Clear search"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:671
+#: crates/toolbox-ui/ui/devtools.slint:748
 msgctxt "ui.devtools.no_tools"
 msgid "No matching tools"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:739
+#: crates/toolbox-ui/ui/devtools.slint:816
 msgctxt "ui.devtools.detected_prefix"
 msgid "Clipboard detected:"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:756
+#: crates/toolbox-ui/ui/devtools.slint:833
 msgctxt "ui.devtools.open_in"
 msgid "Use in"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:766
+#: crates/toolbox-ui/ui/devtools.slint:843
 msgctxt "ui.devtools.dismiss"
 msgid "Dismiss"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:801
+#: crates/toolbox-ui/ui/devtools.slint:878
 msgctxt "ui.devtools.paste_clipboard"
 msgid "Paste"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:812
+#: crates/toolbox-ui/ui/devtools.slint:889
 msgctxt "ui.devtools.clear"
 msgid "Clear"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:853
+#: crates/toolbox-ui/ui/devtools.slint:930
 msgctxt "ui.devtools.json_format2"
 msgid "Format (2)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:854
+#: crates/toolbox-ui/ui/devtools.slint:931
 msgctxt "ui.devtools.json_format4"
 msgid "Format (4)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:855
+#: crates/toolbox-ui/ui/devtools.slint:932
 msgctxt "ui.devtools.json_minify"
 msgid "Minify"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:856
+#: crates/toolbox-ui/ui/devtools.slint:933
 msgctxt "ui.devtools.json_sort"
 msgid "Sort Keys"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:863
+#: crates/toolbox-ui/ui/devtools.slint:940
 msgctxt "ui.devtools.more_transforms"
 msgid "More transforms & TOML"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:876
-#: crates/toolbox-ui/ui/devtools.slint:876
-#: crates/toolbox-ui/ui/devtools.slint:876
-#: crates/toolbox-ui/ui/devtools.slint:876
+#: crates/toolbox-ui/ui/devtools.slint:953
+#: crates/toolbox-ui/ui/devtools.slint:953
+#: crates/toolbox-ui/ui/devtools.slint:953
+#: crates/toolbox-ui/ui/devtools.slint:953
 msgctxt "ui.devtools.input"
 msgid "Input"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:882
-#: crates/toolbox-ui/ui/devtools.slint:882
+#: crates/toolbox-ui/ui/devtools.slint:959
+#: crates/toolbox-ui/ui/devtools.slint:959
 msgctxt "ui.devtools.output"
 msgid "Output"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:888
-#: crates/toolbox-ui/ui/devtools.slint:888
+#: crates/toolbox-ui/ui/devtools.slint:969
+#: crates/toolbox-ui/ui/devtools.slint:969
 msgctxt "ui.devtools.swap"
 msgid "Swap"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:913
+#: crates/toolbox-ui/ui/devtools.slint:994
 msgctxt "ui.devtools.encode"
 msgid "Encode"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:914
+#: crates/toolbox-ui/ui/devtools.slint:995
 msgctxt "ui.devtools.decode"
 msgid "Decode"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:915
+#: crates/toolbox-ui/ui/devtools.slint:996
 msgctxt "ui.devtools.parse_url"
 msgid "Parse URL"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:943
+#: crates/toolbox-ui/ui/devtools.slint:1028
 msgctxt "ui.devtools.url_breakdown"
 msgid "URL components & query parameters"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:973
+#: crates/toolbox-ui/ui/devtools.slint:1058
 msgctxt "ui.devtools.hmac_key"
 msgid "HMAC key (optional)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:978
+#: crates/toolbox-ui/ui/devtools.slint:1063
 msgctxt "ui.devtools.hmac_placeholder"
 msgid "Leave empty for plain digest"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:984
+#: crates/toolbox-ui/ui/devtools.slint:1069
 msgctxt "ui.devtools.uppercase"
 msgid "Uppercase"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1079
+#: crates/toolbox-ui/ui/devtools.slint:1172
 msgctxt "ui.devtools.now"
 msgid "Now:"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1083
+#: crates/toolbox-ui/ui/devtools.slint:1176
 msgctxt "ui.devtools.use_now"
 msgid "Use Now"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1090
+#: crates/toolbox-ui/ui/devtools.slint:1183
 msgctxt "ui.devtools.time_placeholder"
 msgid "Unix s / ms / ns, ISO-8601, or YYYY-MM-DD HH:MM:SS"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1120
+#: crates/toolbox-ui/ui/devtools.slint:1213
 msgctxt "ui.devtools.regex_pattern"
 msgid "Regex pattern (e.g. (?P<k>[a-z]+)=(\\d+))"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1138
+#: crates/toolbox-ui/ui/devtools.slint:1231
 msgctxt "ui.devtools.regex_replace"
 msgid "Replacement template (optional, e.g. $k:$2)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1147
+#: crates/toolbox-ui/ui/devtools.slint:1240
 msgctxt "ui.devtools.test_text"
 msgid "Test text"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1174
+#: crates/toolbox-ui/ui/devtools.slint:1267
 msgctxt "ui.devtools.replaced_preview"
 msgid "Replacement preview"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1194
+#: crates/toolbox-ui/ui/devtools.slint:1287
 msgctxt "ui.devtools.diff_original"
 msgid "Original"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1201
+#: crates/toolbox-ui/ui/devtools.slint:1294
 msgctxt "ui.devtools.diff_modified"
 msgid "Modified"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1213
+#: crates/toolbox-ui/ui/devtools.slint:1306
 msgctxt "ui.devtools.diff_ignore_ws"
 msgid "Ignore whitespace"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1221
+#: crates/toolbox-ui/ui/devtools.slint:1314
 msgctxt "ui.devtools.diff_copy_unified"
 msgid "Copy Unified Diff"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1281
+#: crates/toolbox-ui/ui/devtools.slint:1374
 msgctxt "ui.devtools.gen_password"
 msgid "Password"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1293
+#: crates/toolbox-ui/ui/devtools.slint:1386
 msgctxt "ui.devtools.count"
 msgid "Count"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1297
+#: crates/toolbox-ui/ui/devtools.slint:1390
 msgctxt "ui.devtools.length"
 msgid "Length"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1301
+#: crates/toolbox-ui/ui/devtools.slint:1394
 msgctxt "ui.devtools.generate"
 msgid "Generate"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1302
+#: crates/toolbox-ui/ui/devtools.slint:1395
 msgctxt "ui.devtools.copy_all"
 msgid "Copy all"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1345
+#: crates/toolbox-ui/ui/devtools.slint:1438
 msgctxt "ui.devtools.text_trim"
 msgid "Trim"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1346
+#: crates/toolbox-ui/ui/devtools.slint:1439
 msgctxt "ui.devtools.text_no_empty"
 msgid "No Empty"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1347
+#: crates/toolbox-ui/ui/devtools.slint:1440
 msgctxt "ui.devtools.text_dedup"
 msgid "Deduplicate"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1348
+#: crates/toolbox-ui/ui/devtools.slint:1441
 msgctxt "ui.devtools.text_sort_asc"
 msgid "Sort A→Z"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1355
+#: crates/toolbox-ui/ui/devtools.slint:1448
 msgctxt "ui.devtools.more_line_ops"
 msgid "More line operations"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1385
+#: crates/toolbox-ui/ui/devtools.slint:1478
 msgctxt "ui.devtools.auto"
 msgid "Auto"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1397
+#: crates/toolbox-ui/ui/devtools.slint:1490
 msgctxt "ui.devtools.radix_placeholder"
 msgid "Enter integer (e.g. 255, 0xFF, 0b1111_0000)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1424
+#: crates/toolbox-ui/ui/devtools.slint:1517
 msgctxt "ui.devtools.net_placeholder"
 msgid "IPv4 or IPv6 CIDR (e.g. 192.168.1.42/24 or 2001:db8::1/64)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1451
+#: crates/toolbox-ui/ui/devtools.slint:1544
 msgctxt "ui.devtools.color_placeholder"
 msgid "#315fcb, rgb(49, 95, 203), or hsl(222, 61%, 49%)"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1502
+#: crates/toolbox-ui/ui/devtools.slint:1595
 msgctxt "ui.devtools.qr_ec"
 msgid "Error correction"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1516
+#: crates/toolbox-ui/ui/devtools.slint:1609
 msgctxt "ui.devtools.qr_content"
 msgid "Text or URL"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1543
+#: crates/toolbox-ui/ui/devtools.slint:1636
 msgctxt "ui.devtools.qr_empty"
 msgid "Enter content to preview"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1556
+#: crates/toolbox-ui/ui/devtools.slint:1649
 msgctxt "ui.devtools.qr_copy_png"
 msgid "Copy PNG"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1563
+#: crates/toolbox-ui/ui/devtools.slint:1656
 msgctxt "ui.devtools.qr_save_png"
 msgid "Save PNG…"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1596
+#: crates/toolbox-ui/ui/devtools.slint:1689
 msgctxt "ui.devtools.json_escape"
 msgid "Escape"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1602
+#: crates/toolbox-ui/ui/devtools.slint:1695
 msgctxt "ui.devtools.json_unescape"
 msgid "Unescape"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1633
+#: crates/toolbox-ui/ui/devtools.slint:1726
 msgctxt "ui.devtools.text_sort_desc"
 msgid "Sort Z→A"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1639
+#: crates/toolbox-ui/ui/devtools.slint:1732
 msgctxt "ui.devtools.text_reverse"
 msgid "Reverse"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1645
+#: crates/toolbox-ui/ui/devtools.slint:1738
 msgctxt "ui.devtools.text_join_comma"
 msgid "Join ,"
 msgstr ""
 
-#: crates/toolbox-ui/ui/devtools.slint:1651
+#: crates/toolbox-ui/ui/devtools.slint:1744
 msgctxt "ui.devtools.text_number"
 msgid "Number"
 msgstr ""

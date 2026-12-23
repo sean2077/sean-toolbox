@@ -1,17 +1,17 @@
 //! Controller logic for the independent Developer Tools (`DevToolsWindow`) surface.
 
 use crate::{
-    CodeLine, CodeToken, Controller, DevDiffLineRow, DevKvRow, DevRegexMatchRow, DevToolRow,
+    CodeToken, Controller, DevCodeLine, DevDiffLineRow, DevKvRow, DevRegexMatchRow, DevToolRow,
     DevToolShortcutRow, with_controller,
 };
 use slint::{
     Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
     Timer, VecModel, winit_030::WinitWindowAccessor,
 };
-use std::{rc::Rc, time::Duration};
+use std::{collections::HashSet, rc::Rc, time::Duration};
 use toolbox_core::UiPage;
 use toolbox_devtools::{
-    ToolId, codec, color, crypto_hash, detect, diff, generator, json_tool, jwt, network,
+    ToolId, codec, color, crypto_hash, detect, diff, fold, generator, json_tool, jwt, network,
     qrcode_tool, radix, regex_tool, text_tool, time_tool,
 };
 use toolbox_i18n::{Locale, messages};
@@ -32,12 +32,43 @@ pub(crate) fn devtools_tool_target_index(target: i32) -> Option<usize> {
 }
 
 #[derive(Default)]
+pub(crate) struct CodePanelState {
+    pub text: String,
+    pub lang: Option<&'static str>,
+    pub regions: Vec<fold::FoldRegion>,
+    pub collapsed: HashSet<usize>,
+}
+
+impl CodePanelState {
+    fn set(&mut self, text: String, lang: Option<&'static str>) {
+        if self.text == text && self.lang == lang {
+            return;
+        }
+        self.regions = fold::find_fold_regions(&text, lang);
+        self.collapsed.clear();
+        self.text = text;
+        self.lang = lang;
+    }
+
+    fn clear(&mut self) {
+        self.text.clear();
+        self.lang = None;
+        self.regions.clear();
+        self.collapsed.clear();
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct DevToolsState {
     pub visible: bool,
     pub detected_payload: Option<(ToolId, String)>,
     pub last_qr: Option<qrcode_tool::QrImage>,
     pub last_unified_diff: String,
     pub last_gen_values: Vec<String>,
+    pub json_panel: CodePanelState,
+    pub codec_panel: CodePanelState,
+    pub jwt_header_panel: CodePanelState,
+    pub jwt_payload_panel: CodePanelState,
 }
 
 impl Controller {
@@ -68,6 +99,12 @@ impl Controller {
         win.on_copy_text(|text| with_controller(|c| c.devtools_copy_text(text.as_str())));
         win.on_copy_code_line(|panel, line_idx| {
             with_controller(|c| c.devtools_copy_code_line(panel, line_idx));
+        });
+        win.on_toggle_code_fold(|panel, line_idx| {
+            with_controller(|c| c.devtools_toggle_code_fold(panel, line_idx));
+        });
+        win.on_toggle_code_fold_all(|panel| {
+            with_controller(|c| c.devtools_toggle_code_fold_all(panel));
         });
         win.on_paste_clipboard(|| with_controller(Controller::devtools_paste_clipboard));
         win.on_clear_active(|| with_controller(Controller::devtools_clear_active));
@@ -209,6 +246,9 @@ impl Controller {
         let current = ToolId::parse(self.devtools_window().get_active_tool().as_str())
             .unwrap_or(ToolId::Json);
         self.sync_active_tool_header(current);
+        for panel in 0..=3 {
+            self.render_code_panel(panel);
+        }
     }
 
     fn is_zh(&self) -> bool {
@@ -514,33 +554,140 @@ impl Controller {
         if line_idx < 0 {
             return;
         }
-        let win = self.devtools_window();
-        let source = match panel {
-            0 => win.get_json_output(),
-            1 => win.get_codec_output(),
-            2 => win.get_jwt_header(),
-            3 => win.get_jwt_payload(),
-            _ => return,
+        let copied = {
+            let state = self.state.borrow();
+            let panel_state = match panel {
+                0 => &state.devtools.json_panel,
+                1 => &state.devtools.codec_panel,
+                2 => &state.devtools.jwt_header_panel,
+                3 => &state.devtools.jwt_payload_panel,
+                _ => return,
+            };
+            fold::copy_text_for_line(
+                &panel_state.text,
+                &panel_state.regions,
+                &panel_state.collapsed,
+                line_idx as usize,
+            )
         };
-        if let Some(line) = source.as_str().lines().nth(line_idx as usize) {
-            self.devtools_copy_text(line);
+        if let Some(text) = copied {
+            self.devtools_copy_text(&text);
+        }
+    }
+
+    fn devtools_toggle_code_fold(&self, panel: i32, line_idx: i32) {
+        if line_idx < 0 {
+            return;
+        }
+        let target = line_idx as usize;
+        {
+            let mut state = self.state.borrow_mut();
+            let panel_state = match panel {
+                0 => &mut state.devtools.json_panel,
+                1 => &mut state.devtools.codec_panel,
+                2 => &mut state.devtools.jwt_header_panel,
+                3 => &mut state.devtools.jwt_payload_panel,
+                _ => return,
+            };
+            if !panel_state.regions.iter().any(|r| r.start_line == target) {
+                return;
+            }
+            if !panel_state.collapsed.remove(&target) {
+                panel_state.collapsed.insert(target);
+            }
+        }
+        self.render_code_panel(panel);
+    }
+
+    fn devtools_toggle_code_fold_all(&self, panel: i32) {
+        {
+            let mut state = self.state.borrow_mut();
+            let panel_state = match panel {
+                0 => &mut state.devtools.json_panel,
+                1 => &mut state.devtools.codec_panel,
+                2 => &mut state.devtools.jwt_header_panel,
+                3 => &mut state.devtools.jwt_payload_panel,
+                _ => return,
+            };
+            if panel_state.regions.is_empty() {
+                return;
+            }
+            if !panel_state.collapsed.is_empty() {
+                panel_state.collapsed.clear();
+            } else {
+                panel_state.collapsed = fold::collapse_all_targets(&panel_state.regions);
+            }
+        }
+        self.render_code_panel(panel);
+    }
+
+    fn render_code_panel(&self, panel: i32) {
+        let zh = self.is_zh();
+        let (lines, has_folds, any_folded, truncated) = {
+            let state = self.state.borrow();
+            let panel_state = match panel {
+                0 => &state.devtools.json_panel,
+                1 => &state.devtools.codec_panel,
+                2 => &state.devtools.jwt_header_panel,
+                3 => &state.devtools.jwt_payload_panel,
+                _ => return,
+            };
+            let (lines, truncated) = build_foldable_code_lines(panel_state, zh);
+            (
+                lines,
+                !panel_state.regions.is_empty(),
+                !panel_state.collapsed.is_empty(),
+                truncated,
+            )
+        };
+        let win = self.devtools_window();
+        match panel {
+            0 => {
+                win.set_json_output_lines(lines);
+                win.set_json_output_has_folds(has_folds);
+                win.set_json_output_any_folded(any_folded);
+                win.set_json_output_truncated(truncated.into());
+            }
+            1 => {
+                win.set_codec_output_lines(lines);
+                win.set_codec_output_has_folds(has_folds);
+                win.set_codec_output_any_folded(any_folded);
+                win.set_codec_output_truncated(truncated.into());
+            }
+            2 => {
+                win.set_jwt_header_lines(lines);
+                win.set_jwt_header_has_folds(has_folds);
+                win.set_jwt_header_any_folded(any_folded);
+            }
+            3 => {
+                win.set_jwt_payload_lines(lines);
+                win.set_jwt_payload_has_folds(has_folds);
+                win.set_jwt_payload_any_folded(any_folded);
+            }
+            _ => {}
         }
     }
 
     fn clear_json_output(&self) {
+        self.state.borrow_mut().devtools.json_panel.clear();
         let win = self.devtools_window();
         win.set_json_output("".into());
         win.set_json_output_lines(empty_code_lines());
         win.set_json_output_lang("".into());
+        win.set_json_output_has_folds(false);
+        win.set_json_output_any_folded(false);
         win.set_json_output_truncated("".into());
         win.set_json_stats("".into());
     }
 
     fn clear_codec_output(&self) {
+        self.state.borrow_mut().devtools.codec_panel.clear();
         let win = self.devtools_window();
         win.set_codec_output("".into());
         win.set_codec_output_lines(empty_code_lines());
         win.set_codec_output_lang("".into());
+        win.set_codec_output_has_folds(false);
+        win.set_codec_output_any_folded(false);
         win.set_codec_output_truncated("".into());
     }
 
@@ -632,15 +779,17 @@ impl Controller {
     fn set_json_highlighted_output(
         &self,
         res: &json_tool::JsonResult,
-        lang: Option<&str>,
+        lang: Option<&'static str>,
         badge: &str,
     ) {
+        self.state
+            .borrow_mut()
+            .devtools
+            .json_panel
+            .set(res.output.clone(), lang);
         let win = self.devtools_window();
-        let (lines, truncated) = build_code_lines(&res.output, lang, self.is_zh());
         win.set_json_output(res.output.clone().into());
-        win.set_json_output_lines(lines);
         win.set_json_output_lang(badge.into());
-        win.set_json_output_truncated(truncated.into());
         win.set_json_stats(
             format!(
                 "{} lines · {} chars · {} bytes",
@@ -648,6 +797,7 @@ impl Controller {
             )
             .into(),
         );
+        self.render_code_panel(0);
     }
 
     fn devtools_json_action(&self, action: i32) {
@@ -693,13 +843,16 @@ impl Controller {
     }
 
     fn set_codec_highlighted_output(&self, text: &str) {
-        let win = self.devtools_window();
         let (lang, badge) = detect_code_language(text);
-        let (lines, truncated) = build_code_lines(text, lang, self.is_zh());
+        self.state
+            .borrow_mut()
+            .devtools
+            .codec_panel
+            .set(text.to_owned(), lang);
+        let win = self.devtools_window();
         win.set_codec_output(text.into());
-        win.set_codec_output_lines(lines);
         win.set_codec_output_lang(badge.into());
-        win.set_codec_output_truncated(truncated.into());
+        self.render_code_panel(1);
     }
 
     fn devtools_codec_action(&self, action: i32) {
@@ -786,13 +939,22 @@ impl Controller {
         let win = self.devtools_window();
         let input = win.get_jwt_input();
         if input.trim().is_empty() {
+            {
+                let mut state = self.state.borrow_mut();
+                state.devtools.jwt_header_panel.clear();
+                state.devtools.jwt_payload_panel.clear();
+            }
             win.set_jwt_algorithm("".into());
             win.set_jwt_status_kind(0);
             win.set_jwt_status_label("".into());
             win.set_jwt_header("".into());
             win.set_jwt_header_lines(empty_code_lines());
+            win.set_jwt_header_has_folds(false);
+            win.set_jwt_header_any_folded(false);
             win.set_jwt_payload("".into());
             win.set_jwt_payload_lines(empty_code_lines());
+            win.set_jwt_payload_has_folds(false);
+            win.set_jwt_payload_any_folded(false);
             win.set_jwt_claims(kv_model(Vec::new()));
             self.clear_devtools_status();
             return;
@@ -812,14 +974,21 @@ impl Controller {
                 };
                 win.set_jwt_status_kind(kind);
                 win.set_jwt_status_label(label.into());
-                let (header_lines, _) =
-                    build_code_lines(&info.header_json, Some("json"), self.is_zh());
-                let (payload_lines, _) =
-                    build_code_lines(&info.payload_json, Some("json"), self.is_zh());
+                {
+                    let mut state = self.state.borrow_mut();
+                    state
+                        .devtools
+                        .jwt_header_panel
+                        .set(info.header_json.clone(), Some("json"));
+                    state
+                        .devtools
+                        .jwt_payload_panel
+                        .set(info.payload_json.clone(), Some("json"));
+                }
                 win.set_jwt_header(info.header_json.into());
-                win.set_jwt_header_lines(header_lines);
                 win.set_jwt_payload(info.payload_json.into());
-                win.set_jwt_payload_lines(payload_lines);
+                self.render_code_panel(2);
+                self.render_code_panel(3);
                 let claims = info
                     .claims
                     .into_iter()
@@ -829,13 +998,22 @@ impl Controller {
                 self.clear_devtools_status();
             }
             Err(err) => {
+                {
+                    let mut state = self.state.borrow_mut();
+                    state.devtools.jwt_header_panel.clear();
+                    state.devtools.jwt_payload_panel.clear();
+                }
                 win.set_jwt_algorithm("".into());
                 win.set_jwt_status_kind(0);
                 win.set_jwt_status_label("".into());
                 win.set_jwt_header("".into());
                 win.set_jwt_header_lines(empty_code_lines());
+                win.set_jwt_header_has_folds(false);
+                win.set_jwt_header_any_folded(false);
                 win.set_jwt_payload("".into());
                 win.set_jwt_payload_lines(empty_code_lines());
+                win.set_jwt_payload_has_folds(false);
+                win.set_jwt_payload_any_folded(false);
                 win.set_jwt_claims(kv_model(Vec::new()));
                 self.set_devtools_status(err, true);
             }
@@ -1210,8 +1388,8 @@ impl Controller {
     }
 }
 
-fn empty_code_lines() -> ModelRc<CodeLine> {
-    ModelRc::from(Rc::new(VecModel::<CodeLine>::default()))
+fn empty_code_lines() -> ModelRc<DevCodeLine> {
+    ModelRc::from(Rc::new(VecModel::<DevCodeLine>::default()))
 }
 
 fn detect_code_language(text: &str) -> (Option<&'static str>, &'static str) {
@@ -1244,48 +1422,63 @@ fn token_kind_code(kind: TokenKind) -> i32 {
     }
 }
 
-fn build_code_lines(text: &str, lang: Option<&str>, zh: bool) -> (ModelRc<CodeLine>, String) {
-    if text.is_empty() {
+fn build_foldable_code_lines(panel: &CodePanelState, zh: bool) -> (ModelRc<DevCodeLine>, String) {
+    if panel.text.is_empty() {
         return (empty_code_lines(), String::new());
     }
-    let total_lines = text.lines().count();
-    let highlighted = highlight_code(text, lang, MAX_HIGHLIGHT_LINES);
-    let rows: Vec<CodeLine> = highlighted
+    let raw_lines: Vec<&str> = panel.text.lines().collect();
+    let total_lines = raw_lines.len();
+    let (visible, truncated) = fold::compute_visible_lines(
+        total_lines,
+        &panel.regions,
+        &panel.collapsed,
+        MAX_HIGHLIGHT_LINES,
+        zh,
+    );
+    let rows: Vec<DevCodeLine> = visible
         .into_iter()
-        .enumerate()
-        .map(|(index, line)| {
-            let empty = line.spans.iter().all(|s| s.text.trim().is_empty());
-            let tokens: Vec<CodeToken> = line
-                .spans
+        .map(|entry| {
+            let line_text = raw_lines.get(entry.line_index).copied().unwrap_or_default();
+            let highlighted = highlight_code(line_text, panel.lang, 1);
+            let spans = highlighted
+                .into_iter()
+                .next()
+                .map(|line| line.spans)
+                .unwrap_or_default();
+            let empty = spans.iter().all(|s| s.text.trim().is_empty());
+            let tokens: Vec<CodeToken> = spans
                 .into_iter()
                 .map(|span| CodeToken {
                     text: span.text.into(),
                     kind: token_kind_code(span.kind),
                 })
                 .collect();
-            CodeLine {
-                index: index as i32,
+            DevCodeLine {
+                index: entry.line_index as i32,
                 empty,
+                foldable: entry.foldable,
+                folded: entry.folded,
+                fold_summary: entry.fold_summary.into(),
                 tokens: ModelRc::from(Rc::new(VecModel::from(tokens))),
             }
         })
         .collect();
-    let truncated = if total_lines > MAX_HIGHLIGHT_LINES {
+    let note = if truncated {
         if zh {
             format!(
-                "已高亮前 {} / {} 行 · 切换「纯文本」或点击「复制」查看完整内容",
+                "已渲染前 {} / {} 行 · 可折叠区块、切换「纯文本」或点击「复制」查看完整内容",
                 MAX_HIGHLIGHT_LINES, total_lines
             )
         } else {
             format!(
-                "Highlighted first {} of {} lines · switch to Raw or Copy for full text",
+                "Rendered first {} of {} lines · fold blocks, switch to Raw, or Copy for full text",
                 MAX_HIGHLIGHT_LINES, total_lines
             )
         }
     } else {
         String::new()
     };
-    (ModelRc::from(Rc::new(VecModel::from(rows))), truncated)
+    (ModelRc::from(Rc::new(VecModel::from(rows))), note)
 }
 
 fn kv_model(rows: Vec<(String, String)>) -> ModelRc<DevKvRow> {
@@ -1444,19 +1637,33 @@ mod tests {
     fn apply_input_to_json_tool_formats_valid_json_and_clears_stale_output_on_error() {
         crate::tests::with_test_ui(|_ui, controller, _| {
             let win = controller.devtools_window();
-            controller.apply_input_to_tool(ToolId::Json, r#"{"b":2,"a":1}"#);
+            controller.apply_input_to_tool(ToolId::Json, r#"{"b":2,"a":[1,2,3]}"#);
             assert_eq!(win.get_active_tool(), "json");
-            assert_eq!(win.get_json_input(), r#"{"b":2,"a":1}"#);
-            assert!(win.get_json_output().contains("\"a\": 1"));
+            assert_eq!(win.get_json_input(), r#"{"b":2,"a":[1,2,3]}"#);
+            assert!(win.get_json_output().contains("\"a\": ["));
             assert_eq!(win.get_json_output_lang(), "JSON");
-            assert!(win.get_json_output_lines().row_count() >= 4);
+            let expanded_count = win.get_json_output_lines().row_count();
+            assert!(expanded_count >= 7);
+            assert!(win.get_json_output_has_folds());
+            assert!(!win.get_json_output_any_folded());
             assert!(!win.get_json_stats().is_empty());
             assert!(!win.get_status_is_error());
+
+            // Collapsing nested blocks shrinks visible rows and marks any_folded.
+            controller.devtools_toggle_code_fold_all(0);
+            assert!(win.get_json_output_any_folded());
+            assert!(win.get_json_output_lines().row_count() < expanded_count);
+
+            // Toggling again expands back to full row count.
+            controller.devtools_toggle_code_fold_all(0);
+            assert!(!win.get_json_output_any_folded());
+            assert_eq!(win.get_json_output_lines().row_count(), expanded_count);
 
             controller.apply_input_to_tool(ToolId::Json, "{invalid");
             assert_eq!(win.get_json_input(), "{invalid");
             assert!(win.get_json_output().is_empty());
             assert_eq!(win.get_json_output_lines().row_count(), 0);
+            assert!(!win.get_json_output_has_folds());
             assert!(win.get_json_stats().is_empty());
             assert!(win.get_status_is_error());
         });

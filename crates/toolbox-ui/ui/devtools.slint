@@ -60,6 +60,15 @@ export struct DevRegexMatchRow {
     groups: string,
 }
 
+export struct DevCodeLine {
+    index: int,
+    empty: bool,
+    foldable: bool,
+    folded: bool,
+    fold-summary: string,
+    tokens: [CodeToken],
+}
+
 component ToolNavItem inherits VerticalLayout {
     in property <DevToolRow> item;
     in property <bool> selected;
@@ -268,17 +277,21 @@ component CodePanel inherits Rectangle {
 }
 
 // Syntax-highlighted monospace code output surface with line numbers,
-// click-to-copy line affordance, and one-click switch to selectable raw text.
+// collapsible blocks, click-to-copy line/block affordance, and selectable raw toggle.
 component HighlightedCodePanel inherits Rectangle {
     in property <string> title;
     in property <string> lang-badge;
     in property <string> meta;
     in property <string> text;
-    in property <[CodeLine]> lines;
+    in property <[DevCodeLine]> lines;
+    in property <bool> has-folds: false;
+    in property <bool> any-folded: false;
     in property <string> truncated-note;
     in property <length> font-size: 12.5px;
     in-out property <bool> raw-mode: false;
     callback copy-line(int);
+    callback toggle-fold(int);
+    callback toggle-fold-all;
 
     border-radius: Metrics.radius-lg;
     border-width: 1px;
@@ -308,6 +321,14 @@ component HighlightedCodePanel inherits Rectangle {
                     overflow: elide;
                 }
                 Rectangle { horizontal-stretch: 1; }
+                if root.has-folds && !root.raw-mode && root.text != "": ActionButton {
+                    small: true;
+                    subtle: true;
+                    text: root.any-folded
+                        ? @tr("ui.devtools.expand_all" => "Expand")
+                        : @tr("ui.devtools.collapse_all" => "Collapse");
+                    clicked => { root.toggle-fold-all(); }
+                }
                 if root.text != "": ActionButton {
                     small: true;
                     subtle: true;
@@ -346,7 +367,7 @@ component HighlightedCodePanel inherits Rectangle {
                         spacing: 0px;
                         alignment: start;
                         Text {
-                            width: 34px;
+                            width: 30px;
                             text: line.index + 1;
                             font-size: 11px;
                             font-family: "monospace";
@@ -354,7 +375,25 @@ component HighlightedCodePanel inherits Rectangle {
                             horizontal-alignment: right;
                             vertical-alignment: center;
                         }
-                        Rectangle { width: 10px; }
+                        Rectangle {
+                            width: 18px;
+                            height: 18px;
+                            border-radius: 4px;
+                            background: line.foldable && fold-touch.has-hover ? Theme.accent-soft : transparent;
+                            if line.foldable: Text {
+                                text: line.folded ? "▸" : "▾";
+                                font-size: 11px;
+                                color: line.folded || fold-touch.has-hover ? Theme.accent : Theme.muted;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            fold-touch := TouchArea {
+                                enabled: line.foldable;
+                                mouse-cursor: line.foldable ? pointer : default;
+                                clicked => { root.toggle-fold(line.index); }
+                            }
+                        }
+                        Rectangle { width: 4px; }
                         if line.tokens.length == 0: Text {
                             text: " ";
                             font-size: root.font-size;
@@ -374,6 +413,34 @@ component HighlightedCodePanel inherits Rectangle {
                                  : tok.kind == 7 ? Theme.code-operator
                                  : Theme.text;
                             vertical-alignment: center;
+                        }
+                        if line.folded && line.fold-summary != "": HorizontalLayout {
+                            padding-left: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    height: 18px;
+                                    border-radius: 4px;
+                                    background: pill-touch.has-hover ? Theme.accent-soft : Theme.raised;
+                                    border-width: 1px;
+                                    border-color: pill-touch.has-hover ? Theme.accent-border : Theme.border;
+                                    HorizontalLayout {
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        Text {
+                                            text: line.fold-summary;
+                                            font-size: 11px;
+                                            font-family: "monospace";
+                                            color: pill-touch.has-hover ? Theme.accent : Theme.secondary;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    pill-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.toggle-fold(line.index); }
+                                    }
+                                }
+                            }
                         }
                         Rectangle { horizontal-stretch: 1; }
                     }
@@ -436,8 +503,10 @@ export component DevToolsWindow inherits Window {
     // Shared / JSON / Codec inputs & outputs
     in-out property <string> json-input;
     in property <string> json-output;
-    in property <[CodeLine]> json-output-lines;
+    in property <[DevCodeLine]> json-output-lines;
     in property <string> json-output-lang;
+    in property <bool> json-output-has-folds: false;
+    in property <bool> json-output-any-folded: false;
     in property <string> json-output-truncated;
     in-out property <int> json-active-op: 0;
     in property <string> json-stats;
@@ -445,8 +514,10 @@ export component DevToolsWindow inherits Window {
     in-out property <int> codec-kind: 0; // 0=B64 1=B64URL 2=URL 3=Unicode 4=HTML 5=Hex 6=GzipB64
     in-out property <string> codec-input;
     in property <string> codec-output;
-    in property <[CodeLine]> codec-output-lines;
+    in property <[DevCodeLine]> codec-output-lines;
     in property <string> codec-output-lang;
+    in property <bool> codec-output-has-folds: false;
+    in property <bool> codec-output-any-folded: false;
     in property <string> codec-output-truncated;
     in property <[DevKvRow]> codec-url-rows;
 
@@ -462,9 +533,13 @@ export component DevToolsWindow inherits Window {
     in property <int> jwt-status-kind: 0; // 0=none, 1=valid, 2=expired, 3=not-yet
     in property <string> jwt-status-label;
     in property <string> jwt-header;
-    in property <[CodeLine]> jwt-header-lines;
+    in property <[DevCodeLine]> jwt-header-lines;
+    in property <bool> jwt-header-has-folds: false;
+    in property <bool> jwt-header-any-folded: false;
     in property <string> jwt-payload;
-    in property <[CodeLine]> jwt-payload-lines;
+    in property <[DevCodeLine]> jwt-payload-lines;
+    in property <bool> jwt-payload-has-folds: false;
+    in property <bool> jwt-payload-any-folded: false;
     in property <[DevKvRow]> jwt-claims;
 
     // Timestamp
@@ -538,6 +613,8 @@ export component DevToolsWindow inherits Window {
     callback dismiss-detected;
     callback copy-text(string);
     callback copy-code-line(int, int); // (panel: 0=json 1=codec 2=jwt-hdr 3=jwt-pay, line_index)
+    callback toggle-code-fold(int, int);
+    callback toggle-code-fold-all(int);
     callback paste-clipboard;
     callback clear-active;
     callback open-settings;
@@ -883,8 +960,12 @@ export component DevToolsWindow inherits Window {
                                 lang-badge: root.json-output-lang;
                                 text: root.json-output;
                                 lines: root.json-output-lines;
+                                has-folds: root.json-output-has-folds;
+                                any-folded: root.json-output-any-folded;
                                 truncated-note: root.json-output-truncated;
                                 copy-line(idx) => { root.copy-code-line(0, idx); }
+                                toggle-fold(idx) => { root.toggle-code-fold(0, idx); }
+                                toggle-fold-all => { root.toggle-code-fold-all(0); }
                                 ActionButton { small: true; subtle: true; text: @tr("ui.devtools.swap" => "Swap"); clicked => { root.json-action(8); } }
                                 ActionButton { small: true; primary: true; text: @tr("ui.devtools.copy" => "Copy"); clicked => { root.copy-text(root.json-output); } }
                             }
@@ -930,8 +1011,12 @@ export component DevToolsWindow inherits Window {
                                 lang-badge: root.codec-output-lang;
                                 text: root.codec-output;
                                 lines: root.codec-output-lines;
+                                has-folds: root.codec-output-has-folds;
+                                any-folded: root.codec-output-any-folded;
                                 truncated-note: root.codec-output-truncated;
                                 copy-line(idx) => { root.copy-code-line(1, idx); }
+                                toggle-fold(idx) => { root.toggle-code-fold(1, idx); }
+                                toggle-fold-all => { root.toggle-code-fold-all(1); }
                                 ActionButton { small: true; subtle: true; text: @tr("ui.devtools.swap" => "Swap"); clicked => { root.codec-action(3); } }
                                 ActionButton { small: true; primary: true; text: @tr("ui.devtools.copy" => "Copy"); clicked => { root.copy-text(root.codec-output); } }
                             }
@@ -1046,8 +1131,12 @@ export component DevToolsWindow inherits Window {
                                 lang-badge: "JSON";
                                 text: root.jwt-header;
                                 lines: root.jwt-header-lines;
+                                has-folds: root.jwt-header-has-folds;
+                                any-folded: root.jwt-header-any-folded;
                                 font-size: 12px;
                                 copy-line(idx) => { root.copy-code-line(2, idx); }
+                                toggle-fold(idx) => { root.toggle-code-fold(2, idx); }
+                                toggle-fold-all => { root.toggle-code-fold-all(2); }
                                 ActionButton { small: true; subtle: true; text: @tr("ui.devtools.copy" => "Copy"); clicked => { root.copy-text(root.jwt-header); } }
                             }
                             HighlightedCodePanel {
@@ -1056,8 +1145,12 @@ export component DevToolsWindow inherits Window {
                                 lang-badge: "JSON";
                                 text: root.jwt-payload;
                                 lines: root.jwt-payload-lines;
+                                has-folds: root.jwt-payload-has-folds;
+                                any-folded: root.jwt-payload-any-folded;
                                 font-size: 12px;
                                 copy-line(idx) => { root.copy-code-line(3, idx); }
+                                toggle-fold(idx) => { root.toggle-code-fold(3, idx); }
+                                toggle-fold-all => { root.toggle-code-fold-all(3); }
                                 ActionButton { small: true; primary: true; text: @tr("ui.devtools.copy" => "Copy"); clicked => { root.copy-text(root.jwt-payload); } }
                             }
                         }
