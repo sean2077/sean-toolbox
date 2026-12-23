@@ -397,10 +397,6 @@ impl CaptureBackend for MacosCaptureBackend {
         self.sleep.set_active(active);
     }
 
-    fn needs_client_key_repeat(&self) -> bool {
-        true
-    }
-
     fn stop(&mut self) {
         self.stop.store(true, Ordering::Release);
         {
