@@ -1,8 +1,8 @@
 //! Controller logic for the independent Developer Tools (`DevToolsWindow`) surface.
 
 use crate::{
-    Controller, DevDiffLineRow, DevKvRow, DevRegexMatchRow, DevToolRow, DevToolShortcutRow,
-    with_controller,
+    CodeLine, CodeToken, Controller, DevDiffLineRow, DevKvRow, DevRegexMatchRow, DevToolRow,
+    DevToolShortcutRow, with_controller,
 };
 use slint::{
     Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
@@ -15,9 +15,11 @@ use toolbox_devtools::{
     qrcode_tool, radix, regex_tool, text_tool, time_tool,
 };
 use toolbox_i18n::{Locale, messages};
+use toolbox_memos::{TokenKind, highlight_code};
 
 pub(crate) const DEVTOOLS_TOOL_SHORTCUT_TARGET_BASE: i32 = 100;
 const MAX_AUTO_PASTE_BYTES: usize = 1024 * 1024;
+const MAX_HIGHLIGHT_LINES: usize = 800;
 
 pub(crate) fn devtools_tool_target_index(target: i32) -> Option<usize> {
     if target >= DEVTOOLS_TOOL_SHORTCUT_TARGET_BASE {
@@ -64,9 +66,13 @@ impl Controller {
             });
         });
         win.on_copy_text(|text| with_controller(|c| c.devtools_copy_text(text.as_str())));
+        win.on_copy_code_line(|panel, line_idx| {
+            with_controller(|c| c.devtools_copy_code_line(panel, line_idx));
+        });
         win.on_paste_clipboard(|| with_controller(Controller::devtools_paste_clipboard));
         win.on_clear_active(|| with_controller(Controller::devtools_clear_active));
         win.on_open_settings(|| with_controller(Controller::open_devtools_settings));
+        win.on_json_input_changed(|| with_controller(Controller::devtools_json_input_changed));
         win.on_json_action(|action| with_controller(|c| c.devtools_json_action(action)));
         win.on_codec_action(|action| with_controller(|c| c.devtools_codec_action(action)));
         win.on_hash_changed(|| with_controller(Controller::devtools_eval_hash));
@@ -411,8 +417,8 @@ impl Controller {
         match tool {
             ToolId::Json => {
                 win.set_json_input(text.into());
-                win.set_json_output("".into());
-                win.set_json_stats("".into());
+                self.clear_json_output();
+                win.set_json_active_op(0);
                 self.devtools_json_action(0);
             }
             ToolId::Codec => {
@@ -504,6 +510,40 @@ impl Controller {
         }
     }
 
+    fn devtools_copy_code_line(&self, panel: i32, line_idx: i32) {
+        if line_idx < 0 {
+            return;
+        }
+        let win = self.devtools_window();
+        let source = match panel {
+            0 => win.get_json_output(),
+            1 => win.get_codec_output(),
+            2 => win.get_jwt_header(),
+            3 => win.get_jwt_payload(),
+            _ => return,
+        };
+        if let Some(line) = source.as_str().lines().nth(line_idx as usize) {
+            self.devtools_copy_text(line);
+        }
+    }
+
+    fn clear_json_output(&self) {
+        let win = self.devtools_window();
+        win.set_json_output("".into());
+        win.set_json_output_lines(empty_code_lines());
+        win.set_json_output_lang("".into());
+        win.set_json_output_truncated("".into());
+        win.set_json_stats("".into());
+    }
+
+    fn clear_codec_output(&self) {
+        let win = self.devtools_window();
+        win.set_codec_output("".into());
+        win.set_codec_output_lines(empty_code_lines());
+        win.set_codec_output_lang("".into());
+        win.set_codec_output_truncated("".into());
+    }
+
     fn devtools_clear_active(&self) {
         let win = self.devtools_window();
         let tool = ToolId::parse(win.get_active_tool().as_str()).unwrap_or(ToolId::Json);
@@ -511,12 +551,11 @@ impl Controller {
         match tool {
             ToolId::Json => {
                 win.set_json_input("".into());
-                win.set_json_output("".into());
-                win.set_json_stats("".into());
+                self.clear_json_output();
             }
             ToolId::Codec => {
                 win.set_codec_input("".into());
-                win.set_codec_output("".into());
+                self.clear_codec_output();
                 win.set_codec_url_rows(kv_model(Vec::new()));
             }
             ToolId::Hash => {
@@ -570,49 +609,97 @@ impl Controller {
         }
     }
 
+    fn devtools_json_input_changed(&self) {
+        let win = self.devtools_window();
+        let input = win.get_json_input();
+        if input.trim().is_empty() {
+            self.clear_json_output();
+            self.clear_devtools_status();
+            return;
+        }
+        let op = match win.get_json_active_op() {
+            1 => json_tool::JsonAction::Format4,
+            2 => json_tool::JsonAction::Minify,
+            3 => json_tool::JsonAction::SortKeys,
+            _ => json_tool::JsonAction::Format2,
+        };
+        if let Ok(res) = json_tool::run(input.as_str(), op) {
+            self.set_json_highlighted_output(&res, Some("json"), "JSON");
+            self.clear_devtools_status();
+        }
+    }
+
+    fn set_json_highlighted_output(
+        &self,
+        res: &json_tool::JsonResult,
+        lang: Option<&str>,
+        badge: &str,
+    ) {
+        let win = self.devtools_window();
+        let (lines, truncated) = build_code_lines(&res.output, lang, self.is_zh());
+        win.set_json_output(res.output.clone().into());
+        win.set_json_output_lines(lines);
+        win.set_json_output_lang(badge.into());
+        win.set_json_output_truncated(truncated.into());
+        win.set_json_stats(
+            format!(
+                "{} lines · {} chars · {} bytes",
+                res.lines, res.chars, res.bytes
+            )
+            .into(),
+        );
+    }
+
     fn devtools_json_action(&self, action: i32) {
         let win = self.devtools_window();
         if action == 8 {
             let output = win.get_json_output();
             if !output.is_empty() {
                 win.set_json_input(output);
-                win.set_json_output("".into());
+                self.clear_json_output();
                 self.clear_devtools_status();
             }
             return;
         }
-        let op = match action {
-            0 => json_tool::JsonAction::Format2,
-            1 => json_tool::JsonAction::Format4,
-            2 => json_tool::JsonAction::Minify,
-            3 => json_tool::JsonAction::SortKeys,
-            4 => json_tool::JsonAction::Escape,
-            5 => json_tool::JsonAction::Unescape,
-            6 => json_tool::JsonAction::JsonToToml,
-            7 => json_tool::JsonAction::TomlToJson,
+        let (op, lang, badge) = match action {
+            0 => (json_tool::JsonAction::Format2, Some("json"), "JSON"),
+            1 => (json_tool::JsonAction::Format4, Some("json"), "JSON"),
+            2 => (json_tool::JsonAction::Minify, Some("json"), "JSON"),
+            3 => (json_tool::JsonAction::SortKeys, Some("json"), "JSON"),
+            4 => (json_tool::JsonAction::Escape, Some("json"), "STRING"),
+            5 => (json_tool::JsonAction::Unescape, None, "TEXT"),
+            6 => (json_tool::JsonAction::JsonToToml, Some("toml"), "TOML"),
+            7 => (json_tool::JsonAction::TomlToJson, Some("json"), "JSON"),
             _ => return,
         };
         let input = win.get_json_input();
         if input.trim().is_empty() {
-            win.set_json_output("".into());
-            win.set_json_stats("".into());
+            self.clear_json_output();
             self.clear_devtools_status();
             return;
         }
         match json_tool::run(input.as_str(), op) {
             Ok(res) => {
-                win.set_json_output(res.output.into());
-                win.set_json_stats(
-                    format!(
-                        "{} lines · {} chars · {} bytes",
-                        res.lines, res.chars, res.bytes
-                    )
-                    .into(),
-                );
+                let (effective_lang, effective_badge) = if action == 5 {
+                    detect_code_language(&res.output)
+                } else {
+                    (lang, badge)
+                };
+                self.set_json_highlighted_output(&res, effective_lang, effective_badge);
                 self.clear_devtools_status();
             }
             Err(err) => self.set_devtools_status(err, true),
         }
+    }
+
+    fn set_codec_highlighted_output(&self, text: &str) {
+        let win = self.devtools_window();
+        let (lang, badge) = detect_code_language(text);
+        let (lines, truncated) = build_code_lines(text, lang, self.is_zh());
+        win.set_codec_output(text.into());
+        win.set_codec_output_lines(lines);
+        win.set_codec_output_lang(badge.into());
+        win.set_codec_output_truncated(truncated.into());
     }
 
     fn devtools_codec_action(&self, action: i32) {
@@ -621,7 +708,7 @@ impl Controller {
             let output = win.get_codec_output();
             if !output.is_empty() {
                 win.set_codec_input(output);
-                win.set_codec_output("".into());
+                self.clear_codec_output();
                 self.clear_devtools_status();
             }
             return;
@@ -646,7 +733,7 @@ impl Controller {
                     }
                     win.set_codec_url_rows(kv_model(rows));
                     if let Ok(decoded) = codec::decode(input.as_str(), codec::CodecKind::Url) {
-                        win.set_codec_output(decoded.into());
+                        self.set_codec_highlighted_output(&decoded);
                     }
                     self.clear_devtools_status();
                 }
@@ -675,7 +762,7 @@ impl Controller {
         };
         match res {
             Ok(out) => {
-                win.set_codec_output(out.into());
+                self.set_codec_highlighted_output(&out);
                 self.clear_devtools_status();
             }
             Err(err) => self.set_devtools_status(err, true),
@@ -703,7 +790,9 @@ impl Controller {
             win.set_jwt_status_kind(0);
             win.set_jwt_status_label("".into());
             win.set_jwt_header("".into());
+            win.set_jwt_header_lines(empty_code_lines());
             win.set_jwt_payload("".into());
+            win.set_jwt_payload_lines(empty_code_lines());
             win.set_jwt_claims(kv_model(Vec::new()));
             self.clear_devtools_status();
             return;
@@ -723,8 +812,14 @@ impl Controller {
                 };
                 win.set_jwt_status_kind(kind);
                 win.set_jwt_status_label(label.into());
+                let (header_lines, _) =
+                    build_code_lines(&info.header_json, Some("json"), self.is_zh());
+                let (payload_lines, _) =
+                    build_code_lines(&info.payload_json, Some("json"), self.is_zh());
                 win.set_jwt_header(info.header_json.into());
+                win.set_jwt_header_lines(header_lines);
                 win.set_jwt_payload(info.payload_json.into());
+                win.set_jwt_payload_lines(payload_lines);
                 let claims = info
                     .claims
                     .into_iter()
@@ -738,7 +833,9 @@ impl Controller {
                 win.set_jwt_status_kind(0);
                 win.set_jwt_status_label("".into());
                 win.set_jwt_header("".into());
+                win.set_jwt_header_lines(empty_code_lines());
                 win.set_jwt_payload("".into());
+                win.set_jwt_payload_lines(empty_code_lines());
                 win.set_jwt_claims(kv_model(Vec::new()));
                 self.set_devtools_status(err, true);
             }
@@ -1113,6 +1210,84 @@ impl Controller {
     }
 }
 
+fn empty_code_lines() -> ModelRc<CodeLine> {
+    ModelRc::from(Rc::new(VecModel::<CodeLine>::default()))
+}
+
+fn detect_code_language(text: &str) -> (Option<&'static str>, &'static str) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return (None, "");
+    }
+    if ((trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']')))
+        && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
+    {
+        return (Some("json"), "JSON");
+    }
+    if trimmed.starts_with('<') && trimmed.ends_with('>') {
+        return (Some("html"), "HTML");
+    }
+    (None, "TEXT")
+}
+
+fn token_kind_code(kind: TokenKind) -> i32 {
+    match kind {
+        TokenKind::Plain => 0,
+        TokenKind::Keyword => 1,
+        TokenKind::Type => 2,
+        TokenKind::String => 3,
+        TokenKind::Number => 4,
+        TokenKind::Comment => 5,
+        TokenKind::Property => 6,
+        TokenKind::Operator => 7,
+    }
+}
+
+fn build_code_lines(text: &str, lang: Option<&str>, zh: bool) -> (ModelRc<CodeLine>, String) {
+    if text.is_empty() {
+        return (empty_code_lines(), String::new());
+    }
+    let total_lines = text.lines().count();
+    let highlighted = highlight_code(text, lang, MAX_HIGHLIGHT_LINES);
+    let rows: Vec<CodeLine> = highlighted
+        .into_iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let empty = line.spans.iter().all(|s| s.text.trim().is_empty());
+            let tokens: Vec<CodeToken> = line
+                .spans
+                .into_iter()
+                .map(|span| CodeToken {
+                    text: span.text.into(),
+                    kind: token_kind_code(span.kind),
+                })
+                .collect();
+            CodeLine {
+                index: index as i32,
+                empty,
+                tokens: ModelRc::from(Rc::new(VecModel::from(tokens))),
+            }
+        })
+        .collect();
+    let truncated = if total_lines > MAX_HIGHLIGHT_LINES {
+        if zh {
+            format!(
+                "已高亮前 {} / {} 行 · 切换「纯文本」或点击「复制」查看完整内容",
+                MAX_HIGHLIGHT_LINES, total_lines
+            )
+        } else {
+            format!(
+                "Highlighted first {} of {} lines · switch to Raw or Copy for full text",
+                MAX_HIGHLIGHT_LINES, total_lines
+            )
+        }
+    } else {
+        String::new()
+    };
+    (ModelRc::from(Rc::new(VecModel::from(rows))), truncated)
+}
+
 fn kv_model(rows: Vec<(String, String)>) -> ModelRc<DevKvRow> {
     let items: Vec<DevKvRow> = rows
         .into_iter()
@@ -1273,12 +1448,15 @@ mod tests {
             assert_eq!(win.get_active_tool(), "json");
             assert_eq!(win.get_json_input(), r#"{"b":2,"a":1}"#);
             assert!(win.get_json_output().contains("\"a\": 1"));
+            assert_eq!(win.get_json_output_lang(), "JSON");
+            assert!(win.get_json_output_lines().row_count() >= 4);
             assert!(!win.get_json_stats().is_empty());
             assert!(!win.get_status_is_error());
 
             controller.apply_input_to_tool(ToolId::Json, "{invalid");
             assert_eq!(win.get_json_input(), "{invalid");
             assert!(win.get_json_output().is_empty());
+            assert_eq!(win.get_json_output_lines().row_count(), 0);
             assert!(win.get_json_stats().is_empty());
             assert!(win.get_status_is_error());
         });
