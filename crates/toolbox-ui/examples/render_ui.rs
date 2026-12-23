@@ -1337,20 +1337,38 @@ fn main() -> Result<(), Box<dyn Error>> {
             "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0…".into(),
         );
         devtools_win.set_detect_target_name(if zh { "JWT 解析" } else { "JWT Inspector" }.into());
-        let sample = r#"{"service":"sean-toolbox","version":"0.6.0","count":13,"offline":true,"proxy":null,"tools":["json","jwt","diff","qrcode"]}"#;
+        let sample = r#"{"service":"sean-toolbox","version":"0.6.0","count":13,"offline":true,"proxy":null,"meta":{"author":"sean","license":"MIT"},"tools":["json","jwt","diff","qrcode"]}"#;
         devtools_win.set_json_input(sample.into());
         if let Ok(res) = toolbox_devtools::json_tool::run(
             sample,
             toolbox_devtools::json_tool::JsonAction::Format2,
         ) {
-            let highlighted = toolbox_memos::highlight_code(&res.output, Some("json"), 200);
-            let lines: Vec<CodeLine> = highlighted
+            let raw_lines: Vec<&str> = res.output.lines().collect();
+            let regions = toolbox_devtools::fold::find_fold_regions(&res.output, Some("json"));
+            // Demonstrate one expanded nested object ("meta") and one collapsed nested array ("tools").
+            let collapsed: std::collections::HashSet<usize> = regions
+                .iter()
+                .filter(|r| r.kind == toolbox_devtools::fold::FoldKind::Array)
+                .map(|r| r.start_line)
+                .collect();
+            let (visible, _) = toolbox_devtools::fold::compute_visible_lines(
+                raw_lines.len(),
+                &regions,
+                &collapsed,
+                200,
+                zh,
+            );
+            let lines: Vec<DevCodeLine> = visible
                 .into_iter()
-                .enumerate()
-                .map(|(idx, line)| {
-                    let empty = line.spans.iter().all(|s| s.text.trim().is_empty());
-                    let tokens: Vec<CodeToken> = line
-                        .spans
+                .map(|entry| {
+                    let line_text = raw_lines.get(entry.line_index).copied().unwrap_or_default();
+                    let spans = toolbox_memos::highlight_code(line_text, Some("json"), 1)
+                        .into_iter()
+                        .next()
+                        .map(|l| l.spans)
+                        .unwrap_or_default();
+                    let empty = spans.iter().all(|s| s.text.trim().is_empty());
+                    let tokens: Vec<CodeToken> = spans
                         .into_iter()
                         .map(|s| CodeToken {
                             text: s.text.into(),
@@ -1366,9 +1384,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                             },
                         })
                         .collect();
-                    CodeLine {
-                        index: idx as i32,
+                    DevCodeLine {
+                        index: entry.line_index as i32,
                         empty,
+                        foldable: entry.foldable,
+                        folded: entry.folded,
+                        fold_summary: entry.fold_summary.into(),
                         tokens: model(tokens),
                     }
                 })
@@ -1376,6 +1397,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             devtools_win.set_json_output(res.output.into());
             devtools_win.set_json_output_lines(model(lines));
             devtools_win.set_json_output_lang("JSON".into());
+            devtools_win.set_json_output_has_folds(!regions.is_empty());
+            devtools_win.set_json_output_any_folded(!collapsed.is_empty());
             devtools_win.set_json_stats(
                 format!(
                     "{} lines · {} chars · {} bytes",

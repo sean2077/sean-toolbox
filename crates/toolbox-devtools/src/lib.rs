@@ -5,6 +5,7 @@ pub mod color;
 pub mod crypto_hash;
 pub mod detect;
 pub mod diff;
+pub mod fold;
 pub mod generator;
 pub mod json_tool;
 pub mod jwt;
