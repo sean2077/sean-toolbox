@@ -3,7 +3,7 @@ use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
     fs,
-    io::Read,
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -16,8 +16,13 @@ const MAX_ARCHIVE: u64 = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 20_000;
 const MAX_CHECKOUT_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_GIT_STDOUT: u64 = 4 * 1024 * 1024;
-const MAX_GIT_STDERR: u64 = 512 * 1024;
+const MAX_GIT_STDERR: u64 = 1024 * 1024;
 const STDERR_REPORT_BYTES: u64 = 64 * 1024;
+const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(90);
+const CLONE_STALL_TIMEOUT: Duration = Duration::from_secs(20);
+const CLONE_MAX_ATTEMPTS: usize = 3;
+const CLONE_RETRY_BASE_BACKOFF: Duration = Duration::from_millis(500);
+const MIN_RETRY_REMAINING: Duration = Duration::from_secs(5);
 
 /// Wrapper around `tempfile::TempDir` whose `Drop` falls back to
 /// `files::remove_dir_all_writable` when `TempDir::close` fails (e.g., on
@@ -89,6 +94,7 @@ impl Fetcher for GitFetcher {
             "--depth=1",
             "--single-branch",
             "--no-tags",
+            "--progress",
         ]
         .into_iter()
         .map(OsString::from)
@@ -101,7 +107,7 @@ impl Fetcher for GitFetcher {
             OsString::from(&repository.url),
             bare.clone().into_os_string(),
         ]);
-        run(temporary.path(), args, cancel, None)?;
+        clone_with_retry(temporary.path(), &bare, &args, cancel)?;
         let revision = run(
             temporary.path(),
             [
@@ -328,6 +334,145 @@ pub(crate) fn is_git_environment(key: &OsStr) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("GIT_"))
 }
 
+#[derive(Debug)]
+pub(crate) enum GitRunError {
+    Cancelled,
+    Exceeded(&'static str),
+    TimedOut,
+    Stalled,
+    Failed { summary: String, raw: String },
+    Other(String),
+}
+
+impl GitRunError {
+    fn is_retryable(&self) -> bool {
+        match self {
+            Self::Stalled => true,
+            Self::Failed { raw, .. } => is_transient_network_error(raw),
+            Self::Cancelled | Self::Exceeded(_) | Self::TimedOut | Self::Other(_) => false,
+        }
+    }
+
+    pub(crate) fn into_message(self) -> String {
+        match self {
+            Self::Cancelled => "Skills operation was cancelled".into(),
+            Self::Exceeded(message) => message.into(),
+            Self::TimedOut => "Git operation timed out after 90 seconds".into(),
+            Self::Stalled => "Git operation timed out while waiting for remote response".into(),
+            Self::Failed { summary, .. } => {
+                format!("Git failed: {}", files::limited(&summary, 500))
+            }
+            Self::Other(message) => message,
+        }
+    }
+}
+
+fn clone_with_retry(
+    directory: &Path,
+    bare: &Path,
+    args: &[OsString],
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let bare_path = directory.join(bare);
+    retry_clone(
+        CLONE_MAX_ATTEMPTS,
+        GIT_COMMAND_TIMEOUT,
+        CLONE_RETRY_BASE_BACKOFF,
+        cancel,
+        |remaining| {
+            run_once(
+                directory,
+                args,
+                cancel,
+                None,
+                remaining,
+                Some(CLONE_STALL_TIMEOUT),
+            )
+            .map(|_| ())
+        },
+        || {
+            if bare_path.exists() {
+                let _ = files::remove_dir_all_writable(&bare_path);
+            }
+        },
+    )
+    .map_err(GitRunError::into_message)
+}
+
+/// Retry transient clone failures and stalled TCP/TLS handshakes within a
+/// bounded overall wall-clock budget. Non-retryable errors (404, auth failure,
+/// cancellation, size-limit violations) return immediately.
+pub(crate) fn retry_clone<F, C>(
+    max_attempts: usize,
+    total_timeout: Duration,
+    base_backoff: Duration,
+    cancel: &AtomicBool,
+    mut attempt_fn: F,
+    mut cleanup_fn: C,
+) -> Result<(), GitRunError>
+where
+    F: FnMut(Duration) -> Result<(), GitRunError>,
+    C: FnMut(),
+{
+    let deadline = Instant::now() + total_timeout;
+    let max_attempts = max_attempts.max(1);
+    for attempt in 1..=max_attempts {
+        if cancel.load(Ordering::Acquire) {
+            return Err(GitRunError::Cancelled);
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Err(GitRunError::TimedOut);
+        };
+        if remaining.is_zero() {
+            return Err(GitRunError::TimedOut);
+        }
+        match attempt_fn(remaining) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                if attempt == max_attempts || !error.is_retryable() {
+                    return Err(error);
+                }
+                cleanup_fn();
+                let backoff = base_backoff.saturating_mul(attempt as u32);
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                    return Err(GitRunError::TimedOut);
+                };
+                if left <= backoff.saturating_add(MIN_RETRY_REMAINING) && !base_backoff.is_zero() {
+                    return Err(error);
+                }
+                cancellable_sleep(backoff, cancel, deadline)?;
+            }
+        }
+    }
+    Err(GitRunError::TimedOut)
+}
+
+fn cancellable_sleep(
+    duration: Duration,
+    cancel: &AtomicBool,
+    deadline: Instant,
+) -> Result<(), GitRunError> {
+    let target = (Instant::now() + duration).min(deadline);
+    while Instant::now() < target {
+        if cancel.load(Ordering::Acquire) {
+            return Err(GitRunError::Cancelled);
+        }
+        let step = target
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(40));
+        if !step.is_zero() {
+            thread::sleep(step);
+        }
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err(GitRunError::Cancelled);
+    }
+    if Instant::now() >= deadline {
+        return Err(GitRunError::TimedOut);
+    }
+    Ok(())
+}
+
 pub(crate) fn run<I, S>(
     directory: &Path,
     args: I,
@@ -338,13 +483,31 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_once(directory, args, cancel, archive, GIT_COMMAND_TIMEOUT, None)
+        .map_err(GitRunError::into_message)
+}
+
+fn run_once<I, S>(
+    directory: &Path,
+    args: I,
+    cancel: &AtomicBool,
+    archive: Option<&Path>,
+    timeout: Duration,
+    idle_timeout: Option<Duration>,
+) -> Result<String, GitRunError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     if cancel.load(Ordering::Acquire) {
-        return Err("Skills operation was cancelled".into());
+        return Err(GitRunError::Cancelled);
     }
-    let log = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
-    let errors = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
+    let log = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|e| GitRunError::Other(e.to_string()))?;
+    let errors = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|e| GitRunError::Other(e.to_string()))?;
     let hooks = directory.join("empty-hooks");
-    fs::create_dir_all(&hooks).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&hooks).map_err(|e| GitRunError::Other(e.to_string()))?;
     let mut command = Command::new("git");
     for (key, _) in std::env::vars_os() {
         if is_git_environment(&key) {
@@ -373,12 +536,19 @@ where
             "-c",
             "http.lowSpeedLimit=1",
             "-c",
-            "http.lowSpeedTime=30",
+            "http.lowSpeedTime=20",
         ])
         .args(args)
         .stdin(Stdio::null())
-        .stdout(log.reopen().map_err(|e| e.to_string())?)
-        .stderr(errors.reopen().map_err(|e| e.to_string())?);
+        .stdout(
+            log.reopen()
+                .map_err(|e| GitRunError::Other(e.to_string()))?,
+        )
+        .stderr(
+            errors
+                .reopen()
+                .map_err(|e| GitRunError::Other(e.to_string()))?,
+        );
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -391,9 +561,11 @@ where
         // an immediately spawned credential/HTTPS helper stays in the job.
         command.creation_flags(0x0800_0000 | 0x0000_0004);
     }
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("Cannot start Git; install Git and ensure it is on PATH: {e}"))?;
+    let mut child = command.spawn().map_err(|e| {
+        GitRunError::Other(format!(
+            "Cannot start Git; install Git and ensure it is on PATH: {e}"
+        ))
+    })?;
     #[cfg(windows)]
     let job = match Job::attach(&child) {
         Ok(job) => {
@@ -401,46 +573,69 @@ where
                 job.terminate();
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(error);
+                return Err(GitRunError::Other(error));
             }
             job
         }
         Err(error) => {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(error);
+            return Err(GitRunError::Other(error));
         }
     };
     let start = Instant::now();
     let mut last_size_check = Instant::now();
+    let mut last_activity = start;
+    let mut last_stdout = 0u64;
+    let mut last_stderr = 0u64;
+    let mut last_usage: Option<(u64, usize)> = None;
     let status = loop {
-        let check_size = last_size_check.elapsed() >= Duration::from_millis(400);
-        let checkout_exceeded = check_size && checkout_too_large(directory);
-        if check_size {
-            last_size_check = Instant::now();
+        let now = Instant::now();
+        let stdout_len = log.as_file().metadata().map(|m| m.len()).unwrap_or(0);
+        let stderr_len = errors.as_file().metadata().map(|m| m.len()).unwrap_or(0);
+        if stdout_len != last_stdout || stderr_len != last_stderr {
+            last_stdout = stdout_len;
+            last_stderr = stderr_len;
+            last_activity = now;
         }
+        let check_size =
+            now.saturating_duration_since(last_size_check) >= Duration::from_millis(400);
+        let checkout_exceeded = if check_size {
+            last_size_check = now;
+            match checkout_usage(directory) {
+                Some(usage) => {
+                    if last_usage != Some(usage) {
+                        last_usage = Some(usage);
+                        last_activity = now;
+                    }
+                    false
+                }
+                None => true,
+            }
+        } else {
+            false
+        };
         let exceeded = checkout_exceeded
-            || log
-                .as_file()
-                .metadata()
-                .is_ok_and(|m| m.len() > MAX_GIT_STDOUT)
-            || errors
-                .as_file()
-                .metadata()
-                .is_ok_and(|m| m.len() > MAX_GIT_STDERR)
+            || stdout_len > MAX_GIT_STDOUT
+            || stderr_len > MAX_GIT_STDERR
             || archive.is_some_and(|p| fs::metadata(p).is_ok_and(|m| m.len() > MAX_ARCHIVE));
-        if cancel.load(Ordering::Acquire) || start.elapsed() > Duration::from_secs(90) || exceeded {
+        let cancelled = cancel.load(Ordering::Acquire);
+        let timed_out = now.saturating_duration_since(start) > timeout;
+        let stalled =
+            idle_timeout.is_some_and(|limit| now.saturating_duration_since(last_activity) > limit);
+        if exceeded || cancelled || timed_out || stalled {
             #[cfg(windows)]
             job.terminate();
             terminate(&mut child);
             return Err(if exceeded {
-                "Git output exceeded the repository size limit"
-            } else if cancel.load(Ordering::Acquire) {
-                "Skills operation was cancelled"
+                GitRunError::Exceeded("Git output exceeded the repository size limit")
+            } else if cancelled {
+                GitRunError::Cancelled
+            } else if timed_out {
+                GitRunError::TimedOut
             } else {
-                "Git operation timed out after 90 seconds"
-            }
-            .into());
+                GitRunError::Stalled
+            });
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -449,25 +644,161 @@ where
                 #[cfg(windows)]
                 job.terminate();
                 terminate(&mut child);
-                return Err(format!("Cannot wait for Git: {error}"));
+                return Err(GitRunError::Other(format!("Cannot wait for Git: {error}")));
             }
         }
     };
-    if checkout_too_large(directory) {
-        return Err("Git working files exceed the 256 MiB checkout budget".into());
-    }
-    let output = files::read_limited(log.path(), MAX_GIT_STDOUT)?;
-    if !status.success() {
-        let (stderr, _) = files::read_prefix(errors.path(), STDERR_REPORT_BYTES)?;
-        return Err(format!(
-            "Git failed: {}",
-            files::limited(&String::from_utf8_lossy(&stderr), 500)
+    if checkout_usage(directory).is_none() {
+        return Err(GitRunError::Exceeded(
+            "Git working files exceed the 256 MiB checkout budget",
         ));
     }
-    String::from_utf8(output).map_err(|_| "Git returned invalid UTF-8".into())
+    let output = files::read_limited(log.path(), MAX_GIT_STDOUT).map_err(GitRunError::Other)?;
+    if !status.success() {
+        let stderr_bytes =
+            read_tail(errors.path(), STDERR_REPORT_BYTES).map_err(GitRunError::Other)?;
+        let raw = String::from_utf8_lossy(&stderr_bytes).into_owned();
+        let summary = summarize_stderr(&raw);
+        return Err(GitRunError::Failed { summary, raw });
+    }
+    String::from_utf8(output).map_err(|_| GitRunError::Other("Git returned invalid UTF-8".into()))
 }
 
-fn checkout_too_large(root: &Path) -> bool {
+fn read_tail(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+    if !files::metadata(path)?.is_file() {
+        return Err(format!("Not a regular file: {}", path.display()));
+    }
+    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    let mut sought = false;
+    if len > max {
+        file.seek(SeekFrom::End(-(max as i64)))
+            .map_err(|e| e.to_string())?;
+        sought = true;
+    }
+    let mut bytes = Vec::new();
+    file.take(max)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if sought {
+        // Avoid splitting a multi-byte UTF-8 sequence when seeking near the tail.
+        let skip = bytes
+            .iter()
+            .take(4)
+            .take_while(|&&byte| (byte & 0b1100_0000) == 0b1000_0000)
+            .count();
+        if skip > 0 {
+            bytes.drain(..skip);
+        }
+    }
+    Ok(bytes)
+}
+
+/// Collapse carriage-return progress updates and prefer diagnostic lines over
+/// informational clone progress so real errors at the end of stderr stay visible.
+pub(crate) fn summarize_stderr(raw: &str) -> String {
+    let mut cleaned = Vec::new();
+    for line in raw.split('\n') {
+        if let Some(last) = line
+            .split('\r')
+            .map(str::trim)
+            .rfind(|segment| !segment.is_empty())
+        {
+            cleaned.push(last);
+        }
+    }
+    let diagnostic: Vec<_> = cleaned
+        .iter()
+        .copied()
+        .filter(|line| !is_progress_line(line))
+        .collect();
+    if !diagnostic.is_empty() {
+        diagnostic.join("\n")
+    } else {
+        cleaned.join("\n")
+    }
+}
+
+fn is_progress_line(line: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "Cloning into ",
+        "remote: Enumerating objects:",
+        "remote: Counting objects:",
+        "remote: Compressing objects:",
+        "remote: Total ",
+        "Receiving objects:",
+        "Resolving deltas:",
+        "Updating files:",
+    ];
+    PREFIXES.iter().any(|prefix| line.starts_with(prefix))
+}
+
+/// Classify Git HTTPS stderr to retry transient transport/TLS/5xx failures
+/// while failing fast on authentication, missing repository, or invalid branch.
+pub(crate) fn is_transient_network_error(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    const NON_RETRYABLE: &[&str] = &[
+        "repository not found",
+        "authentication failed",
+        "could not read username",
+        "could not read password",
+        "not found in upstream",
+        "returned error: 400",
+        "returned error: 401",
+        "returned error: 403",
+        "returned error: 404",
+        "returned error: 410",
+        "returned error: 422",
+    ];
+    if NON_RETRYABLE.iter().any(|needle| lower.contains(needle))
+        || (lower.contains("remote branch") && lower.contains("not found"))
+    {
+        return false;
+    }
+    const RETRYABLE: &[&str] = &[
+        "failed to connect",
+        "could not connect",
+        "connection timed out",
+        "operation timed out",
+        "timed out",
+        "connection reset",
+        "connection aborted",
+        "connection refused",
+        "broken pipe",
+        "operation too slow",
+        "gnutls",
+        "openssl",
+        "ssl_connect",
+        "schannel",
+        "tls connection",
+        "rpc failed",
+        "early eof",
+        "unexpected disconnect",
+        "empty reply from server",
+        "recv failure",
+        "send failure",
+        "could not resolve host",
+        "temporary failure in name resolution",
+        "http/2 stream",
+        "returned error: 429",
+        "returned error: 500",
+        "returned error: 502",
+        "returned error: 503",
+        "returned error: 504",
+        "curl 6 ",
+        "curl 7 ",
+        "curl 18 ",
+        "curl 28 ",
+        "curl 35 ",
+        "curl 52 ",
+        "curl 55 ",
+        "curl 56 ",
+        "curl 92 ",
+    ];
+    RETRYABLE.iter().any(|needle| lower.contains(needle))
+}
+
+fn checkout_usage(root: &Path) -> Option<(u64, usize)> {
     let mut pending = vec![root.to_owned()];
     let mut total = 0u64;
     let mut count = 0;
@@ -478,7 +809,7 @@ fn checkout_too_large(root: &Path) -> bool {
         for entry in entries.flatten() {
             count += 1;
             if count > MAX_ENTRIES {
-                return true;
+                return None;
             }
             let Ok(metadata) = fs::symlink_metadata(entry.path()) else {
                 continue;
@@ -487,20 +818,20 @@ fn checkout_too_large(root: &Path) -> bool {
             {
                 use std::os::windows::fs::MetadataExt;
                 if metadata.file_attributes() & 0x400 != 0 {
-                    return true;
+                    return None;
                 }
             }
             if metadata.is_file() {
                 total = total.saturating_add(metadata.len());
                 if total > MAX_CHECKOUT_BYTES {
-                    return true;
+                    return None;
                 }
             } else if metadata.is_dir() && !metadata.file_type().is_symlink() {
                 pending.push(entry.path());
             }
         }
     }
-    false
+    Some((total, count))
 }
 
 fn terminate(child: &mut Child) {

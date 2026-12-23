@@ -2433,3 +2433,109 @@ fn checkout_drop_removes_readonly_packfiles_cleanly() {
         "dropping Checkout must remove read-only .git packfile trees"
     );
 }
+
+#[test]
+fn git_stderr_summary_strips_progress_and_classifies_transient_errors() {
+    let raw = "Cloning into bare repository 'repository.git'...\n\
+remote: Enumerating objects: 292, done.\n\
+remote: Counting objects:   1% (3/292)\rremote: Counting objects: 100% (292/292), done.\n\
+error: RPC failed; curl 56 GnuTLS recv error (-110): The TLS connection was non-properly terminated.\n\
+fatal: expected flush after ref listing\n";
+    let summary = git::summarize_stderr(raw);
+    assert_eq!(
+        summary,
+        "error: RPC failed; curl 56 GnuTLS recv error (-110): The TLS connection was non-properly terminated.\nfatal: expected flush after ref listing"
+    );
+    assert!(git::is_transient_network_error(&summary));
+    assert!(git::is_transient_network_error(
+        "fatal: unable to access 'https://github.com/a/b.git/': Failed to connect to github.com port 443"
+    ));
+    assert!(git::is_transient_network_error(
+        "fatal: unable to access 'https://github.com/a/b.git/': Operation too slow. Less than 1 bytes/sec transferred the last 20 seconds"
+    ));
+    assert!(git::is_transient_network_error(
+        "fatal: unable to access 'https://github.com/a/b.git/': The requested URL returned error: 503"
+    ));
+
+    // Permanent failures must not be retried.
+    assert!(!git::is_transient_network_error(
+        "remote: Repository not found.\nfatal: repository 'https://github.com/a/b.git/' not found"
+    ));
+    assert!(!git::is_transient_network_error(
+        "fatal: Remote branch nonexistent not found in upstream origin"
+    ));
+    assert!(!git::is_transient_network_error(
+        "fatal: unable to access 'https://github.com/a/b.git/': The requested URL returned error: 403"
+    ));
+    assert!(!git::is_transient_network_error(
+        "fatal: Authentication failed for 'https://github.com/a/b.git/'"
+    ));
+}
+
+#[test]
+fn git_clone_retry_recovers_from_stalls_and_fails_fast_on_permanent_errors() {
+    use std::time::Duration;
+
+    let cancel = AtomicBool::new(false);
+    let mut attempts = 0usize;
+    let mut cleanups = 0usize;
+    let result = git::retry_clone(
+        3,
+        Duration::from_secs(30),
+        Duration::ZERO,
+        &cancel,
+        |_| {
+            attempts += 1;
+            match attempts {
+                1 => Err(git::GitRunError::Stalled),
+                2 => Err(git::GitRunError::Failed {
+                    summary: "GnuTLS recv error (-110)".into(),
+                    raw: "error: RPC failed; curl 56 GnuTLS recv error (-110)".into(),
+                }),
+                _ => Ok(()),
+            }
+        },
+        || cleanups += 1,
+    );
+    assert!(result.is_ok());
+    assert_eq!(attempts, 3);
+    assert_eq!(cleanups, 2);
+
+    // Non-transient 404 aborts on first attempt without cleanup/retry.
+    let mut perm_attempts = 0usize;
+    let mut perm_cleanups = 0usize;
+    let perm = git::retry_clone(
+        3,
+        Duration::from_secs(30),
+        Duration::ZERO,
+        &cancel,
+        |_| {
+            perm_attempts += 1;
+            Err(git::GitRunError::Failed {
+                summary: "remote: Repository not found.".into(),
+                raw: "remote: Repository not found.".into(),
+            })
+        },
+        || perm_cleanups += 1,
+    );
+    assert!(perm.is_err());
+    assert_eq!(perm_attempts, 1);
+    assert_eq!(perm_cleanups, 0);
+
+    // Cancelled operation aborts immediately without retry.
+    cancel.store(true, Ordering::Release);
+    let mut cancelled_attempts = 0usize;
+    let cancelled = git::retry_clone(
+        3,
+        Duration::from_secs(30),
+        Duration::ZERO,
+        &cancel,
+        |_| {
+            cancelled_attempts += 1;
+            Ok(())
+        },
+        || {},
+    );
+    assert!(matches!(cancelled, Err(git::GitRunError::Cancelled)));
+    assert_eq!(cancelled_attempts, 0);
+}
