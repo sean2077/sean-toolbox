@@ -25,9 +25,11 @@ cargo build --locked -p toolbox-host -p toolbox-ui
 
 ```sh
 cargo build --locked --release -p toolbox-host -p toolbox-ui
+# Windows 如需构建可选的 KVM 提权系统服务，追加 -p toolbox-kvm-service：
+cargo build --locked --release -p toolbox-host -p toolbox-ui -p toolbox-kvm-service
 ```
 
-两个可执行文件配套运行。构建产物位于 `target/`，发行归档位于 `dist/`。打包脚本需要 Python 3.11+，步骤见 [打包说明](../packaging/README.md)。
+常驻宿主 `sean-toolbox` 与按需界面 `sean-toolbox-ui`（及 Windows 可选 `sean-toolbox-kvm-service.exe`）配套运行。构建产物位于 `target/`，发行归档位于 `dist/`。打包脚本需要 Python 3.11+，步骤见 [打包说明](../packaging/README.md)。
 
 根目录的 `Makefile` 提供 `make check`、`make build-release`、`make run` 和 `make package` 等目标，运行 `make help` 查看列表。Makefile 使用 POSIX shell，Windows 可在 Git Bash 中运行。
 
@@ -142,18 +144,21 @@ tag、版本号和 Release 仍按发布流程单独授权。
 
 | crate | 职责 |
 | --- | --- |
-| `toolbox-core` | 配置模型、校验、原子存储、INI 导入和 IPC 消息定义 |
+| `toolbox-core` | schema v2 配置模型、热键双向冲突校验、原子存储与 IPC 消息定义 |
 | [toolbox-i18n](../crates/toolbox-i18n/README.md) | 共享 PO 资源校验、构建期消息生成、显式语言选择；运行时不依赖 Slint |
 | `toolbox-ipc` | 当前用户的本地 socket / named pipe 通信、消息大小和超时控制 |
 | [toolbox-windows](../crates/toolbox-windows/README.md) | 应用窗口切换和 Quake 状态、Win32 / Accessibility / X11 适配 |
 | [toolbox-projects](../crates/toolbox-projects/README.md) | VS Code 历史读取、项目身份、排序和打开方式 |
-| [toolbox-skills](../crates/toolbox-skills/README.md) | Skills 来源、发现、集中存储、按应用部署、更新与独立状态 |
-| [toolbox-clipboard](../crates/toolbox-clipboard/README.md) | 跨机剪贴板同步协议、Noise 加密传输、文件延迟拉取、接收缓存与远控自动让位 |
-| [toolbox-screenshot](../crates/toolbox-screenshot/README.md) | 多屏截图捕获、两层智能区域吸附、矢量标注渲染、本地二维码解码与按需下载的纯 Rust 离线 OCR |
-| [toolbox-emoji](../crates/toolbox-emoji/README.md) | Unicode/CLDR Emoji 词库、拼音/口语/Gitmoji 词法搜索、RRF 混合排序、按需下载的纯 Rust 离线语义搜索（`tract-onnx`）、系统原生彩色字体光栅化与独立状态持久化 |
+| [toolbox-skills](../crates/toolbox-skills/README.md) | Skills 来源、发现、集中存储、按应用部署、抗抖动 Git 拉取、每日更新与独立状态 |
+| [toolbox-link-net](../crates/toolbox-link-net/README.md) | 跨机协同共用传输层：Noise NNpsk0 加密握手、长度前缀帧、HMAC-SHA256 局域网广播发现与 `link.key` 管理 |
+| [toolbox-clipboard](../crates/toolbox-clipboard/README.md) | 星型多端剪贴板同步协议、文件延迟拉取、接收缓存与远控自动让位 |
+| [toolbox-kvm](../crates/toolbox-kvm/README.md) | 跨机鼠键共享（KVM）：5×5 屏幕拓扑、USB HID 物理键码与修饰键重映射、Linux Wayland Portal+EIS / X11 / Windows / macOS 捕获与注入后端 |
+| [toolbox-kvm-service](../crates/toolbox-kvm-service/README.md) | Windows 可选 LocalSystem Session 1 提权注入服务（`sean-toolbox-kvm-service.exe`），通过双单向二进制命名管道支持管理员窗口、UAC 安全桌面与锁屏 |
+| [toolbox-screenshot](../crates/toolbox-screenshot/README.md) | 多屏无冻结截图捕获、两层智能区域吸附、矢量标注渲染、本地二维码解码与按需下载的纯 Rust 离线 OCR |
+| [toolbox-emoji](../crates/toolbox-emoji/README.md) | Unicode/CLDR Emoji 词库、拼音/口语/Gitmoji 词法搜索、RRF 混合排序、按需下载的纯 Rust 多模型离线语义搜索（`tract-onnx`）、系统原生彩色字体光栅化与独立状态持久化 |
 | [toolbox-memos](../crates/toolbox-memos/README.md) | 备忘快贴存储、中文拼音与 Frecency 检索、动态模板展开、纯 Rust 语法高亮、ZIP/JSON 备份与 GitHub 私有仓库程序化同步 |
-| [toolbox-devtools](../crates/toolbox-devtools/README.md) | 纯 Rust 离线开发工具箱算子（JSON/TOML、编解码、哈希/HMAC、JWT、时间戳、正则、Diff、UUID/随机、文本/命名、进制、IP/CIDR、颜色、二维码）与剪贴板智能探测 |
-| `toolbox-host` | 单实例、全局快捷键、托盘、配置保存、窗口 worker、Skills worker、剪贴板 worker、备忘 worker（含跨平台自动粘贴与 Wayland RemoteDesktop Portal）和界面进程管理；Linux Wayland 的 KWin 脚本后端位于 `src/wayland.rs` |
+| [toolbox-devtools](../crates/toolbox-devtools/README.md) | 纯 Rust 离线开发工具箱算子（13 项高频工具、JSON/TOML/JWT 交互式代码折叠）与剪贴板智能探测 |
+| `toolbox-host` | 单实例、全局快捷键、托盘、配置保存、窗口 worker、Skills worker、跨机协同 worker（KVM + 星型剪贴板）、备忘 worker（含跨平台自动粘贴与 Wayland RemoteDesktop Portal）和界面进程管理；Linux Wayland 的 KWin 脚本后端位于 `src/wayland.rs` |
 | [toolbox-ui](../crates/toolbox-ui/README.md) | Slint 全套自研设计系统（`ui/design/`）、主管理窗口（总览、`Ctrl+K` 命令面板与各工作空间页）、统一圆角阴影浮窗、截图/贴图/OCR 与独立 DevTools 窗口 |
 
 `sean-toolbox` 是常驻宿主，`sean-toolbox-ui` 是按需启动的界面进程。Slint、SQLite 和项目查询位于界面一侧，宿主负责快捷键、托盘及窗口控制。窗口 worker 接到请求后执行操作，宿主主循环等待事件。
@@ -162,15 +167,15 @@ tag、版本号和 Release 仍按发布流程单独授权。
 
 Skills 的网络和文件操作在宿主的独立 worker 串行执行，桌面线程通过有界队列投递命令，立即返回接受状态；`GetSkills` 读取缓存快照，不等待下载。每日调度在关闭界面后继续运行，关闭自动更新时阻塞等待命令，开启后按持久化期限触发；定期复核系统时间以处理休眠恢复。退出宿主会取消网络子进程并等待 worker 收尾。它不链接 Slint 或 SQLite，也不添加 OS 定时任务。
 
-### 剪贴板同步
+### 跨机协同（Link：KVM + 星型剪贴板）
 
-`toolbox-clipboard` 的 `service.rs` 在宿主后台线程运行 TCP + Noise 会话；`toolbox-host/src/clipboard_worker.rs` 根据 `clipboard` 配置启动、停止或重启它，并通过 `HostCommand::Clipboard(Status)` 暴露状态。Linux 后端在 `linux.rs` 使用 `ext_data_control_manager_v1`，Windows 后端在 `windows.rs` 使用 message-only window + `WM_CLIPBOARDUPDATE`；两者都实现 `backend::Backend`，测试使用 `FakeBackend`。
+跨机协同由 `toolbox-link-net`（加密传输与局域网发现）、`toolbox-kvm`（鼠键共享）、`toolbox-clipboard`（星型多端剪贴板）和可选的 Windows 提权服务 `toolbox-kvm-service` 共同构成，由 `toolbox-host` 中的统一后台 worker 编排生命周期，并通过 `HostCommand::Link(...)` 暴露状态与控制。
 
-`protocol.rs` 的帧上限为 60 KiB（Noise 传输消息上限 65535 字节），因此文字/HTML/图片/文件都按 32 KiB 分块。`sync.rs` 的 `LoopGuard` 负责 200 ms 去抖、最后收发指纹和 echo 抑制；任何周期性内容发送都属于回归。`transfer.rs` 在接收侧先写临时目录，完成后再改名，并校验相对路径（拒绝 `..`、绝对路径、盘符、UNC 和 Windows 保留名）。
+- **双通道与密钥**：所有设备共用同一份 32 字节预共享密钥 `link.key`（由 `sean-toolbox link keygen` 单独写入配置目录，不进入 `config.json`；兼容迁移早期 `clipboard.key`）。剪贴板（默认 `24802/tcp`）与鼠键 KVM（默认 `24803/tcp`，开启 `TCP_NODELAY`）使用两条独立 Noise NNpsk0 加密通道，避免大文件传输阻塞低延迟指针事件；可选局域网发现使用 `24804/udp` 与 HMAC-SHA256 签名信标。
+- **KVM 捕获、路由与自愈**：`HubRouter` 按 5×5 二维屏幕拓扑维护当前激活设备与边缘穿越；采用 USB HID Usage 物理键码传输与按设备修饰键映射。Linux Wayland 后端通过 `zbus` + `reis` 接入 `InputCapture` / `RemoteDesktop` Portal（单通道事件循环、`capture_id` 关联防陈旧释放与 `restore_token` 自动重连）；Windows 后端默认零 UAC 用户态，开启提权服务后通过双单向二进制命名管道交由 Session 1 高优先级 broker 注入，并采用 `GetCursorInfo()` 闭环唤醒与绝对虚拟桌面 `SendInput` 解决 Windows 11 光标抑制与 XAML 托盘拖拽问题。
+- **星型多端剪贴板**：`toolbox-clipboard` 的 Hub 扇出服务将文字、HTML、图片（按 32 KiB 分块，`LoopGuard` 负责 200 ms 去抖与 echo 抑制）实时广播至其余已连接设备；文件仅先广播清单 `FileOffer`，粘贴时由目标端通过延迟渲染（Windows `WM_RENDERFORMAT` / Linux Wayland `ext_data_control_manager_v1` `FileSourceData`）按需拉取，接收侧校验相对路径并在临时目录落盘后原子改名，缓存由 `transfer::cleanup_cache` 定期清理。
 
-协议 v3：文字、HTML、图片用 `Offer` + `Chunk`/`End` 立即推送；文件只发 `FileOffer`（清单），目标端在应用粘贴时由后端通过 `Fetcher` 请求，服务发 `Fetch`，源端在独立线程里流式发送文件。`Fetcher::fetch` 最多等 `PASTE_WAIT`（800 ms，低于 Qt 读剪贴板管道的 1 秒超时），超时返回 `InProgress`，传输继续，完成后下一次粘贴直接从缓存返回路径。服务的主线程只阻塞在一个事件通道上；每条连接有阻塞读线程和有界队列写线程，读超时（45 秒）即断线检测。Windows 后端只对 `CF_HDROP` 使用延迟渲染（`WM_RENDERFORMAT`），Linux 后端只对文件 MIME 使用 `FileSourceData`；两端的窗口/Wayland 线程分别靠 `WM_APP` 和唤醒管道唤醒，不轮询。接收缓存的清理规则在 `transfer::cleanup_cache`。
-
-密钥由 `sean-toolbox clipboard keygen` 单独写入 `clipboard.key`，不进入 `config.json`。`docs/USAGE.md` 的“跨机剪贴板”是用户配置入口；真机验收记录写入 `docs/VALIDATION.md`。
+真机跨机验收与根因修复记录见 [验证记录](VALIDATION.md)。
 
 ## 国际化与翻译维护
 
@@ -202,7 +207,7 @@ Slint 使用 `{0}`、`{1}` 等参数和原生复数语法。整句话属于同�
 
 语言预览统一通过 UI 控制器更新：组件创建后、显示前选择 Slint bundled locale，并重新呈现保留了消息标识与参数的状态、确认框、本地错误，以及由原始模型生成的项目统计、导入摘要和 Skills 详情。后台任务返回结构化的 UI 本地消息，到达界面时才选择语言；放弃设置恢复已保存语言，保存成功后宿主重建托盘。用户输入及应用草稿不会因此重置。
 
-当前边界：CLI 帮助、底层配置/INI 校验、宿主和窗口后端的协议诊断仍使用现有原文，其中包含项目自身的中英并列提示。界面保留这些诊断，不按文本或 `" / "` 分隔符猜测语言。后续若迁移这些消息，应在生产者和 IPC 中引入稳定消息 code/args，同时保留原始 detail，避免破坏诊断内容及协议兼容性。
+当前边界：CLI 帮助、底层配置校验、宿主和窗口后端的协议诊断仍使用现有原文，其中包含项目自身的中英并列提示。界面保留这些诊断，不按文本或 `" / "` 分隔符猜测语言。后续若迁移这些消息，应在生产者和 IPC 中引入稳定消息 code/args，同时保留原始 detail，避免破坏诊断内容及协议兼容性。
 
 方案依据：[Slint 翻译机制](https://docs.slint.dev/latest/docs/slint/guide/development/translations/)与[官方翻译最佳实践](https://docs.slint.dev/latest/docs/slint/guide/development/best-practices/)。构建期 PO 解析复用项目已锁定的 `rspolib 0.1.2`；没有新增翻译运行时。
 

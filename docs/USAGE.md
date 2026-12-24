@@ -241,7 +241,7 @@ sean-toolbox link service status|install|uninstall|restart
 
 ### 分组结构
 
-配置按所属模块分组。版本 `2` 使用下面的结构；版本 `1` 的扁平配置在读取后自动迁移，并在下次保存时写为分组格式。
+配置按所属模块分组，当前使用 schema 版本 `2`（已移除早期 schema v1 扁平配置与 WinGuake INI 导入路径）：
 
 ```json
 {
@@ -249,6 +249,8 @@ sean-toolbox link service status|install|uninstall|restart
   "general": {
     "language": "zh-CN",
     "theme": "system",
+    "accent": "indigo",
+    "density": "comfortable",
     "autostart": false
   },
   "projects": {
@@ -263,14 +265,39 @@ sean-toolbox link service status|install|uninstall|restart
   "ui": {
     "idle_seconds": 0
   },
-  "clipboard": {
+  "link": {
     "enabled": false,
-    "role": "listen",
-    "listen": "0.0.0.0:24802",
-    "peer": "",
-    "max_transfer_bytes": 1073741824,
+    "device_id": "",
+    "device_name": "",
+    "role": "hub",
+    "listen_host": "0.0.0.0",
+    "clipboard_port": 24802,
+    "kvm_port": 24803,
+    "hub_address": "",
+    "discovery": {
+      "enabled": true,
+      "port": 24804
+    },
+    "clipboard": {
+      "enabled": true,
+      "max_transfer_bytes": 1073741824
+    },
+    "kvm": {
+      "enabled": true,
+      "prevent_sleep": true,
+      "wake_on_enter": true,
+      "switch_delay_ms": 0,
+      "double_tap_ms": 0,
+      "corner_dead_zone_px": 16,
+      "windows_elevated_service": false,
+      "hotkeys": {
+        "lock_to_screen": "ScrollLock",
+        "cycle_screen": "",
+        "emergency_release": "Ctrl+Alt+Shift+Escape"
+      }
+    },
     "suspend": {
-      "auto": true,
+      "auto": false,
       "processes": [
         "uuremote-server",
         "todesk",
@@ -285,7 +312,46 @@ sean-toolbox link service status|install|uninstall|restart
       ],
       "uu_child": ["ffmpeg"],
       "recover_delay_seconds": 3
+    },
+    "topology": {
+      "hub_cell": { "x": 2, "y": 2 },
+      "peers": []
     }
+  },
+  "screenshot": {
+    "enabled": true,
+    "hotkey": "Ctrl+Alt+A",
+    "quick_save_dir": null,
+    "quick_save_format": "png",
+    "ocr_model": "ppocrv6-medium",
+    "ocr_doc_orientation": false,
+    "ocr_textline_orientation": false,
+    "ocr_system_language": null,
+    "ocr_mirror": null
+  },
+  "emoji": {
+    "enabled": true,
+    "hotkey": "Ctrl+Alt+E",
+    "output_mode": "auto_paste",
+    "skin_tone": "default",
+    "semantic_model": "arctic-embed-m-v2",
+    "semantic_mirror": null,
+    "semantic_idle_minutes": 5
+  },
+  "memos": {
+    "enabled": true,
+    "hotkey": "",
+    "data_dir": null,
+    "sync_repo_url": null,
+    "sync_branch": "main",
+    "sync_interval_minutes": 10
+  },
+  "devtools": {
+    "enabled": true,
+    "hotkey": "",
+    "auto_detect_clipboard": true,
+    "auto_paste_on_tool_hotkey": true,
+    "tool_hotkeys": {}
   }
 }
 ```
@@ -303,20 +369,26 @@ sean-toolbox link service status|install|uninstall|restart
 | `windows` | `enabled` | 应用快捷键开关，默认 `true` |
 | `windows` | `profiles` | 应用配置数组，最多 100 项 |
 | `ui` | `idle_seconds` | 自动收起后的界面缓存秒数，默认 `0`，范围 `0–3600` |
-| `clipboard` | `enabled` | 跨机剪贴板开关，默认 `false` |
-| `clipboard` | `role` | `"listen"`（监听）或 `"connect"`（连接），默认 `"listen"` |
-| `clipboard` | `listen` | 监听地址与端口，默认 `"0.0.0.0:24802"` |
-| `clipboard` | `peer` | 对端地址或主机名加端口，默认 `""` |
-| `clipboard` | `max_transfer_bytes` | 单次文件传输总量上限（字节），默认 `1073741824`（1 GiB，最大 1 GiB） |
-| `clipboard` | `suspend` | 远程控制时自动让位配置（`auto`、`processes`、`uu_child`、`recover_delay_seconds`，详见上方“跨机剪贴板”段） |
-| `emoji` | `enabled` | Emoji 智能搜索开关，默认 `true` |
-| `emoji` | `hotkey` | Emoji 浮窗全局快捷键，默认 `"Ctrl+Alt+E"` |
-| `emoji` | `output_mode` | 默认输出行为：`"auto_paste"`（默认，Windows/macOS 尽力自动粘贴，Linux Wayland 回退复制）或 `"copy_only"`（仅复制） |
-| `emoji` | `skin_tone` | 默认肤色：`"default"` / `"light"` / `"medium_light"` / `"medium"` / `"medium_dark"` / `"dark"` |
-| `emoji` | `semantic_mirror` | 可选的离线语义模型 Hugging Face 镜像地址，默认 `null` |
-| `emoji` | `semantic_idle_minutes` | 语义模型空闲卸载保活时长（分钟，0–120），默认 `5` |
+| `link` | `enabled` / `role` | 跨机协同总开关（默认 `false`）与角色（`"hub"` 或 `"client"`） |
+| `link` | `device_id` / `device_name` | 本机唯一标识与显示名称 |
+| `link` | `listen_host` / `clipboard_port` / `kvm_port` / `hub_address` | Hub 监听地址与双独立 TCP 端口（默认 `0.0.0.0`、`24802`、`24803`）及 Client 连接地址 |
+| `link` | `discovery` | 局域网自动发现（`enabled` 默认 `true`，`port` 默认 `24804`） |
+| `link` | `clipboard` | 星型剪贴板开关（默认 `true`）与单次文件传输上限 `max_transfer_bytes`（默认/上限 1 GiB） |
+| `link` | `kvm` | 鼠键共享开关、防休眠、切入唤醒、切换延迟/双击/角落死区、Windows 提权服务开关与热键（`ScrollLock`、`Ctrl+Alt+Shift+Escape`） |
+| `link` | `suspend` | 远程控制时自动让位配置（`auto` 默认 `false`、`processes`、`uu_child`、`recover_delay_seconds`） |
+| `link` | `topology` | 5×5 二维屏幕拓扑（`hub_cell` 及 `peers` 列表，含设备格位、单屏边缘、切机热键与修饰键映射） |
+| `screenshot` | `enabled` / `hotkey` | 截图开关（默认 `true`）与全局快捷键（默认 `"Ctrl+Alt+A"`） |
+| `screenshot` | `quick_save_dir` / `quick_save_format` | 快速保存目录（默认 `null`，回退系统图片目录）与格式（`"png"` / `"jpeg"`） |
+| `screenshot` | `ocr_model` / `ocr_doc_orientation` / `ocr_textline_orientation` / `ocr_system_language` / `ocr_mirror` | 默认 OCR 模型（默认 `"ppocrv6-medium"`，可选 `ppocrv6-small`/`ppocrv6-tiny`/`ppocrv5-mobile`/`ppocrv5-server`/`system-native`）、方向纠偏开关、Windows 系统 OCR 语言与镜像 |
+| `emoji` | `enabled` / `hotkey` | Emoji 智能搜索开关（默认 `true`）与全局快捷键（默认 `"Ctrl+Alt+E"`） |
+| `emoji` | `output_mode` / `skin_tone` | 默认输出行为（`"auto_paste"` / `"copy_only"`）与默认肤色（`"default"` 等 6 档） |
+| `emoji` | `semantic_model` / `semantic_mirror` / `semantic_idle_minutes` | 离线语义模型（默认 `"arctic-embed-m-v2"`，可选 `"bge-m3"` / `"multilingual-e5-small"`）、下载镜像与空闲保活分钟数（默认 `5`，范围 `0–120`） |
+| `memos` | `enabled` / `hotkey` / `data_dir` | 备忘快贴开关（默认 `true`）、全局快捷键（默认 `""`）与自定义数据目录（默认 `null`） |
+| `memos` | `sync_repo_url` / `sync_branch` / `sync_interval_minutes` | GitHub 私有仓库同步地址、分支（默认 `"main"`）与定时拉取间隔（默认 `10` 分钟，`0` 关闭） |
+| `devtools` | `enabled` / `hotkey` | 开发工具箱开关（默认 `true`）与主窗口全局快捷键（默认 `""`） |
+| `devtools` | `auto_detect_clipboard` / `auto_paste_on_tool_hotkey` / `tool_hotkeys` | 剪贴板智能探测（默认 `true`）、按单项工具热键自动粘贴（默认 `true`）及 13 项工具的独立热键映射表 |
 
-未知字段会被拒绝；手写配置时请保留 `schema_version`。Skills 的部署方式、每日更新和已安装列表保存在独立的 `skills/state.json`，不在这个文件中。
+未知字段会被拒绝；手写配置时请保留 `schema_version`。跨机密钥保存在独立的 `link.key`，Skills、Emoji 个人历史与备忘数据分别独立存放，不写入此文件。
 
 ### 应用配置示例
 
@@ -390,7 +462,7 @@ sean-toolbox link service status|install|uninstall|restart
 在截图工具栏点击识别图标或按 `O`，截图覆盖层立即退出，并在独立的置顶可拖动结果窗口中显示识别内容（不影响继续操作其他软件）：
 
 - **二维码**：立即离线解析选区内的二维码，支持一键复制或直接打开链接。
-- **多模型离线 OCR**：主程序不包含模型权重，支持按需下载并本地共存多个离线模型包（默认 **PP-OCRv6 Medium** 约 139 MB 追求最高精度；另可选 **PP-OCRv6 Small** 约 31 MB、**PP-OCRv6 Tiny** 约 6.3 MB、**PP-OCRv5 Mobile** 约 21 MB、**PP-OCRv5 Server** 约 173 MB），以及 **系统原生 OCR**（Windows WinRT / macOS Vision，免下载零体积；Linux 不可用并自动回退至 PP-OCRv6 Medium）。PaddleOCR 模型还可独立开启“页面方向纠偏（0°/90°/180°/270°）”与“文本行上下纠偏（0°/180°）”共享附加包。默认从 Hugging Face 下载并自动回退至 `hf-mirror.com`，可在“设置 → 截图”配置默认模型、自定义镜像、Windows 系统 OCR 语言覆盖，或按包单独下载与删除。OCR 结果弹窗顶部支持临时切换模型并立即重新识别（不改动默认配置），贴图窗口按 `O` 同样复用该弹窗。识别结果按自然阅读顺序排版，支持局部选中复制或一键复制全部文本。
+- **多模型离线 OCR**：主程序不包含模型权重，支持按需下载并本地共存多个离线模型包（默认 **PP-OCRv6 Medium** 约 139 MB 追求最高精度；另可选 **PP-OCRv6 Small** 约 31 MB、**PP-OCRv6 Tiny** 约 6.3 MB、**PP-OCRv5 Mobile** 约 21 MB、**PP-OCRv5 Server** 约 173 MB），以及 **系统原生 OCR**（Windows WinRT / macOS Vision，免下载零体积；Linux 不可用并自动回退至 PP-OCRv6 Medium）。PaddleOCR 模型还可独立开启“页面方向纠偏（0°/90°/180°/270°）”与“文本行上下纠偏（0°/180°）”共享附加包。默认从 Hugging Face 下载并自动回退至 `hf-mirror.com`，可在主界面「截图」专属页配置默认模型、自定义镜像、Windows 系统 OCR 语言覆盖，或按包单独下载与删除。OCR 结果弹窗顶部支持临时切换模型并立即重新识别（不改动默认配置），贴图窗口按 `O` 同样复用该弹窗。识别结果按自然阅读顺序排版，支持局部选中复制或一键复制全部文本。
 
 ### 贴图置顶
 
@@ -417,7 +489,7 @@ sean-toolbox link service status|install|uninstall|restart
 
 ### GitHub 私有仓库同步与备份
 
-在“设置 → 备忘快贴”填写 GitHub **私有仓库**地址（SSH 或已配置系统凭证的 HTTPS，复用本机 `git` CLI，不在配置中保存 PAT）和分支名（默认 `main`）：
+在主界面「备忘快贴 → 同步与设置」页签填写 GitHub **私有仓库**地址（SSH 或已配置系统凭证的 HTTPS，复用本机 `git` CLI，不在配置中保存 PAT）和分支名（默认 `main`）：
 
 - 同步树采用一文件一条目（`items/<uuid>.json`）+ 内容寻址图片（`images/<sha256>.png`）；本机使用频次（`usage.json`）与标记为“仅本机（`local_only`）”的条目保存在独立本地目录，绝不推送到仓库。
 - 宿主启动拉取一次、运行中默认每 10 分钟定时拉取（设为 `0` 关闭定时），本地增删改防抖 5 秒自动提交并推送；离线时不影响本地使用。
@@ -454,7 +526,7 @@ sean-toolbox link service status|install|uninstall|restart
 
 ### 原生彩色渲染与个人状态隔离
 
-浮窗直接光栅化系统原生彩色 Emoji 字体（Windows `Segoe UI Emoji`、Linux `Noto Color Emoji`、macOS `Apple Color Emoji`）并缓存，不额外增大安装包体积，且显示与粘贴效果一致。高频历史、收藏置顶与自定义别名保存在独立文件 `emoji/state.json`（位于配置目录下），不写入 `config.json`，可在“设置 → Emoji”管理自定义别名或清空历史。
+浮窗直接光栅化系统原生彩色 Emoji 字体（Windows `Segoe UI Emoji`、Linux `Noto Color Emoji`、macOS `Apple Color Emoji`）并缓存，不额外增大安装包体积，且显示与粘贴效果一致。高频历史、收藏置顶与自定义别名保存在独立文件 `emoji/state.json`（位于配置目录下），不写入 `config.json`，可在主界面「Emoji」专属页管理自定义别名或清空历史。
 
 ## 开发工具箱
 
@@ -499,7 +571,7 @@ sean-toolbox show windows                 打开“窗口切换”页
 sean-toolbox show settings                打开设置
 sean-toolbox show diagnostics             打开运行状态
 sean-toolbox show skills                  打开 Skills 管理
-sean-toolbox show clipboard               打开跨机剪贴板
+sean-toolbox show link                    打开“跨机协同”页
 sean-toolbox show memos                   打开备忘快贴浮动面板
 sean-toolbox show memos-manager           打开主界面的“备忘快贴”管理页
 sean-toolbox show devtools                打开开发工具箱独立窗口

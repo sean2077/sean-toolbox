@@ -1,12 +1,12 @@
 # toolbox-clipboard
 
-Cross-machine clipboard bridge for the two fixed Sean Toolbox machines.
+Star-hub multi-device cross-machine clipboard engine for Sean Toolbox (`link`).
 
-The crate is UI-independent. `service` runs the Noise NNpsk0 TCP connection and
-a platform backend; `protocol` defines the messages; `frame` carries them with
-32 KiB binary chunks; `sync` supplies the 200 ms debounce and echo guard;
-`transfer` expands file selections, checks paths, stages received files and
-cleans the receive cache.
+The crate is UI-independent. `service` runs the Hub fan-out / Client TCP
+sessions over `toolbox-link-net` (Noise NNpsk0) alongside a platform backend;
+`protocol` defines the messages; `sync` supplies the 200 ms debounce and echo
+guard; `transfer` expands file selections, checks paths, stages received files
+and cleans the receive cache.
 
 ## Behavior
 
@@ -106,14 +106,16 @@ own the clipboard instead.
 
 ## Configuration and key
 
-`toolbox-core` stores the `clipboard` section in the normal `config.json`. A
-`mode` key written by earlier builds is accepted and dropped on save. The
-32-byte pre-shared key is a separate file:
+`toolbox-core` stores the unified `link` section in the normal `config.json`
+(with `link.clipboard` controlling clipboard fan-out and file limits). The
+32-byte pre-shared key is shared with `toolbox-kvm` in a separate file (legacy
+`clipboard.key` files are still migrated/supported by `toolbox-link-net`):
 
-- Linux: `~/.config/sean-toolbox/clipboard.key` (0600)
-- Windows: `%LOCALAPPDATA%\SeanToolbox\clipboard.key`
+- Linux: `~/.config/sean-toolbox/link.key` (0600)
+- Windows: `%LOCALAPPDATA%\SeanToolbox\link.key`
+- macOS: `~/Library/Application Support/SeanToolbox/link.key`
 
-`sean-toolbox clipboard keygen` creates the file and never prints the key.
+`sean-toolbox link keygen` creates the file and never prints the key.
 Never put the key in `config.json` or on a command line.
 
 ## Known limitations
