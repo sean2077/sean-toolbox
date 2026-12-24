@@ -6,6 +6,8 @@
 ```sh
 cargo fetch --locked
 cargo build --locked --release -p toolbox-host -p toolbox-ui
+# Windows 平台同时构建可选的 KVM 提权服务：
+# cargo build --locked --release -p toolbox-host -p toolbox-ui -p toolbox-kvm-service
 python scripts/collect_licenses.py
 python scripts/package.py
 ```
@@ -16,7 +18,7 @@ python scripts/package.py
 
 | 平台 | 归档格式 | 程序位置 |
 | --- | --- | --- |
-| Windows | `.zip` | 根目录中的两个 `.exe` |
+| Windows | `.zip` | 根目录中的 `sean-toolbox.exe`、`sean-toolbox-ui.exe` 与可选 `sean-toolbox-kvm-service.exe` |
 | macOS | `.zip` | `Sean Toolbox.app/Contents/MacOS/` |
 | Linux | `.tar.gz` | `bin/` |
 
