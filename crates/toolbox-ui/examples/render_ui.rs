@@ -664,6 +664,31 @@ fn probe_controls(
             }
             verified.push("settings-general");
             render_frame(adapter, pixels);
+            let original_language = ui.get_setting_language();
+            click("settings-language")?;
+            render_frame(adapter, pixels);
+            let up = char::from(slint::platform::Key::UpArrow).to_string();
+            let ret = char::from(slint::platform::Key::Return).to_string();
+            adapter.window.dispatch_event(WindowEvent::KeyPressed {
+                text: up.clone().into(),
+            });
+            adapter
+                .window
+                .dispatch_event(WindowEvent::KeyReleased { text: up.into() });
+            adapter.window.dispatch_event(WindowEvent::KeyPressed {
+                text: ret.clone().into(),
+            });
+            adapter
+                .window
+                .dispatch_event(WindowEvent::KeyReleased { text: ret.into() });
+            if ui.get_setting_language() != 0 {
+                return Err(
+                    "smoke point settings-language did not switch language via Up+Return".into(),
+                );
+            }
+            verified.push("settings-language");
+            ui.set_setting_language(original_language);
+            render_frame(adapter, pixels);
             let original = ui.get_setting_theme();
             for (name, value) in [("theme-dark", 2), ("theme-light", 1), ("theme-system", 0)] {
                 click(name)?;

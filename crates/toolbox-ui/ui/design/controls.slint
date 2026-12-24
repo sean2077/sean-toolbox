@@ -351,61 +351,94 @@ export component SelectBox inherits Rectangle {
         width: max(root.width, 160px);
         height: root.popup-height;
         close-policy: PopupClosePolicy.close-on-click-outside;
+        forward-focus: menu-keys;
 
-        Rectangle {
+        menu-keys := FocusScope {
             width: 100%;
             height: 100%;
-            border-radius: Metrics.radius-lg;
-            background: Theme.surface-elevated;
-            border-width: 1px;
-            border-color: Theme.strong-border;
-            drop-shadow-blur: 18px;
-            drop-shadow-offset-y: 6px;
-            drop-shadow-color: Theme.shadow-strong;
-            clip: true;
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.menu-open = false;
+                    menu.close();
+                    keys.focus();
+                    return accept;
+                }
+                if event.text == Key.Return || event.text == Key.Space {
+                    if !event.repeat {
+                        root.menu-open = false;
+                        menu.close();
+                        keys.focus();
+                    }
+                    return accept;
+                }
+                if event.text == Key.DownArrow && root.current-index + 1 < root.model.length {
+                    root.current-index += 1;
+                    root.selected(root.current-index);
+                    return accept;
+                }
+                if event.text == Key.UpArrow && root.current-index > 0 {
+                    root.current-index -= 1;
+                    root.selected(root.current-index);
+                    return accept;
+                }
+                reject
+            }
 
-            ScrollView {
+            Rectangle {
                 width: 100%;
                 height: 100%;
-                horizontal-scrollbar-policy: always-off;
-                VerticalLayout {
-                    padding: 4px;
-                    spacing: 1px;
-                    alignment: start;
-                    for option[idx] in root.model: Rectangle {
-                        height: 30px;
-                        border-radius: Metrics.radius-sm;
-                        background: idx == root.current-index
-                            ? Theme.accent-soft
-                            : item-touch.has-hover ? Theme.hover : transparent;
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 10px;
-                            spacing: 8px;
-                            Text {
-                                text: option;
-                                font-size: 13px;
-                                font-weight: idx == root.current-index ? 600 : 400;
-                                color: idx == root.current-index ? Theme.accent : Theme.text;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                overflow: elide;
+                border-radius: Metrics.radius-lg;
+                background: Theme.surface-elevated;
+                border-width: 1px;
+                border-color: Theme.strong-border;
+                drop-shadow-blur: 18px;
+                drop-shadow-offset-y: 6px;
+                drop-shadow-color: Theme.shadow-strong;
+                clip: true;
+
+                ScrollView {
+                    width: 100%;
+                    height: 100%;
+                    horizontal-scrollbar-policy: always-off;
+                    VerticalLayout {
+                        padding: 4px;
+                        spacing: 1px;
+                        alignment: start;
+                        for option[idx] in root.model: Rectangle {
+                            height: 30px;
+                            border-radius: Metrics.radius-sm;
+                            background: idx == root.current-index
+                                ? Theme.accent-soft
+                                : item-touch.has-hover ? Theme.hover : transparent;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 8px;
+                                Text {
+                                    text: option;
+                                    font-size: 13px;
+                                    font-weight: idx == root.current-index ? 600 : 400;
+                                    color: idx == root.current-index ? Theme.accent : Theme.text;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    overflow: elide;
+                                }
+                                if idx == root.current-index: Icon {
+                                    width: 13px;
+                                    min-height: 13px;
+                                    source: @image-url("../icons/check.svg");
+                                    colorize: Theme.accent;
+                                }
                             }
-                            if idx == root.current-index: Icon {
-                                width: 13px;
-                                min-height: 13px;
-                                source: @image-url("../icons/check.svg");
-                                colorize: Theme.accent;
-                            }
-                        }
-                        item-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.current-index = idx;
-                                root.selected(idx);
-                                root.menu-open = false;
-                                menu.close();
+                            item-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.current-index = idx;
+                                    root.selected(idx);
+                                    root.menu-open = false;
+                                    menu.close();
+                                }
                             }
                         }
                     }

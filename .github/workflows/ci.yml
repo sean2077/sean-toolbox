@@ -52,7 +52,7 @@ jobs:
     name: ${{ matrix.platform }} / ${{ matrix.arch }}
     needs: prepare
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:

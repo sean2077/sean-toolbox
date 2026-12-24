@@ -1754,29 +1754,35 @@ mod tests {
         with_test_ui(|ui, controller, receive| {
             // Recording Screenshot, Emoji, Memos, and DevTools from Settings -> Global Shortcuts
             // must succeed and stay on the Settings page instead of jumping away.
+            // On macOS, Slint swaps Control/Meta so Meta represents physical Ctrl.
+            let (control, meta) = if Platform::current() == Platform::Macos {
+                (false, true)
+            } else {
+                (true, false)
+            };
             ui.set_page(2);
             ui.set_settings_category(1);
 
             acknowledge_recorder(controller, receive, 3);
-            controller.record_shortcut("s", true, true, false, false);
+            controller.record_shortcut("s", control, true, false, meta);
             let _ = receive.try_recv();
             assert_eq!(ui.get_setting_screenshot_hotkey(), "Ctrl+Alt+S");
             assert_eq!(ui.get_page(), 2);
 
             acknowledge_recorder(controller, receive, 4);
-            controller.record_shortcut("j", true, true, false, false);
+            controller.record_shortcut("j", control, true, false, meta);
             let _ = receive.try_recv();
             assert_eq!(ui.get_setting_emoji_hotkey(), "Ctrl+Alt+J");
             assert_eq!(ui.get_page(), 2);
 
             acknowledge_recorder(controller, receive, 5);
-            controller.record_shortcut("m", true, true, false, false);
+            controller.record_shortcut("m", control, true, false, meta);
             let _ = receive.try_recv();
             assert_eq!(ui.get_setting_memos_hotkey(), "Ctrl+Alt+M");
             assert_eq!(ui.get_page(), 2);
 
             acknowledge_recorder(controller, receive, 6);
-            controller.record_shortcut("d", true, true, false, false);
+            controller.record_shortcut("d", control, true, false, meta);
             let _ = receive.try_recv();
             assert_eq!(ui.get_setting_devtools_hotkey(), "Ctrl+Alt+D");
             assert_eq!(ui.get_page(), 2);
@@ -1784,14 +1790,14 @@ mod tests {
             // Recording directly from Memos (page 8) and DevTools (page 9) workspace pages.
             ui.set_page(8);
             acknowledge_recorder(controller, receive, 5);
-            controller.record_shortcut("k", true, true, false, false);
+            controller.record_shortcut("k", control, true, false, meta);
             let _ = receive.try_recv();
             assert_eq!(ui.get_setting_memos_hotkey(), "Ctrl+Alt+K");
             assert_eq!(ui.get_page(), 8);
 
             ui.set_page(9);
             acknowledge_recorder(controller, receive, 6);
-            controller.record_shortcut("l", true, true, false, false);
+            controller.record_shortcut("l", control, true, false, meta);
             let _ = receive.try_recv();
             assert_eq!(ui.get_setting_devtools_hotkey(), "Ctrl+Alt+L");
             assert_eq!(ui.get_page(), 9);
@@ -3813,6 +3819,40 @@ mod tests {
             // Each app must act on the first click from the search field, not
             // just after repeated clicks happen to give its FocusScope focus.
             receive_skills_snapshot(controller, skills_snapshot());
+            // Probe the first installed row's vertical bounds over its empty
+            // middle area (away from chips and AppToggle buttons) so platform
+            // font line-height differences never miss the 28px toggle buttons.
+            let probed = Rc::new(std::cell::RefCell::new(String::new()));
+            let probe_hit = probed.clone();
+            skills.on_open_details(move |id| *probe_hit.borrow_mut() = id.to_string());
+            let mut row_top = None;
+            let mut row_bottom = None;
+            for y in (300..=450).step_by(2) {
+                probed.borrow_mut().clear();
+                render();
+                let position = slint::LogicalPosition::new(760.0, y as f32);
+                ui.window()
+                    .dispatch_event(WindowEvent::PointerMoved { position });
+                ui.window().dispatch_event(WindowEvent::PointerPressed {
+                    position,
+                    button: PointerEventButton::Left,
+                });
+                ui.window().dispatch_event(WindowEvent::PointerReleased {
+                    position,
+                    button: PointerEventButton::Left,
+                });
+                if probed.borrow().as_str() == "source:alpha" {
+                    row_top.get_or_insert(y as f32);
+                    row_bottom = Some(y as f32);
+                } else if row_top.is_some() {
+                    break;
+                }
+            }
+            let row_top = row_top.expect("first installed row top must be hittable");
+            let row_bottom = row_bottom.expect("first installed row bottom must be hittable");
+            let row_center_y = (row_top + row_bottom) * 0.5;
+            skills.on_open_details(|_| {});
+
             let toggled = Rc::new(std::cell::RefCell::new(Vec::new()));
             let toggles = toggled.clone();
             skills.on_toggle_row_app(move |id, app, enabled| {
@@ -3822,7 +3862,7 @@ mod tests {
                 ui.invoke_focus_page();
                 render();
                 // First-row centers for the six deployment targets.
-                let position = slint::LogicalPosition::new(857.0 + app as f32 * 34.0, 389.0);
+                let position = slint::LogicalPosition::new(857.0 + app as f32 * 34.0, row_center_y);
                 ui.window()
                     .dispatch_event(WindowEvent::PointerMoved { position });
                 ui.window().dispatch_event(WindowEvent::PointerPressed {
@@ -3861,7 +3901,7 @@ mod tests {
             let opened = Rc::new(std::cell::RefCell::new(String::new()));
             let opens = opened.clone();
             skills.on_open_source(move |target| *opens.borrow_mut() = target.to_string());
-            'scan: for y in (355..=400).step_by(5) {
+            'scan: for y in (row_top as i32..=row_bottom as i32).step_by(5) {
                 for x in (300..=700).step_by(8) {
                     render();
                     let position = slint::LogicalPosition::new(x as f32, y as f32);

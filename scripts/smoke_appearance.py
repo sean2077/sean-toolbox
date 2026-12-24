@@ -44,19 +44,20 @@ LAUNCHER_SIZE = (760, 432)
 # points against the production Slint components before the native smoke runs.
 APPEARANCE_POINTS = {
     "profile-first": (330, 238),
-    # Settings open on the General & Appearance tab; y fits English and Chinese.
+    # Settings open on the General & Appearance tab; y fits English and Chinese
+    # across both DejaVu Sans (Ubuntu 22.04 CI) and Noto Sans CJK line metrics.
     "settings-general": (320, 99),
     "theme-system": (380, 325),
     "theme-light": (655, 325),
     "theme-dark": (930, 325),
-    "settings-language": (980, 215),
+    "settings-language": (980, 204),
     "settings-discard": (768, 740),
-    "profile-shortcut": (860, 272),
-    "profile-record": (1038, 272),
-    "profile-record-fill": (1038, 272),
-    "quake-toggle": (508, 383),
-    "quake-preview-fill": (780, 468),
-    "quake-right-preset": (620, 560),
+    "profile-shortcut": (860, 260),
+    "profile-record": (1038, 260),
+    "profile-record-fill": (1012, 260),
+    "quake-toggle": (508, 373),
+    "quake-preview-fill": (780, 452),
+    "quake-right-preset": (620, 548),
 }
 
 

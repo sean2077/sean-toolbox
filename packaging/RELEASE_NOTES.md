@@ -1,50 +1,51 @@
-# Sean Toolbox 0.6.0
+# Sean Toolbox 0.7.0
 
-本次更新带来五大核心能力：**跨机协同（统一键鼠 KVM + 星型多设备剪贴板）**、**离线开发工具箱（DevTools）**、**备忘快贴（Memos）**、**智能 Emoji 选择器**以及**截图、矢量标注与离线 OCR/二维码**，覆盖 Linux（KDE Plasma Wayland / X11）、Windows 与 macOS。
+本次更新完成**全栈 UI/UX 深度重塑**（自研 Slint 设计系统、全新「总览」首屏、`Ctrl+K` 命令面板与统一浮窗体系），为**开发工具箱（DevTools）**加入单项工具全局快捷键、实时格式化、语法高亮与交互式代码折叠，大幅升级 **Emoji 离线语义检索**模型与排序，并集中修复**跨机协同（KVM）**光标隐身/原生键鼠手感与 **Skills** 仓库拉取稳定性问题。
 
-## 新增：跨机协同（键鼠 KVM + 星型多设备剪贴板）
+## UI/UX 深度重塑（M1–M4）
 
-- **跨机键鼠共享（KVM）**：支持 Linux Wayland（原生 `zbus` + `reis` `InputCapture` / `RemoteDesktop` Portal 与 `restore_token` 持久化）、Linux X11、Windows（默认零 UAC 用户态，并附可选 `sean-toolbox-kvm-service.exe` LocalSystem Session 1 提权服务以覆盖管理员窗口、UAC 安全桌面与锁屏）以及 macOS（`CGEventTap`）。
-- **5×5 二维屏幕拓扑与控制**：支持任意多设备 2D 网格排布、边缘比例映射与单显示器过滤、拐角死区/延迟/双击防误触、每设备修饰键重映射（如 macOS Ctrl/Cmd 互换）、`ScrollLock` 锁屏与 `Ctrl+Alt+Shift+Escape` 应急释放。
-- **星型多设备剪贴板与统一通道**：将跨机剪贴板升级为 Hub 扇出星型架构，与 KVM 共用同一份 `link.key`（自动兼容迁移旧 `clipboard.key`）、Noise NNpsk0 加密与局域网广播发现（`24802/tcp` 剪贴板、`24803/tcp` KVM、`24804/udp` 发现）。
-- **低延迟优化**：热路径二进制编码、栈缓冲零拷贝加解密、双单向二进制命名管道、HiDPI 平衡缩放与硬件光标平面同步提交，消除卡顿与加速度畸变。
+- **自研 Slint 设计系统**：推出 `Obsidian Dark` / `Alabaster Light` 双主题、6 套强调色预设与舒适/紧凑双界面密度；主界面、Skills、DevTools 等全部工作区完成迁移，彻底消除 Fluent 原生交互控件残留。
+- **全新总览首屏与信息架构**：默认进入「总览」页（`Ctrl+1`）集中展示宿主、跨机协同与 Skills 实时状态与快捷入口；左侧语义分组侧栏支持 `Ctrl+1..9`、`Ctrl+,`、`Ctrl+0` 顺排跳转；新增支持中英文、全拼与拼音首字母的 `Ctrl+K`（macOS `⌘K`）命令面板。
+- **精简设置与混合智能保存**：设置页收敛为「常规与外观 / 全局快捷键 / 配置与备份」3 页签，单点外观与偏好即时保存，多字段或会重启宿主 worker 的修改通过底部悬浮保存条统一提交；打通 KDE Wayland 下备忘快贴与开发工具箱的快捷键原地录制。
+- **浮窗家族与截图体验**：最近项目、Emoji、备忘快贴与 OCR 结果浮窗统一接入圆角阴影 `FloatingShell`（无合成器 X11 自动回退）；截图全屏置顶层工具栏改为画布内零延迟自绘气泡提示；贴图窗口升级暗色毛玻璃右键菜单与透明度分段控制。
 
-## 新增：开发工具箱（DevTools）
+## 开发工具箱（DevTools）增强
 
-- 新增原生 Rust + Slint 独立可调尺寸开发工具箱窗口与主界面侧栏工作区入口（支持拼音检索与剪贴板内容智能识别）。
-- 内置 JSON/TOML/YAML 格式化与转换、Base64/URL/HTML 编解码、Hash/HMAC/JWT 解析、时间戳换算、正则表达式、文本 Diff、UUID/密码生成、进制与 CIDR 计算、颜色转换及二维码生成等离线开发工具。
+- **单项工具全局快捷键与自动粘贴**：可为 13 项工具中的任意一项单独绑定全局热键（双向冲突校验），按下直达该工具并默认自动粘贴与格式化剪贴板内容；CLI 新增 `sean-toolbox devtools [tool] [--paste|--no-paste]` 与 `show devtools-<tool>`。
+- **实时格式化、语法高亮与代码折叠**：JSON 输入实时格式化，输出区支持语法高亮与行号；JSON、TOML 与 JWT 输出支持对象/数组/节的逐级交互折叠与一键折叠/展开（点击折叠行可直接复制整块子树），并可一键切换纯文本框选。
+- **界面重构**：升级为 4 大语义分组图标侧栏、`CodePanel` 等宽代码容器与 `···` 溢出转换菜单。
 
-## 新增：备忘快贴（Memos）
+## Emoji 离线语义检索升级
 
-- 新增可调尺寸备忘快贴面板与侧栏管理页，支持文本、代码片段与图片的拼音检索、点击复制与一键自动粘贴，以及基于 GitHub 仓库的双向同步与回收站。
+- **多模型离线向量检索**：Tier 2 离线语义检索升级支持可选 int8 多语言模型：`Snowflake Arctic Embed M v2.0`（默认均衡）、`BGE-M3`（高精度）与 `Multilingual E5 Small`（轻量）。
+- **分词与混合排序优化**：新增全角 NFKC 归一、并行 `seq=64` 语料索引构建、`seq=32` 快速查询推理、z-score 置信度校准与 RRF 混合重排。
+- **Wayland 与生命周期修复**：修复 Linux Wayland 下 Emoji / DevTools 剪贴板写入持久化、宿主自动粘贴与 UI 空闲卸载保护。
 
-## 新增：智能 Emoji 选择器
+## 跨机协同（KVM）稳定性与原生手感
 
-- 新增离线两级智能 Emoji 检索面板与侧栏页，支持拼音、`:shortcode:`、口语别名、可选本地语义检索、肤色偏好与使用历史。
+- **根治 Windows 11 光标隐身与断连黑洞**：引入 `GetCursorInfo()` 闭环唤醒（非零相对位移 `SendInput` 解除 `SPI_GETMOUSEVANISH` / `CURSOR_SUPPRESSED`）、提权管道断线自动重连与注入失败 `SetThreadDesktop` 强制重挂；改用绝对虚拟桌面 `SendInput` 修复 Windows 11 XAML 任务栏托盘图标拖拽。
+- **Wayland 捕获与路由状态机自愈**：移除 `InputCapture` 10ms 轮询改为单通道事件阻塞循环，增加端到端 `capture_id` 关联、EIS 断连自动 `restore_token` 重建、DPI 缩放落点内缩与 120ms 防反弹、2s 心跳及存活探测。
+- **键鼠原生手感**：新增被控端长按按键自动连发（Client key auto-repeat）、拖拽期间边缘锁定防误切屏、滚轮去重与键码保真度修复；修复 macOS KVM 编译问题。
 
-## 新增：截图、矢量标注与离线 OCR / 二维码
+## Skills 与其他修复
 
-- 新增实时透明全屏截图覆盖层、矢量标注工具栏（箭头/矩形/椭圆/画笔/马赛克/文字/序号）、独立置顶贴图窗口与侧栏管理页。
-- 内置离线二维码识别与多模型离线 OCR（支持 PP-OCRv6/v5、方向分类器与系统原生 OCR），完善多显示器窗口检测与 HiDPI 逻辑像素缩放。
-
-## 其他修复与改进
-
-- 修复 Linux Wayland 残留旧 KWin 快捷键清理、Skills 本地导入简化与 Python `__pycache__` 缓存忽略问题。
-- 侧栏工作区改用可滚动容器，适配更多顶层功能页；补齐所有新增界面的中英文双语翻译与第三方依赖许可清单。
+- **Skills Git 克隆抗抖动**：为 Git 仓库拉取与更新增加停滞超时检测及瞬时网络错误自动重试。
+- **界面与组件修复**：修复 DevTools / Emoji 独立窗口打开主管理设置页、总览状态卡片主题色对齐、图标居中、`ToastBanner` 高度拉伸及 `SelectBox` 下拉弹出层键盘导航问题。
+- **配置清理**：正式移除早期废弃的 WinGuake INI 导入器与 schema v1 扁平配置迁移路径。
 
 ## 下载与升级
 
 | 系统与处理器 | 压缩包 |
 | --- | --- |
-| Windows x64 | `sean-toolbox-0.6.0-windows-x86_64.zip` |
-| macOS Apple 芯片 | `sean-toolbox-0.6.0-macos-aarch64.zip` |
-| macOS Intel | `sean-toolbox-0.6.0-macos-x86_64.zip` |
-| Linux x64 | `sean-toolbox-0.6.0-linux-x86_64.tar.gz` |
+| Windows x64 | `sean-toolbox-0.7.0-windows-x86_64.zip` |
+| macOS Apple 芯片 | `sean-toolbox-0.7.0-macos-aarch64.zip` |
+| macOS Intel | `sean-toolbox-0.7.0-macos-x86_64.zip` |
+| Linux x64 | `sean-toolbox-0.7.0-linux-x86_64.tar.gz` |
 
 每份归档附同名 `.sha256` 校验文件。升级前从托盘退出工具箱（Windows 若安装了 `SeanToolboxKvm` 提权服务需先停止服务），再完整替换程序。Windows 保留 `sean-toolbox.exe`、`sean-toolbox-ui.exe` 与 `sean-toolbox-kvm-service.exe` 在同一目录，macOS 保持整个 `.app` 完整。
 
-已有 0.5.0 配置可自动迁移至统一 `link` 段（保留现有 `clipboard.key` 并兼容升级为 `link.key`）。如需保留回退至 0.5.0 的能力，升级前请备份配置文件。
+已有 0.6.0（schema v2）配置可无缝延续，新增的外观强调色/密度、Emoji 语义模型与 DevTools 单项工具快捷键字段均带向后兼容默认值。如需保留回退至 0.6.0 的能力，升级前请先备份配置文件（旧版会拒绝本版新保存的配置字段）。
 
 当前 Windows 包未做 Authenticode 签名，macOS 包未做 Developer ID 签名及 Apple 公证。
 
-[使用指南](https://github.com/sean2077/sean-toolbox/blob/v0.6.0/docs/USAGE.md) · [验证记录](https://github.com/sean2077/sean-toolbox/blob/v0.6.0/docs/VALIDATION.md)
+[使用指南](https://github.com/sean2077/sean-toolbox/blob/v0.7.0/docs/USAGE.md) · [验证记录](https://github.com/sean2077/sean-toolbox/blob/v0.7.0/docs/VALIDATION.md)
