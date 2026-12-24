@@ -1230,3 +1230,20 @@ Deskflow 切屏后粘贴和 Windows toast 外观。`wl-clipboard 2.2.1` 不能�
 - 自动化门禁：
   - Linux：`cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace`（`toolbox-kvm` 19 项单测与回环测试全通过，含新增状态机自愈、重连释放、`begin_capture` 回滚、对角退出与防反弹回归）及 `git diff --check` 全通过。
   - Windows MSVC 交叉检查：`cargo clippy --locked --target x86_64-pc-windows-msvc -p toolbox-kvm -p toolbox-kvm-service --all-targets -- -D warnings` 通过。
+
+## 2026-12-24：0.7.0 发布前 CI 阻断修复与发布验证
+
+- 环境：u26（Ubuntu 26.04.1 x86_64，Rust 1.99.1，Slint 1.19.1，Python 3.14.4），在独立工作树 `chore/release-v0-7-0` 中完成 CI 修复、版本升至 `0.7.0`（`Cargo.toml` + `Cargo.lock` 仅同步 16 个 workspace crate 版本）与 `packaging/RELEASE_NOTES.md` 更新。
+- CI 阻断修复：
+  - `skills_tabs_icons_and_source_chips_accept_first_pointer_clicks`：改为先在首行空白区探测纵坐标区间并取中点，消除 `Noto Sans CJK SC` 与 `DejaVu Sans`/Windows/macOS 行高差异导致的 28px `AppToggle` 点击偏差。
+  - `shortcut_recording_works_for_memos_devtools_and_stays_on_settings_page`：按 `Platform::current()` 传入 macOS 对应的 Slint `control`/`meta` 修饰键语义。
+  - `SelectBox` 与 `scripts/smoke_appearance.py`：为 `SelectBox` 的 `PopupWindow` 补齐 `FocusScope` 及 `Up`/`Down`/`Return`/`Space`/`Escape` 键盘导航，并在 `render_ui.rs` 中新增 `settings-language` 校验；将 `APPEARANCE_POINTS` 校准至跨字体公共安全区间（默认字体、`DejaVu Sans`、`Noto Sans` × 浅深色 × 1.0/1.5/2.0 共 36 组 `settings` + `apps` 控件验证 0 失败）。
+  - `.github/workflows/ci.yml`：`build` job 超时由 60 分钟调整为 120 分钟，避免 `macos-15-intel` 在 Clippy + Test + Release 构建阶段触达超时上限。
+- 本地门禁：
+  - `cargo fmt --all -- --check`：通过。
+  - `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`：通过。
+  - `cargo test --locked --offline --workspace --no-fail-fast`：**569 通过、0 失败、3 ignored**。
+  - `python3 scripts/translations.py check`：通过。
+  - `python3 -m unittest discover -s scripts -p 'test_*.py' -v`：36 项通过。
+  - 四目标 `scripts/collect_licenses.py`：Linux x64（612 包）、Windows MSVC x64（512 包）、macOS ARM64（527 包）、macOS x64（532 包）全部通过。
+- 平台边界：四平台原生构建、Windows 重绘与原生测试、Linux Xvfb 宿主/外观 smoke、macOS 双架构打包及 GitHub Release（注解标签 `v0.7.0` 与 8 个校验资产）以本次推送 `main` 触发的 GitHub Actions 结果为准。

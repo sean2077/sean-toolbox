@@ -5850,7 +5850,7 @@ checksum = "06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770"
 
 [[package]]
 name = "toolbox-clipboard"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "image",
  "libc",
@@ -5871,7 +5871,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5880,7 +5880,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-devtools"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64",
  "blake2",
@@ -5909,7 +5909,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-emoji"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arboard",
  "flate2",
@@ -5927,7 +5927,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-host"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arboard",
  "cc",
@@ -5954,7 +5954,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-i18n"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "rspolib",
  "tempfile",
@@ -5962,7 +5962,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-ipc"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "libc",
  "serde",
@@ -5974,7 +5974,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-kvm"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "core-foundation",
  "core-graphics",
@@ -5992,7 +5992,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-kvm-service"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "toolbox-kvm",
  "windows-sys 0.61.2",
@@ -6000,7 +6000,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-link-net"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "hmac",
  "libc",
@@ -6014,7 +6014,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-memos"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "crc32fast",
@@ -6032,7 +6032,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-projects"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -6044,7 +6044,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-screenshot"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "ab_glyph",
  "arboard",
@@ -6067,7 +6067,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-skills"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "libc",
  "serde",
@@ -6081,7 +6081,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-ui"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arboard",
  "cc",
@@ -6106,7 +6106,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-windows"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "libc",
  "toolbox-core",
