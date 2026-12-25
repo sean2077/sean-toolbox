@@ -57,11 +57,11 @@ translations: ## Extract Slint strings and merge translation resources
 translations-check: ## Verify translations and source-template consistency
 	$(PYTHON) scripts/translations.py check
 
-build: ## Build debug host and UI binaries
-	$(CARGO) build --locked -p toolbox-host -p toolbox-ui
+build: ## Build debug host, UI, and statusline binaries
+	$(CARGO) build --locked -p toolbox-host -p toolbox-ui -p toolbox-statusline
 
-build-release: ## Build release host and UI binaries
-	$(CARGO) build --locked --release -p toolbox-host -p toolbox-ui
+build-release: ## Build release host, UI, and statusline binaries
+	$(CARGO) build --locked --release -p toolbox-host -p toolbox-ui -p toolbox-statusline
 
 run: build ## Build and run the debug host
 	./$(DEBUG_HOST)

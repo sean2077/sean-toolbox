@@ -323,6 +323,43 @@ class PackageTests(unittest.TestCase):
             )
         self.assertFalse(self.output.exists())
 
+    def test_statusline_binary_is_packaged_when_present(self) -> None:
+        make_fixture_repo(self.repo, version="0.7.0")
+        write_binaries(self.binaries, windows=False)
+        (self.binaries / "sean-toolbox-statusline").write_bytes(b"statusline payload")
+        licenses = self.base / "linux-licenses.txt"
+        write_licenses(licenses, "x86_64-unknown-linux-gnu")
+
+        archive = package.package(
+            "linux",
+            "x86_64",
+            self.binaries,
+            self.output,
+            licenses,
+            repo=self.repo,
+        )
+        prefix = "sean-toolbox-0.7.0-linux-x86_64"
+        with tarfile.open(archive, "r:gz") as tf:
+            members = {m.name: m for m in tf.getmembers()}
+            self.assertEqual(members[f"{prefix}/bin/sean-toolbox-statusline"].mode, 0o755)
+
+        win_bins = self.base / "win-bin"
+        write_binaries(win_bins, windows=True)
+        (win_bins / "sean-toolbox-statusline.exe").write_bytes(b"statusline win payload")
+        win_licenses = self.base / "win-licenses.txt"
+        write_licenses(win_licenses, "x86_64-pc-windows-msvc")
+        win_archive = package.package(
+            "windows",
+            "x86_64",
+            win_bins,
+            self.output,
+            win_licenses,
+            repo=self.repo,
+        )
+        win_prefix = "sean-toolbox-0.7.0-windows-x86_64"
+        with zipfile.ZipFile(win_archive, "r") as zf:
+            self.assertIn(f"{win_prefix}/sean-toolbox-statusline.exe", set(zf.namelist()))
+
 
 class TranslationsTempDirTests(unittest.TestCase):
     def test_check_uses_system_temp_dir_and_does_not_touch_locales(self) -> None:
