@@ -24,12 +24,12 @@ cargo build --locked -p toolbox-host -p toolbox-ui
 发布构建使用：
 
 ```sh
-cargo build --locked --release -p toolbox-host -p toolbox-ui
+cargo build --locked --release -p toolbox-host -p toolbox-ui -p toolbox-statusline
 # Windows 如需构建可选的 KVM 提权系统服务，追加 -p toolbox-kvm-service：
-cargo build --locked --release -p toolbox-host -p toolbox-ui -p toolbox-kvm-service
+cargo build --locked --release -p toolbox-host -p toolbox-ui -p toolbox-kvm-service -p toolbox-statusline
 ```
 
-常驻宿主 `sean-toolbox` 与按需界面 `sean-toolbox-ui`（及 Windows 可选 `sean-toolbox-kvm-service.exe`）配套运行。构建产物位于 `target/`，发行归档位于 `dist/`。打包脚本需要 Python 3.11+，步骤见 [打包说明](../packaging/README.md)。
+常驻宿主 `sean-toolbox`、按需界面 `sean-toolbox-ui` 与独立状态栏 CLI `sean-toolbox-statusline`（及 Windows 可选 `sean-toolbox-kvm-service.exe`）配套分发。`sean-toolbox-statusline` 为完全独立的无状态命令行二进制，不依赖宿主或界面运行。构建产物位于 `target/`，发行归档位于 `dist/`。打包脚本需要 Python 3.11+，步骤见 [打包说明](../packaging/README.md)。
 
 根目录的 `Makefile` 提供 `make check`、`make build-release`、`make run` 和 `make package` 等目标，运行 `make help` 查看列表。Makefile 使用 POSIX shell，Windows 可在 Git Bash 中运行。
 
@@ -158,6 +158,7 @@ tag、版本号和 Release 仍按发布流程单独授权。
 | [toolbox-emoji](../crates/toolbox-emoji/README.md) | Unicode/CLDR Emoji 词库、拼音/口语/Gitmoji 词法搜索、RRF 混合排序、按需下载的纯 Rust 多模型离线语义搜索（`tract-onnx`）、系统原生彩色字体光栅化与独立状态持久化 |
 | [toolbox-memos](../crates/toolbox-memos/README.md) | 备忘快贴存储、中文拼音与 Frecency 检索、动态模板展开、纯 Rust 语法高亮、ZIP/JSON 备份与 GitHub 私有仓库程序化同步 |
 | [toolbox-devtools](../crates/toolbox-devtools/README.md) | 纯 Rust 离线开发工具箱算子（13 项高频工具、JSON/TOML/JWT 交互式代码折叠）与剪贴板智能探测 |
+| [toolbox-statusline](../crates/toolbox-statusline/README.md) | 独立跨平台 Agent 状态栏渲染器（`sean-toolbox-statusline`，无宿主/UI 依赖），供 Claude Code 与 Antigravity CLI（`agy`）渲染上下文水位、额度池、原子 Git 缓存与实时 WezTerm user-var 同步 |
 | `toolbox-host` | 单实例、全局快捷键、托盘、配置保存、窗口 worker、Skills worker、跨机协同 worker（KVM + 星型剪贴板）、备忘 worker（含跨平台自动粘贴与 Wayland RemoteDesktop Portal）和界面进程管理；Linux Wayland 的 KWin 脚本后端位于 `src/wayland.rs` |
 | [toolbox-ui](../crates/toolbox-ui/README.md) | Slint 全套自研设计系统（`ui/design/`）、主管理窗口（总览、`Ctrl+K` 命令面板与各工作空间页）、统一圆角阴影浮窗、截图/贴图/OCR 与独立 DevTools 窗口 |
 
