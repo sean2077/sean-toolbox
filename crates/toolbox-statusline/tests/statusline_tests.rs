@@ -960,3 +960,160 @@ fn windows_cmd_c_releases_pipes_immediately_on_bg_refresh() {
     );
     assert!(!lock_dir.exists());
 }
+
+#[test]
+fn read_cache_strips_crlf_branch_name() {
+    let tmp = TempDir::new().expect("tempdir");
+    let cache_file = tmp.path().join("crlf-cache");
+    fs::write(&cache_file, b"v2\t3\t1797349272\t5\tfeat/crlf-branch\r\n").expect("write crlf");
+    match read_cache(&cache_file) {
+        CacheRead::Hit(cached) => {
+            assert_eq!(cached.dirty, 3);
+            assert_eq!(cached.updated, 1_797_349_272);
+            assert_eq!(cached.ttl, 5);
+            assert_eq!(cached.branch, "feat/crlf-branch");
+        }
+        other => panic!("expected CacheRead::Hit, got {other:?}"),
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_sharing_violation_returns_locked_and_skips_sync_git() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let h = Harness::new();
+    let repo = h.work.join("locked-cache-repo");
+    fs::create_dir_all(repo.join(".git")).expect("mkdir .git");
+    fs::write(repo.join(".git/HEAD"), "ref: refs/heads/head-fallback\n").expect("write HEAD");
+
+    let barrier = h.work.join("locked-bg-release");
+    let esc_barrier = serde_json::to_string(&barrier.to_string_lossy()).unwrap();
+    let fakebin = h.make_fake_git(
+        "fakebin-locked",
+        &format!(
+            concat!(
+                "import os, sys, time\n",
+                "barrier = {esc_barrier}\n",
+                "for _ in range(100):\n",
+                "    if os.path.exists(barrier):\n",
+                "        break\n",
+                "    time.sleep(0.05)\n",
+                "sys.stdout.write('# branch.head slow-git\\n')\n",
+            ),
+            esc_barrier = esc_barrier,
+        ),
+    );
+    let path_env = prepend_path(&fakebin);
+
+    let key = fnv1a_32(&repo.to_string_lossy().replace('\\', "/"));
+    let cache_dir = h.config.join("state/statusline/git");
+    fs::create_dir_all(&cache_dir).expect("mkdir cache");
+    let cache_file = cache_dir.join(key);
+    fs::write(&cache_file, "v2\t0\t1797349272\t5\tcached-branch\n").expect("seed cache");
+
+    // Hold an exclusive handle (dwShareMode = 0) to reproduce ERROR_SHARING_VIOLATION (32).
+    let lock_handle = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(&cache_file)
+        .expect("open exclusive");
+
+    assert_eq!(read_cache(&cache_file), CacheRead::Locked);
+
+    let t0 = Instant::now();
+    let (rc, out, err) = h.run_bin(
+        &["--agy"],
+        &json!({"version": "1.6.4", "model": "Gemini", "workspace": {"current_dir": repo}})
+            .to_string(),
+        &[("PATH", &path_env)],
+        Duration::from_secs(3),
+    );
+    let elapsed = t0.elapsed();
+    drop(lock_handle);
+    let _ = fs::write(&barrier, "go\n");
+
+    assert_eq!(rc, 0);
+    assert!(err.is_empty());
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "locked cache fell into slow sync git: {elapsed:?}"
+    );
+    assert!(out.contains("head-fallback"), "got: {out}");
+    assert!(!out.contains("slow-git"), "got: {out}");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_atomic_write_retries_on_sharing_violation() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let dest = tmp.path().join("cache");
+    fs::write(&dest, b"old\n").expect("seed");
+
+    let lock_handle = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&dest)
+        .expect("open exclusive");
+
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(25));
+        drop(lock_handle);
+    });
+
+    atomic_write(&dest, b"new-content\n");
+    releaser.join().expect("join releaser");
+
+    assert_eq!(fs::read_to_string(&dest).expect("read"), "new-content\n");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_cold_git_does_not_hang_on_grandchild_inheriting_pipes() {
+    let h = Harness::new();
+    let repo = h.work.join("cold repo with spaces");
+    fs::create_dir_all(&repo).expect("mkdir");
+
+    let fakebin = h.make_fake_git(
+        "fakebin-grandchild",
+        concat!(
+            "import subprocess, sys\n",
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3)'], close_fds=False)\n",
+            "sys.stdout.write('# branch.head isolated-main\\n1 .M N... 100644 100644 100644 0 0 dirty.txt\\n')\n",
+            "sys.stdout.flush()\n",
+        ),
+    );
+    let path_env = prepend_path(&fakebin);
+    let payload =
+        json!({"version": "1.6.4", "model": "Gemini", "workspace": {"current_dir": repo}})
+            .to_string();
+
+    let t0 = Instant::now();
+    let mut cmd = Command::new("cmd.exe");
+    cmd.args(["/c", &format!("{} --agy", bin_path())])
+        .current_dir(&h.work)
+        .env("CLAUDE_CONFIG_DIR", &h.config)
+        .env("PATH", &path_env)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("spawn cmd /c");
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(payload.as_bytes());
+    }
+    let out = child.wait_with_output().expect("wait_with_output");
+    let elapsed = t0.elapsed();
+
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stderr.is_empty());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("isolated-main"), "got: {stdout}");
+    assert!(stdout.contains("●1"), "got: {stdout}");
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "cold git hung on grandchild inheriting pipes: {elapsed:?}"
+    );
+}

@@ -131,6 +131,24 @@ pub fn is_hex_sha(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+pub fn is_transient_lock_error(err: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        // Windows sharing/lock/AV-scan errors map to ErrorKind::Uncategorized
+        // in std::io rather than ErrorKind::PermissionDenied:
+        //   5    = ERROR_ACCESS_DENIED
+        //   32   = ERROR_SHARING_VIOLATION
+        //   33   = ERROR_LOCK_VIOLATION
+        //   1224 = ERROR_USER_MAPPED_FILE
+        err.kind() == ErrorKind::PermissionDenied
+            || matches!(err.raw_os_error(), Some(5 | 32 | 33 | 1224))
+    }
+    #[cfg(not(windows))]
+    {
+        err.kind() == ErrorKind::PermissionDenied
+    }
+}
+
 pub fn atomic_write(dest: &Path, content: &[u8]) {
     let Some(parent) = dest.parent() else {
         return;
@@ -157,9 +175,7 @@ pub fn atomic_write(dest: &Path, content: &[u8]) {
                 replaced = true;
                 break;
             }
-            Err(err)
-                if cfg!(windows) && err.kind() == ErrorKind::PermissionDenied && attempt < 4 =>
-            {
+            Err(err) if cfg!(windows) && is_transient_lock_error(&err) && attempt < 4 => {
                 std::thread::sleep(Duration::from_millis(15));
             }
             Err(_) => break,
@@ -252,7 +268,7 @@ pub fn command_for_binary(binary: &Path, args: &[String]) -> Command {
 }
 
 #[cfg(windows)]
-fn quote_win32_arg(arg: &str) -> String {
+pub(crate) fn quote_win32_arg(arg: &str) -> String {
     if !arg.is_empty()
         && !arg
             .bytes()
@@ -290,7 +306,7 @@ fn quote_win32_arg(arg: &str) -> String {
 }
 
 #[cfg(windows)]
-fn to_wide_null(s: &OsStr) -> Vec<u16> {
+pub(crate) fn to_wide_null(s: &OsStr) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     s.encode_wide().chain(std::iter::once(0)).collect()
 }
